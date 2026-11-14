@@ -27,6 +27,7 @@ import dev.opengarden.core.DeviceRecord
 import dev.opengarden.core.Garden
 import dev.opengarden.core.Invite
 import dev.opengarden.core.Join
+import dev.opengarden.core.JoinRequest
 import dev.opengarden.core.Node
 import dev.opengarden.core.Qr
 import dev.opengarden.core.Registry
@@ -53,6 +54,8 @@ Options:
   --to HOST:PORT   Connect here instead of to the address in the code (for an emulator behind
                    'adb forward').
   --for SECONDS    How long to stay linked before stopping (default 30).
+  --admit CODE     Let in the device that shows this code (a Mac waiting to join), as a phone
+                   that scanned it would.
   --remove NAME    Once linked, take the device with this name out of the garden.
   --leave          Before stopping, take this device out of the garden.
 """
@@ -127,6 +130,14 @@ fun main(args: Array<String>) {
 
     (to ?: member)?.let { (hosts, port) ->
         println(if (node.connect(hosts, port)) "Connected." else "Couldn't connect to $hosts:$port.")
+    }
+
+    options["--admit"]?.let { code ->
+        val request = JoinRequest.decode(code) ?: fail("that isn't a join request: $code")
+        val record = Join.admit(request, garden, node.port)
+        node.announce(listOf(record))
+        state?.writeText(garden.save())
+        println("Let ${record.name} in.")
     }
 
     val seconds = options["--for"]?.toLong() ?: 30

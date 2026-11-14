@@ -276,15 +276,15 @@ fun Chip(text: String) {
  * OpenGarden's colour in the middle (the code is made with room to lose that much).
  */
 @Composable
-fun QrPicture(qr: Qr, modifier: Modifier = Modifier) {
+fun QrPicture(qr: Qr, modifier: Modifier = Modifier, box: Dp = 208.dp, code: Dp = 176.dp) {
     val accent = look.colors.accent
     val white = Color.White
     val dark = Color(0xFF111113)
     Box(
-        modifier.size(208.dp).clip(RoundedCornerShape(20.dp)).background(white).border(1.dp, Color(0xFFE4E4EA), RoundedCornerShape(20.dp)),
+        modifier.size(box).clip(RoundedCornerShape(box * 0.09f)).background(white).border(1.dp, Color(0xFFE4E4EA), RoundedCornerShape(box * 0.09f)),
         contentAlignment = Alignment.Center,
     ) {
-        Canvas(Modifier.size(176.dp).semantics { contentDescription = "Pairing code" }) {
+        Canvas(Modifier.size(code).semantics { contentDescription = "Pairing code" }) {
             val module = size.width / qr.size
             for (y in 0 until qr.size) for (x in 0 until qr.size) {
                 // A hair over the module's size, so neighbours meet without a seam.

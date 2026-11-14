@@ -18,7 +18,7 @@ storage and their own setup, and the rules that both ends had to agree on were w
 |---|---|---|
 | **Core** | `core/` (Kotlin, no platform code) | The garden key and what is derived from it; the device list and how members keep it the same; the encrypted link; pairing codes; beacons; and each feature's rules (when earbuds move, which clipboard copy wins) |
 | **Platform** | `android/`, `mac/` | What differs: Bluetooth, sound, the clipboard itself, files, start at login, the network |
-| **Screens** | `ui/` (Compose, no platform code) | The garden, a device's page, adding a device and the setup path, written once. Each platform passes in what only it has: pictures of devices, the camera view, the font |
+| **Screens** | `ui/` (Compose, no platform code) | The garden, a device's page, adding a device and the setup path, written once and compiled for each app. Each platform passes in what only it has: pictures of devices, the camera view, the font |
 
 A rule changes in one place and both apps get it. The core is tested on its own, with no devices.
 
@@ -37,6 +37,10 @@ A rule changes in one place and both apps get it. The core is tested on its own,
   **`Join`** for letting in a device that showed a request, and **`Qr`** to turn a code into
   squares for a screen to draw.
 - **`Garden`**: one device's garden, saved and opened again: the key, which device this is, the list.
+- **`Member`**: one device's whole part in its garden while the app runs: it keeps the garden on
+  disk, runs the node, joins, lets others in, removes, leaves, and says what there is to show.
+  Each app holds one and gives it a small `Platform` (where to keep the garden, how the device
+  describes itself, whether the network is allowed, finding other members).
 - **`Node`**: this device's place in the network. It listens, connects, keeps one link to each
   member, keeps the device list the same over every link, and carries each feature's frames. It
   uses plain sockets, so the phone and the Mac run the same code.
@@ -69,11 +73,20 @@ itself through the phone's own Wireless debugging (ClipBridge's technique, no co
 
 ## The Mac
 
-The Mac app is Kotlin too, so it runs the same core and can share screens with the phone. What
-only macOS can do is in a thin native layer written in Swift, with no decisions in it: connect
-and release Bluetooth devices, read the AirPods' broadcasts, watch and set the sound output,
-read and write the pasteboard, find other devices on the network, start at login. The Kotlin side
-asks; the Swift side does and reports.
+The Mac app (`mac/`) is Kotlin and Compose too. It uses the core as it is and compiles the
+shared screens for the desktop, adding the layouts only a window needs (a sidebar, tiles). What
+only macOS can do is in a thin native layer with no decisions in it: connect and release
+Bluetooth devices, read the AirPods' broadcasts, watch and set the sound output, read and write
+the pasteboard, find other devices on the network, start at login. The Kotlin side asks; the
+native side does and reports.
+
+Today that layer is macOS's own command-line tools, asked from Kotlin (`MacPlatform`): the
+Mac's name and model, its picture (the one macOS has for that model), and announcing it by
+Bonjour so phones find it. The Swift layer replaces them as hand-off and the clipboard arrive.
+
+`./gradlew :mac:run` runs it; `./gradlew :mac:snapshots` draws every screen to a picture without
+opening a window, to hold up against the design; `mac/bundle.sh install` builds OpenGarden.app
+and puts it in ~/Applications.
 
 ## Testing without a second device
 

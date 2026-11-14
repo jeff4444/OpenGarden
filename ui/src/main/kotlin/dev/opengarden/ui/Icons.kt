@@ -61,6 +61,11 @@ object Icons {
         line("M9.5 4.5a4 4 0 0 0-4 4c0 2 1.4 3.4 3 3.8V20a1.5 1.5 0 0 0 3 0V8.5a4 4 0 0 0-2-4Z")
         line("M16.5 4.5a4 4 0 0 1 4 4c0 2-1.4 3.4-3 3.8V20a1.5 1.5 0 0 1-3 0V8.5a4 4 0 0 1 2-4Z")
     }
+    /** The garden as a whole, in a list of places to go. */
+    val Garden = icon(18f, 1.7f) {
+        box(2.5f, 2.5f, 5.5f, 5.5f, 1.5f); box(10f, 2.5f, 5.5f, 5.5f, 1.5f)
+        box(2.5f, 10f, 5.5f, 5.5f, 1.5f); box(10f, 10f, 5.5f, 5.5f, 1.5f)
+    }
     val Clock = icon(20f, 1.6f) {
         ring(10f, 10f, 6.5f)
         line("M10 6.5V10l2.5 1.5")

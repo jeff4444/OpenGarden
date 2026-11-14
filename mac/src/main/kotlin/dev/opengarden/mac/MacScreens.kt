@@ -1,0 +1,351 @@
+/*
+    OpenGarden: one garden for your Android phones, Macs and earbuds.
+    Copyright (C) 2026 OpenGarden contributors
+
+    This program is free software: you can redistribute it and/or modify
+    it under the terms of the GNU General Public License as published by
+    the Free Software Foundation, either version 3 of the License, or
+    any later version.
+
+    This program is distributed in the hope that it will be useful,
+    but WITHOUT ANY WARRANTY; without even the implied warranty of
+    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+    GNU General Public License for more details.
+
+    You should have received a copy of the GNU General Public License
+    along with this program.  If not, see <https://www.gnu.org/licenses/>.
+*/
+
+package dev.opengarden.mac
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.dp
+import dev.opengarden.core.DeviceKind
+import dev.opengarden.core.Member
+import dev.opengarden.core.Qr
+import dev.opengarden.ui.Banner
+import dev.opengarden.ui.Card
+import dev.opengarden.ui.Chip
+import dev.opengarden.ui.DeviceLine
+import dev.opengarden.ui.DevicePageView
+import dev.opengarden.ui.DevicePicture
+import dev.opengarden.ui.Icon
+import dev.opengarden.ui.Icons
+import dev.opengarden.ui.Lines
+import dev.opengarden.ui.LocalLook
+import dev.opengarden.ui.PlainButton
+import dev.opengarden.ui.Pressable
+import dev.opengarden.ui.QrPicture
+import dev.opengarden.ui.Say
+import dev.opengarden.ui.Wording
+
+private val look @Composable get() = LocalLook.current
+
+/** OpenGarden's mark and name, as they sit at the top of a window. */
+@Composable
+private fun Brand() {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Box(Modifier.size(28.dp).clip(RoundedCornerShape(9.dp)).background(look.colors.accent), contentAlignment = Alignment.Center) {
+            Icon(Icons.Mark, look.colors.onAccent, 18.dp)
+        }
+        Say("OpenGarden", look.type.itemStrong)
+    }
+}
+
+/**
+ * What a Mac shows before it is in a garden: a code for a phone in the garden to scan, and how.
+ * [code] is null while it is being made or when there is a [problem] instead.
+ */
+@Composable
+fun MacJoinScreen(code: Qr?, problem: String?, onStart: () -> Unit) {
+    Column(Modifier.fillMaxSize().background(look.colors.ground)) {
+        // Beside the window's own close, minimise and zoom buttons.
+        Row(Modifier.height(56.dp).padding(start = 84.dp), verticalAlignment = Alignment.CenterVertically) { Brand() }
+        Row(
+            Modifier.weight(1f).padding(start = 64.dp, end = 64.dp, bottom = 56.dp),
+            horizontalArrangement = Arrangement.spacedBy(56.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(28.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Say("Add this Mac to your garden", look.type.display, Modifier.semantics { heading() })
+                    Say("One scan from a phone that’s already in it. Your earbuds and your clipboard follow.", look.type.lead, color = look.colors.quiet)
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                    HowTo(1, "Open ", "OpenGarden", " on your phone")
+                    HowTo(2, "Tap ", "Add a device", ", then ", "A Mac")
+                    HowTo(3, "Point the phone at the code on the right")
+                }
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Say("No garden yet?", look.type.note, color = look.colors.quiet)
+                    Pressable(onStart, RoundedCornerShape(22.dp), Color.Transparent, Modifier.height(44.dp)) {
+                        Say("Start one on this Mac", look.type.noteStrong, Modifier.padding(horizontal = 6.dp), color = look.colors.accent)
+                    }
+                }
+            }
+            Column(
+                Modifier.weight(1f).clip(RoundedCornerShape(32.dp)).background(look.colors.card).padding(36.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(22.dp),
+            ) {
+                if (code != null) {
+                    QrPicture(code, box = 300.dp, code = 256.dp)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Box(Modifier.size(10.dp).clip(CircleShape).background(look.colors.accent))
+                        Say("Waiting for your phone", look.type.bodyStrong)
+                    }
+                    Say("This code works once and only while this window is open.", look.type.small, Modifier.widthIn(max = 300.dp), color = look.colors.quiet, align = TextAlign.Center)
+                } else {
+                    Box(Modifier.size(300.dp).clip(RoundedCornerShape(27.dp)).background(look.colors.well), contentAlignment = Alignment.Center) {
+                        Say(problem ?: "Getting the code ready…", look.type.note, Modifier.padding(28.dp), color = if (problem != null) look.colors.text else look.colors.quiet, align = TextAlign.Center)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** One numbered thing to do. Every second piece of [words] is said strongly. */
+@Composable
+private fun HowTo(number: Int, vararg words: String) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+        Box(Modifier.size(32.dp).clip(CircleShape).background(look.colors.accent), contentAlignment = Alignment.Center) {
+            Say(number.toString(), look.type.bodyStrong.copy(fontWeight = FontWeight.Bold), color = look.colors.onAccent)
+        }
+        BasicText(
+            buildAnnotatedString {
+                words.forEachIndexed { index, word ->
+                    if (index % 2 == 1) withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) { append(word) } else append(word)
+                }
+            },
+            style = look.type.step.copy(color = look.colors.text),
+        )
+    }
+}
+
+/** Where the garden window is looking. */
+sealed interface Place {
+    data object Garden : Place
+    data class Device(val id: String) : Place
+    data object Add : Place
+}
+
+/** What the add-a-device pane shows besides its fixed words. */
+class MacAdd(val code: Qr?, val problem: String?, val joined: String?)
+
+/** The garden window: every device down the side, and one place at a time beside it. */
+@Composable
+fun MacGardenScreen(state: Member.State, place: Place, onPlace: (Place) -> Unit, add: MacAdd, onRemove: (String) -> Unit) {
+    val members = Lines.members(state)
+    val earbuds = state.devices.filter { it.kind == DeviceKind.EARBUDS }.sortedBy { it.name.lowercase() }.map { Lines.earbudsElsewhere(it, state) }
+    val others = members.map { Lines.member(it, state) }
+
+    Row(Modifier.fillMaxSize().background(look.colors.ground)) {
+        Column(
+            Modifier.width(264.dp).fillMaxHeight().background(look.colors.card).padding(start = 12.dp, end = 12.dp, bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(18.dp),
+        ) {
+            // The window's own buttons sit above; the mark and name start under them.
+            Box(Modifier.padding(start = 8.dp, top = 46.dp)) { Brand() }
+            SideItem(selected = place == Place.Garden, onClick = { onPlace(Place.Garden) }) { tint ->
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Icon(Icons.Garden, tint, 18.dp)
+                    Say("Your garden", look.type.itemStrong, color = tint)
+                }
+            }
+            Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(18.dp)) {
+                if (earbuds.isNotEmpty()) SideGroup("Earbuds", earbuds, place, onPlace)
+                SideGroup("Phones and computers", others, place, onPlace)
+            }
+            Pressable({ onPlace(Place.Add) }, RoundedCornerShape(22.dp), if (place == Place.Add) look.colors.tint else look.colors.well, Modifier.fillMaxWidth().height(44.dp)) {
+                val tint = if (place == Place.Add) look.colors.onTint else look.colors.text
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(Icons.Plus, tint, 16.dp)
+                    Say("Add a device", look.type.itemStrong, color = tint)
+                }
+            }
+        }
+        Box(Modifier.width(1.dp).fillMaxHeight().background(look.colors.hairline))
+        Column(
+            Modifier.weight(1f).fillMaxHeight().verticalScroll(rememberScrollState()).padding(start = 36.dp, end = 36.dp, top = 34.dp, bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(24.dp),
+        ) {
+            when (place) {
+                Place.Garden -> GardenPane(state, earbuds, others, onPlace)
+                is Place.Device -> DevicePane(place.id, state, earbuds, onRemove)
+                Place.Add -> AddPane(add)
+            }
+        }
+    }
+}
+
+@Composable
+private fun SideGroup(title: String, lines: List<DeviceLine>, place: Place, onPlace: (Place) -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Say(title, look.type.tinyLabel, Modifier.padding(start = 12.dp, bottom = 4.dp).semantics { heading() }, color = look.colors.quiet)
+        for (line in lines) {
+            SideItem(selected = place == Place.Device(line.id), onClick = { onPlace(Place.Device(line.id)) }, tall = true) { tint ->
+                Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                    Say(line.name, look.type.item, color = tint, lines = 1)
+                    if (line.live != null) Say(line.live, look.type.tinyStrong, color = look.colors.accent, lines = 1)
+                    else if (line.detail != null) Say(line.detail, look.type.tiny, color = look.colors.quiet, lines = 1)
+                }
+            }
+        }
+    }
+}
+
+/** A place to go, in the sidebar. The one the window is showing is filled with the accent's tint. */
+@Composable
+private fun SideItem(selected: Boolean, onClick: () -> Unit, tall: Boolean = false, content: @Composable (Color) -> Unit) {
+    Pressable(
+        onClick,
+        RoundedCornerShape(14.dp),
+        if (selected) look.colors.tint else Color.Transparent,
+        Modifier.fillMaxWidth().heightIn(min = if (tall) 48.dp else 44.dp),
+        gives = false,
+        align = Alignment.CenterStart,
+    ) {
+        Box(Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) { content(if (selected) look.colors.onTint else look.colors.text) }
+    }
+}
+
+@Composable
+private fun PaneTitle(title: String, under: String) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Say(title, look.type.title, Modifier.semantics { heading() })
+        Say(under, look.type.body, color = look.colors.quiet)
+    }
+}
+
+@Composable
+private fun ColumnScope.GardenPane(state: Member.State, earbuds: List<DeviceLine>, others: List<DeviceLine>, onPlace: (Place) -> Unit) {
+    PaneTitle("Your garden", Wording.summary(earbuds.size + others.size, Lines.away(state), DeviceKind.MAC))
+    if (earbuds.isNotEmpty()) Tiles("Earbuds", earbuds, onPlace)
+    Tiles("Phones and computers", others, onPlace)
+}
+
+/** A group of devices as tiles, three to a row. */
+@Composable
+private fun Tiles(title: String, lines: List<DeviceLine>, onPlace: (Place) -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Say(title, look.type.label, Modifier.padding(start = 4.dp).semantics { heading() }, color = look.colors.quiet)
+        for (row in lines.chunked(3)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                for (line in row) {
+                    Pressable({ onPlace(Place.Device(line.id)) }, RoundedCornerShape(20.dp), look.colors.card, Modifier.weight(1f).heightIn(min = 76.dp), align = Alignment.CenterStart) {
+                        Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            DevicePicture(line.picture, Modifier.size(48.dp))
+                            Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                Say(line.name, look.type.itemStrong, lines = 1)
+                                if (line.live != null) Say(line.live, look.type.tinyStrong, color = look.colors.accent, lines = 1)
+                                if (line.detail != null) Say(line.detail, look.type.tiny, color = look.colors.quiet, lines = 1)
+                            }
+                        }
+                    }
+                }
+                repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ColumnScope.DevicePane(id: String, state: Member.State, earbuds: List<DeviceLine>, onRemove: (String) -> Unit) {
+    val record = state.devices.firstOrNull { it.id == id } ?: return
+    val view = if (record.kind == DeviceKind.EARBUDS) {
+        val line = earbuds.first { it.id == id }
+        DevicePageView(Wording.kind(DeviceKind.EARBUDS), line.picture, line.name, detail = line.detail, note = "To use them with this Mac, pair them in this Mac’s Bluetooth settings.")
+    } else {
+        Lines.memberPage(record, state)
+    }
+    Say(view.kind, look.type.label, color = look.colors.quiet)
+    Card(Modifier.widthIn(max = 560.dp)) {
+        Column(Modifier.padding(22.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+                DevicePicture(view.picture, Modifier.size(width = 104.dp, height = 88.dp))
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Say(view.name, look.type.name, Modifier.semantics { heading() })
+                    if (view.live != null) Say(view.live, look.type.noteStrong, color = look.colors.accent)
+                    if (view.detail != null) Say(view.detail, look.type.note, color = look.colors.quiet)
+                }
+            }
+            if (view.facts.isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { view.facts.forEach { Chip(it) } }
+            if (view.note != null) Say(view.note, look.type.small, color = look.colors.quiet)
+        }
+    }
+    if (view.remove != null) PlainButton(view.remove, { onRemove(id) }, Modifier.width(280.dp), color = look.colors.danger)
+}
+
+@Composable
+private fun ColumnScope.AddPane(add: MacAdd) {
+    PaneTitle("Add a device", "One scan, and it knows every other device in your garden.")
+    if (add.joined != null) Banner("${add.joined} joined your garden.", "It already knows every device here.", Modifier.widthIn(max = 560.dp))
+    Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+        Card(Modifier.weight(1f)) {
+            Column(Modifier.padding(22.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Say("A phone or tablet", look.type.cardTitle)
+                    Say("Open OpenGarden on it, tap Join one I already have, and point it at this code.", look.type.note, color = look.colors.quiet)
+                }
+                if (add.code != null) {
+                    QrPicture(add.code, box = 236.dp, code = 200.dp)
+                    Say("Shown only while you are here. Anyone who scans it joins your garden.", look.type.small, color = look.colors.quiet, align = TextAlign.Center)
+                } else {
+                    Say(
+                        add.problem ?: "Getting the code ready…",
+                        look.type.note,
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(look.colors.well).padding(16.dp),
+                        align = TextAlign.Center,
+                    )
+                }
+            }
+        }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            Card {
+                Column(Modifier.padding(22.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Say("Another Mac", look.type.cardTitle)
+                    Say("Open OpenGarden on it. It shows a code: scan that with a phone in your garden.", look.type.note, color = look.colors.quiet)
+                }
+            }
+            Card {
+                Column(Modifier.padding(22.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Say("Earbuds", look.type.cardTitle)
+                    Say("Pair them with a phone in your garden. They appear here by themselves.", look.type.note, color = look.colors.quiet)
+                }
+            }
+        }
+    }
+}

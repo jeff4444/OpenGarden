@@ -23,7 +23,7 @@ Early. The shared core exists and is tested, and the phone app starts, joins and
 | `core`: garden key, device list, encrypted link, pairing codes and joining, the Wi-Fi node, beacons, hand-off rules, clipboard rules | Written, 56 tests |
 | `ui`: the screens both apps share (garden, device page, add a device, setup) | Written to the agreed design; used by the phone app |
 | Phone app (from LibrePods) | Starts or joins a garden, shows every device, links over Wi-Fi. Earbuds pages and settings are still LibrePods' screens |
-| Mac app | Not started |
+| Mac app | Runs: joins by showing a code, shows the garden, links over Wi-Fi. No hand-off or clipboard yet |
 | Clipboard (from ClipBridge) | Rules in `core`; the rest not moved yet |
 | Hand-off | Rules in `core`; phone and Mac sides still live in the LibrePods fork |
 
@@ -41,7 +41,7 @@ itself, and the screen.
 core/      Shared Kotlin, no Android or macOS code. Used unchanged by both apps.
 ui/        The screens both apps share, in Compose, with no platform code either.
 android/   The phone app: app/ and the earbuds code it is built on, earbuds/ (from LibrePods).
-mac/       The Mac app: Kotlin, with a thin Swift layer for what only macOS can do (planned).
+mac/       The Mac app: Kotlin and Compose, sharing core and the screens in ui/.
 tools/     peer/: a garden member in a terminal, for testing the apps against.
 docs/      ARCHITECTURE.md  how the pieces fit
            PROTOCOL.md      what devices say to each other
@@ -57,6 +57,8 @@ Needs a JDK 17 or later (Android Studio's is fine).
 ./gradlew :core:test :ui:testDebugUnitTest   # the shared core's and screens' tests
 ./gradlew :android:app:assembleDebug         # the phone app (needs the Android SDK)
 ./gradlew :tools:peer:installDist            # the terminal member (see docs/ARCHITECTURE.md)
+./gradlew :mac:run                           # the Mac app, from source
+mac/bundle.sh install                        # OpenGarden.app, into ~/Applications
 ```
 
 ## Licence

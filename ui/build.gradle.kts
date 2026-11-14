@@ -1,7 +1,8 @@
 // The screens both apps share, written once: the garden, a device's page, adding a device and
 // the setup path. Only Compose's own parts are used here (no Android screens, resources or
-// system calls), so this module becomes a multiplatform one when the Mac app arrives; whatever
-// a platform must supply (pictures of devices, the camera view, the font) is passed in.
+// system calls), so the same files are compiled twice: here for the phone app, and by mac/ for
+// the Mac app. Whatever a platform must supply (pictures of devices, the camera view, the font)
+// is passed in.
 plugins {
     alias(libs.plugins.android.library)
     alias(libs.plugins.kotlin.compose)

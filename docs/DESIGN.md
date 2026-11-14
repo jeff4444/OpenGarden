@@ -74,6 +74,9 @@ Dark mode and the states in between (connecting, taking the earbuds, errors) are
   Pixel 6 to Pixel 10 phones have their own fronts; any other phone is a plain drawing.
 - **Dark mode exists** (the same design with the colours turned over) because the rest of the
   app follows the phone's setting. It was not drawn first: treat it as a proposal.
+- **On the Mac, no feature cards yet.** The garden window shows the devices as tiles; the
+  earbuds card ("Bring them to this Mac") and the clipboard card come with those features.
+  The mark and name sit clear of the window's own three buttons, which the drawings left out.
 - **Words written with the screens:** the empty earbuds section, the summary under "Your
   garden", "Last here ...", the confirmations for removing a device and leaving, the camera
   question, and what the scanner says when it reads the wrong kind of code. All in `ui/`.

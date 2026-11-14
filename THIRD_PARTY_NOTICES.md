@@ -16,6 +16,8 @@ GPL-3.0-or-later. Files brought from it keep their `me.kavishdevar.librepods` pa
 | ZXing core | Making and reading pairing codes (QR) | Apache-2.0 |
 | AndroidX CameraX | The camera view that reads a code | Apache-2.0 |
 | AndroidX, Jetpack Compose, kotlinx.serialization | The apps themselves | Apache-2.0 |
+| Compose Multiplatform and Skiko (JetBrains) | The Mac app's screens | Apache-2.0 |
+| JetBrains Runtime (OpenJDK) | Copied into OpenGarden.app by `mac/bundle.sh` to run it | GPL-2.0 with the Classpath exception |
 
 The phone app lists every library it ships under Settings, Open source licenses. The notice for
 the virtual head tracker's HID descriptor is beside its code

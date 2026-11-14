@@ -61,11 +61,23 @@ Then:
   phone that has them;
 - the earbuds page redrawn to the agreed design.
 
-### 4. The Mac app
+### 4. The Mac app. In progress
 
-`mac/`: Kotlin, with the Swift native layer. The garden screen, joining by showing a code for
-a phone to scan, the Wi-Fi link, start at login, a menu-bar item. Done when a Mac and a phone in
-one garden show each other.
+Done: `mac/` runs as OpenGarden.app. Before it is in a garden it shows a code for a phone to
+scan (or starts a garden itself); in one, a window with every device down the side, tiles, a
+device's page with remove and leave, and add-a-device with a code for a phone. It keeps its
+garden in Application Support (private, out of Time Machine), links over Wi-Fi with the same
+`Member` the phone uses, announces itself by Bonjour so phones find it, shows macOS's own
+picture of this Mac, and stays in the menu bar when its window is closed.
+
+Checked: every screen drawn and compared with the design; the running app let in by a test
+phone (`tools/peer`), linked, and its garden saved and reopened.
+
+Still to do: a real phone scanning a real Mac's code (the test this step is done by); the
+menu-bar panel as designed (today the menu-bar item only opens the window or quits); start at
+login; listening for other Macs (it announces, phones find it, but two Macs don't find each
+other yet); sharing a Mac's picture with the garden so phones show it; the Swift native layer;
+a slim, properly packaged app (see Open questions).
 
 ### 5. Hand-off on the core
 
@@ -135,8 +147,9 @@ format; its separate setup screens; the USB developer mode.
 
 ## Open questions
 
-- The Mac app needs a Java runtime bundled with it; the build machine's JDK has no packaging
-  tool, so one will have to be downloaded when the Mac app is first packaged.
+- The Mac app carries a whole Java runtime (about 150 MB in all) and starts from a script,
+  because the build machine's JDK has neither the packaging tool (jpackage) nor what jlink needs
+  to make a slim runtime. A full JDK download fixes both; ask Jeff first.
 - Whether a second Mac joins by a phone scanning its code (planned) or also directly from the
   first Mac.
 - What the next features are, so the device pages leave room for them.

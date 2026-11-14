@@ -32,6 +32,7 @@ ktxSerialization = "1.11.0"
 materialKolor = "6.0.0"
 shizuku = "13.1.5"
 zxing = "3.5.3"
+composeMultiplatform = "1.12.2"
 camerax = "1.5.1"
 
 [libraries]
@@ -96,3 +97,4 @@ room3 = { id = "androidx.room3", version.ref = "room" }
 hilt = { id = "com.google.dagger.hilt.android", version.ref = "hilt" }
 android-library = { id = "com.android.library", version.ref = "agp" }
 protobuf = { id = "com.google.protobuf", version.ref = "protobufPlugin" }
+compose-multiplatform = { id = "org.jetbrains.compose", version.ref = "composeMultiplatform" }

@@ -33,5 +33,8 @@ include(":ui")
 include(":android:app")
 include(":android:earbuds")
 
+// The Mac app. It compiles the shared screens in ui/ for the desktop itself.
+include(":mac")
+
 // A garden member in a terminal, for testing the apps against.
 include(":tools:peer")

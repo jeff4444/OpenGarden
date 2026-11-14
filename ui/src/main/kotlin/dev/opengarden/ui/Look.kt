@@ -139,6 +139,15 @@ class Type(private val family: FontFamily) {
     val smallStrong = style(13, 18, FontWeight.Medium)
     val label = style(13, 18, FontWeight.SemiBold)
     val brand = style(15, 20, FontWeight.SemiBold, -0.1)
+
+    // The sizes a Mac window adds: a wider title, and the smaller text of a sidebar and tiles.
+    val display = style(40, 46, FontWeight.Bold, -0.9)
+    val step = style(16, 22, FontWeight.Normal)
+    val item = style(14, 19, FontWeight.Medium)
+    val itemStrong = style(14, 19, FontWeight.SemiBold)
+    val tiny = style(12, 16, FontWeight.Normal)
+    val tinyStrong = style(12, 16, FontWeight.Medium)
+    val tinyLabel = style(12, 16, FontWeight.SemiBold)
 }
 
 @Immutable

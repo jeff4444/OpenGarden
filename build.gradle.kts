@@ -9,6 +9,7 @@ plugins {
     alias(libs.plugins.ksp) apply false
     alias(libs.plugins.room3) apply false
     alias(libs.plugins.protobuf) apply false
+    alias(libs.plugins.compose.multiplatform) apply false
     // One version for the whole project, from version.properties.
     id("versioning")
 }
