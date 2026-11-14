@@ -378,11 +378,15 @@ fun StyledScaffold(
                             Column(modifier = Modifier.fillMaxSize()) {
                                 Spacer(modifier = Modifier.height(topPadding + 12.dp))
                                 Crossfade(targetState = title) {
+                                    // Clear of the round buttons on either side; a long title gets
+                                    // smaller, then ends in "…", rather than running under them.
                                     Text(
                                         text = it,
-                                        style = MaterialTheme.typography.titleLarge,
-                                        modifier = Modifier.fillMaxWidth(),
-                                        textAlign = TextAlign.Center
+                                        style = MaterialTheme.typography.titleLarge.let { style -> if (it.length > 22) style.copy(fontSize = style.fontSize * 0.82f) else style },
+                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 68.dp),
+                                        textAlign = TextAlign.Center,
+                                        maxLines = 1,
+                                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                                     )
                                 }
                             }

@@ -624,6 +624,7 @@ fun NoiseControlSettings(
                     }
                 }
 
+                val chosenTint = MaterialTheme.colorScheme.surfaceBright
                 Box(
                     modifier = Modifier
                         .graphicsLayer {
@@ -720,6 +721,8 @@ fun NoiseControlSettings(
                                     chromaticAberration = true
                                 )
                             },
+                            // The chosen mode in the garden's green tint: clear glass alone vanished on a white card.
+                            onDrawSurface = { drawRect(chosenTint) },
                         ),
                     contentAlignment = Alignment.Center
                 ) {

@@ -85,7 +85,12 @@ public final class WirelessHelper {
         }
         if (Build.VERSION.SDK_INT >= 28) {
             try {
-                HiddenApiBypass.addHiddenApiExemptions("Lcom/android/org/conscrypt");
+                // Everything ("L"), not only Conscrypt: this replaces the process's whole list of
+                // exemptions, and the app's own code (hiddenapi.cpp) has already exempted
+                // everything for the AirPods' channel. Narrowing it to Conscrypt left the app
+                // unable to open that channel until it was restarted, once the helper had been
+                // started from here.
+                HiddenApiBypass.addHiddenApiExemptions("L");
             } catch (Throwable ignored) {
             }
         }

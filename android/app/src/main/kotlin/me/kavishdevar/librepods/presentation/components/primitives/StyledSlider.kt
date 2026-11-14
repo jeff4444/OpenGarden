@@ -647,9 +647,10 @@ fun StyledSlider(
                                                 Highlight.Ambient.copy(alpha = progress)
                                             },
                                             shadow = {
+                                                // On a white card a white knob needs a shadow to be seen at all.
                                                 Shadow(
                                                     radius = 4f.dp,
-                                                    color = Color.Black.copy(0.05f)
+                                                    color = Color.Black.copy(if (isDarkTheme) 0.05f else 0.22f)
                                                 )
                                             },
                                             innerShadow = {

@@ -479,7 +479,7 @@
     <string name="prox_disconnected_label">Not connected to any device</string>
     <string name="prox_idle_label">Connected to other device but idle</string>
     <string name="prox_music_label">Connected to another device playing media</string>
-    <string name="prox_connect_settings">Configure automatic connections</string>
+    <string name="prox_connect_settings">Moving between your devices</string>
     <string name="require_both_buds_in_case">Require both AirPods in case to show</string>
     <string name="show_close_button">Show close button</string>
 </resources>

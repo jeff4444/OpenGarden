@@ -123,3 +123,9 @@ ClipBridge (`~/Documents/projects/clipbridge`) and the hand-off work in the Libr
 - **Taking two screens off at once left the phone's window blank** (the screen switcher slides one
   at a time). After a scan the phone goes back one screen.
 - **The scanner took the app down when there was no camera to be had.**
+- **The helper's launcher narrowed the app's hidden-API exemptions.** LibrePods exempts everything
+  (hiddenapi.cpp) so it can open the AirPods' channel; the launcher's HiddenApiBypass call for
+  Conscrypt replaced that list with Conscrypt alone. Once the helper had been started from the
+  app (after every update, for one), the phone couldn't open the AirPods' channel until the app
+  restarted: "Couldn't reach them", and takes that couldn't connect. The launcher now exempts
+  everything too.

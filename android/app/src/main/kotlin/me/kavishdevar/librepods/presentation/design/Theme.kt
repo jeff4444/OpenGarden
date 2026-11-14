@@ -84,7 +84,9 @@ private val DefaultDarkColorScheme = darkColorScheme(
     scrim = Color(0x8C000000),
     surfaceContainerLow = Color(0xFF2A2A2F),
     surfaceContainerHigh = Color(0xFF1C1C1F),
-    surfaceContainerHighest = Color(0xFF3A3A41)
+    surfaceContainerHighest = Color(0xFF3A3A41),
+    // What is chosen in a row of choices (the listening mode): the garden's green tint.
+    surfaceBright = Color(0xFF14311F)
 )
 
 private val DefaultLightColorScheme = lightColorScheme(
@@ -110,7 +112,9 @@ private val DefaultLightColorScheme = lightColorScheme(
     scrim = Color(0xD9F2F2F7),
     surfaceContainerLow = Color(0xFFE7E7EC),
     surfaceContainerHigh = Color(0xFFFFFFFF),
-    surfaceContainerHighest = Color(0xFF8E8E99)
+    surfaceContainerHighest = Color(0xFF8E8E99),
+    // What is chosen in a row of choices (the listening mode): the garden's green tint.
+    surfaceBright = Color(0xFFDCEFE3)
 )
 
 @Composable

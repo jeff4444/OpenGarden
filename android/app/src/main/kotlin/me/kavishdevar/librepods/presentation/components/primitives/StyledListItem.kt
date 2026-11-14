@@ -34,6 +34,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -359,6 +360,10 @@ fun StyledListItem(
         )
     }
 ) {
+    // A short second line is a value beside the title ("Automatic"); a long one is a sentence,
+    // and beside the title it squeezed the title down to a letter a line. It goes underneath.
+    @Suppress("NAME_SHADOWING")
+    val orientation = if (orientation == StyledListItemOrientation.Horizontal && (supportingText?.length ?: 0) > LONG_SECOND_LINE) StyledListItemOrientation.Vertical else orientation
     val design = LocalDesign.current
     val m3eEnabled = design.system == DesignSystem.Material
     Column {
@@ -642,6 +647,10 @@ fun StyledListScope.styledListItem(
         )
     }
 ) {
+    // A short second line is a value beside the title ("Automatic"); a long one is a sentence,
+    // and beside the title it squeezed the title down to a letter a line. It goes underneath.
+    @Suppress("NAME_SHADOWING")
+    val orientation = if (orientation == StyledListItemOrientation.Horizontal && (supportingText?.length ?: 0) > LONG_SECOND_LINE) StyledListItemOrientation.Vertical else orientation
     val design = LocalDesign.current
     item { index, count ->
         StyledListItemContent(
@@ -871,7 +880,8 @@ private fun StyledListItemContent(
 
                     supportingContent?.let {
                         if (orientation == StyledListItemOrientation.Horizontal) {
-                            it()
+                            // Never more than about half the row: it wraps rather than crushing the title.
+                            Box(Modifier.widthIn(max = 180.dp), contentAlignment = Alignment.CenterEnd) { it() }
                         }
                     }
 
@@ -964,3 +974,6 @@ private fun StyledListItemContent(
         }
     }
 }
+
+/** A second line longer than this goes under a row's title instead of beside it. */
+private const val LONG_SECOND_LINE = 28

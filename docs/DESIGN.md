@@ -86,7 +86,10 @@ Dark mode and the states in between (connecting, taking the earbuds, errors) are
   switches and the round back button. LibrePods let its look be chosen ("Apple" or "Material 3
   Expressive"); OpenGarden has one look, so that choice is gone from Appearance, and the colour
   called Default there is the garden's green. The earbuds page has not been redrawn to the
-  agreed drawing yet: it keeps LibrePods' layout in the garden's colours.
+  agreed drawing yet: it keeps LibrePods' layout in the garden's colours. A row's long second
+  line goes under its title (a short one, like "Automatic", stays beside it); the chosen
+  listening mode is the garden's green tint; the AirPods' switching page is called "Moving
+  between your devices", as on the Mac.
 - **Hand-off's choices on the phone are the Mac's three,** in the same words (on the AirPods'
   "Configure automatic connections" page).
 - **No "Adding a Mac instead?" on the join screen.** A phone that isn't in a garden can't let a
