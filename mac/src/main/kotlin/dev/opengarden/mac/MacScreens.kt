@@ -190,6 +190,9 @@ fun MacGardenScreen(
     airPods: MacEarbudsView? = null,
     onBring: (here: Boolean) -> Unit = {},
     onChoice: (which: Int, on: Boolean) -> Unit = { _, _ -> },
+    /** Whether OpenGarden opens at login; null when that can't be chosen (not running as an app). */
+    atLogin: Boolean? = null,
+    onAtLogin: (Boolean) -> Unit = {},
 ) {
     val members = Lines.members(state)
     val earbuds = state.devices.filter { it.kind == DeviceKind.EARBUDS }.sortedBy { it.name.lowercase() }.map { Lines.earbudsElsewhere(it, state) }
@@ -227,7 +230,7 @@ fun MacGardenScreen(
         ) {
             when (place) {
                 Place.Garden -> GardenPane(state, earbuds, others, onPlace, clipboard, onClipboard, airPods, onBring)
-                is Place.Device -> DevicePane(place.id, state, earbuds, onRemove, airPods?.takeIf { it.id == place.id }, onChoice)
+                is Place.Device -> DevicePane(place.id, state, earbuds, onRemove, airPods?.takeIf { it.id == place.id }, onChoice, atLogin.takeIf { place.id == state.selfId }, onAtLogin)
                 Place.Add -> AddPane(add)
             }
         }
@@ -383,6 +386,8 @@ private fun ColumnScope.DevicePane(
     onRemove: (String) -> Unit,
     airPods: MacEarbudsView?,
     onChoice: (Int, Boolean) -> Unit,
+    atLogin: Boolean?,
+    onAtLogin: (Boolean) -> Unit,
 ) {
     val record = state.devices.firstOrNull { it.id == id } ?: return
     val view = if (record.kind == DeviceKind.EARBUDS) {
@@ -424,6 +429,17 @@ private fun ColumnScope.DevicePane(
                     }
                     Toggle(airPods.choices[index], title, { onChoice(index, it) })
                 }
+            }
+        }
+    }
+    if (atLogin != null) {
+        Card(Modifier.widthIn(max = 560.dp)) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Say("Open at login", look.type.bodyStrong)
+                    Say("In the menu bar, with no window, so your devices are always in reach", look.type.small, color = look.colors.quiet)
+                }
+                Toggle(atLogin, "Open at login", onAtLogin)
             }
         }
     }

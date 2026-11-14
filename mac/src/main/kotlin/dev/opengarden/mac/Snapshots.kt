@@ -38,6 +38,9 @@ import dev.opengarden.ui.Icon
 import dev.opengarden.ui.Icons
 import dev.opengarden.ui.Palette
 import dev.opengarden.ui.PictureOf
+import dev.opengarden.ui.ClipboardSetupScreen
+import dev.opengarden.ui.HelperStep
+import dev.opengarden.ui.Step
 import dev.opengarden.ui.WelcomeScreen
 import org.jetbrains.skia.EncodedImageFormat
 import java.io.File
@@ -109,6 +112,8 @@ object Samples {
         Sample("mac-this-mac", 1080, 700) { MacGardenScreen(garden, Place.Device(MAC), {}, noAdd, {}) },
         Sample("mac-add", 1080, 700) { MacGardenScreen(garden, Place.Add, {}, MacAdd(code, null, "Pixel 10 Pro"), {}) },
         Sample("phone-welcome", 390, 844) { WelcomeScreen({}, {}) },
+        Sample("phone-clipboard-setup", 390, 844) { ClipboardSetupScreen(Step(3, 3), HelperStep.ToDo, {}, {}, {}, {}) },
+        Sample("phone-clipboard-waiting", 390, 844, dark = true) { ClipboardSetupScreen(Step(3, 3), HelperStep.Problem("That code wasn’t accepted. Open “Pair device with pairing code” again and type the new code."), {}, {}, {}, {}) },
         // The app's icon, on a clear ground: mac/bundle.sh makes OpenGarden.icns from this.
         Sample("icon", 512, 512) { AppIcon() },
     )

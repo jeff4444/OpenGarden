@@ -80,9 +80,11 @@ Bluetooth devices, read the AirPods' broadcasts, watch and set the sound output,
 the pasteboard, find other devices on the network, start at login. The Kotlin side asks; the
 native side does and reports.
 
-Today that layer is macOS's own command-line tools, asked from Kotlin (`MacPlatform`): the
-Mac's name and model, its picture (the one macOS has for that model), and announcing it by
-Bonjour so phones find it. The Swift layer replaces them as hand-off and the clipboard arrive.
+That layer is `mac/native`: a small Swift program the app starts and speaks to in lines of
+JSON (`Native.kt` is the app's side). It does the pasteboard, Bonjour (announcing this Mac and
+finding other members), and for hand-off the AirPods' connection and broadcasts, the sound
+output, pausing, and beacons. A few one-off questions (the Mac's name, model and picture)
+are still asked of macOS's command-line tools from `MacPlatform`.
 
 `./gradlew :mac:run` runs it; `./gradlew :mac:snapshots` draws every screen to a picture without
 opening a window, to hold up against the design; `mac/bundle.sh install` builds OpenGarden.app

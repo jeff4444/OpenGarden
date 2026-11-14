@@ -142,7 +142,7 @@ fun PlainButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier
 @Composable
 fun LinkButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
     Pressable(onClick, RoundedCornerShape(26.dp), Color.Transparent, modifier.fillMaxWidth().heightIn(min = 52.dp)) {
-        Say(text, look.type.bodyStrong, Modifier.padding(horizontal = 16.dp, vertical = 8.dp), color = look.colors.accent, align = TextAlign.Center)
+        Say(text, look.type.bodyStrong, Modifier.padding(horizontal = 4.dp, vertical = 8.dp), color = look.colors.accent, align = TextAlign.Center)
     }
 }
 

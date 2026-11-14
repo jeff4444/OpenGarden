@@ -19,6 +19,7 @@
 package dev.opengarden.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -54,9 +55,10 @@ import dev.opengarden.core.Qr
 
 /** The head of a step: which one it is, what to do, and a sentence on how. */
 @Composable
-private fun StepHead(step: Step?, title: String, how: String) {
+private fun StepHead(step: Step?, title: String, how: String, optional: Boolean = false) {
     Column(Modifier.padding(start = 24.dp, end = 24.dp, top = 22.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (step != null && step.of > 1) Say("Step ${step.number} of ${step.of}", look.type.label, color = look.colors.accent)
+        val which = listOfNotNull(step?.takeIf { it.of > 1 }?.let { "Step ${it.number} of ${it.of}" }, "Optional".takeIf { optional }).joinToString(" · ")
+        if (which.isNotEmpty()) Say(which, look.type.label, color = look.colors.accent)
         Say(title, look.type.heading, Modifier.semantics { heading() })
         Say(how, look.type.body, color = look.colors.quiet)
     }
@@ -215,6 +217,102 @@ fun AllowRows(allowances: List<Allowance>) {
 }
 
 private fun counted(n: Int): String = listOf("No", "One", "Two", "Three", "Four", "Five", "Six").getOrElse(n) { n.toString() }
+
+/** Where the one-time step that lets the clipboard be shared in the background has got to. */
+sealed interface HelperStep {
+    /** Not begun: the instructions, and the button that begins. */
+    data object ToDo : HelperStep
+    /** The notification is up and waiting for the six digits. */
+    data object WaitingForCode : HelperStep
+    /** The digits are in; pairing, then starting. [what] says which. */
+    data class Working(val what: String) : HelperStep
+    /** It didn't work. [what] says what happened and what to do. */
+    data class Problem(val what: String) : HelperStep
+    data object Done : HelperStep
+}
+
+/**
+ * "Share what you copy": the one-time step that lets a phone share its clipboard while the app
+ * isn't open. Optional; everything else works without it. The pairing code is typed into a
+ * notification, not here: Android closes its pairing screen as soon as the person leaves it,
+ * and the notification shade is the one place to type without leaving.
+ */
+@Composable
+fun ClipboardSetupScreen(step: Step?, at: HelperStep, onBegin: () -> Unit, onSkip: () -> Unit, onDone: () -> Unit, onBack: (() -> Unit)?) {
+    Ground {
+        if (step != null || onBack != null) StepBar(step, onBack, Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp))
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+            StepHead(
+                step,
+                "Share what you copy",
+                "Android lets apps read what you copy only while they’re open. One setting lets OpenGarden share it with your other devices in the background. You do this once.",
+                optional = true,
+            )
+            Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 18.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                when (at) {
+                    HelperStep.Done -> Banner("Done. What you copy is shared in the background.", "Copy on any of your devices, paste on any other.")
+                    is HelperStep.Working -> Banner(at.what, "This takes a few seconds.")
+                    is HelperStep.Problem -> Say(at.what, look.type.body, Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(look.colors.card).padding(16.dp))
+                    else -> Unit
+                }
+                if (at != HelperStep.Done) {
+                    Card {
+                        Column(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
+                            Numbered(1, "Turn on Wireless debugging", "The button below opens Developer options. Switch it on and allow it on your Wi-Fi.")
+                            Hairline(inset = 42.dp)
+                            Numbered(2, "Tap Pair device with pairing code", "Six digits appear. Stay on that screen.")
+                            Hairline(inset = 42.dp)
+                            Numbered(3, "Swipe down and type the digits here", "Into the OpenGarden notification, which looks like this:")
+                        }
+                    }
+                    // A picture of the notification, so it is known when it is seen.
+                    Column(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(look.colors.card).border(1.dp, look.colors.hairline, RoundedCornerShape(24.dp)).padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Box(Modifier.size(20.dp).clip(RoundedCornerShape(6.dp)).background(look.colors.accent), contentAlignment = Alignment.Center) {
+                                Icon(Icons.Mark, look.colors.onAccent, 13.dp)
+                            }
+                            Say("OpenGarden · now", look.type.tiny, color = look.colors.quiet)
+                        }
+                        Say("Type the six digits from the pairing screen", look.type.noteStrong)
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Box(Modifier.weight(1f).height(44.dp).clip(RoundedCornerShape(22.dp)).border(1.dp, look.colors.track, RoundedCornerShape(22.dp)), contentAlignment = Alignment.CenterStart) {
+                                Say("0 0 0 0 0 0", look.type.rowTitle, Modifier.padding(horizontal = 16.dp), color = look.colors.faint)
+                            }
+                            Box(Modifier.size(44.dp).clip(CircleShape).background(look.colors.accent), contentAlignment = Alignment.Center) {
+                                Icon(Icons.Forward, look.colors.onAccent, 18.dp)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Column(Modifier.padding(start = 20.dp, end = 20.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            when (at) {
+                HelperStep.Done -> MainButton("Continue", onDone)
+                is HelperStep.Working -> MainButton("Open Developer options", onBegin, enabled = false)
+                HelperStep.ToDo -> MainButton("Open Developer options", onBegin)
+                else -> MainButton("Open Developer options again", onBegin)
+            }
+            if (at != HelperStep.Done) LinkButton("Skip for now. Everything else works without it", onSkip)
+        }
+    }
+}
+
+@Composable
+private fun Numbered(number: Int, title: String, how: String) {
+    Row(Modifier.padding(vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+        Box(Modifier.size(28.dp).clip(CircleShape).background(look.colors.accent), contentAlignment = Alignment.Center) {
+            Say(number.toString(), look.type.noteStrong, color = look.colors.onAccent)
+        }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Say(title, look.type.bodyStrong)
+            Say(how, look.type.small, color = look.colors.quiet)
+        }
+    }
+}
 
 /** What the add-a-device screen has to show besides its fixed words. */
 data class AddView(

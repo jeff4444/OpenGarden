@@ -62,7 +62,7 @@ import kotlin.concurrent.thread
 /** Set with -Dopengarden.debug=true: prints pairing codes as they are shown, for tests to read. Never set in a build people use. */
 private val debug = System.getProperty("opengarden.debug") == "true"
 
-fun main() {
+fun main(args: Array<String>) {
     // Lets the black mark in the menu bar turn white on a dark menu bar, like the system's own.
     System.setProperty("apple.awt.enableTemplateImages", "true")
     // What only Apple's frameworks can do. Without it the garden still works; the features that need it don't.
@@ -88,7 +88,9 @@ fun main() {
                 board.sync.onShared = { lastShared = it }
             }
         }
-        var shown by remember { mutableStateOf(true) }
+        // Opened at login, it starts in the menu bar with no window.
+        var shown by remember { mutableStateOf("--hidden" !in args) }
+        var atLogin by remember { mutableStateOf(settings.openAtLogin) }
 
         // Closing the window leaves OpenGarden in the menu bar, still linked to the garden.
         Tray(
@@ -148,6 +150,11 @@ fun main() {
                                 clipboard?.sync?.enabled = on
                             },
                             airPods = airPods,
+                            atLogin = atLogin.takeIf { settings.app != null },
+                            onAtLogin = { on ->
+                                settings.openAtLogin = on
+                                atLogin = settings.openAtLogin
+                            },
                             choices = choices,
                             onBring = { here -> if (here) handoff?.bringHere() else handoff?.letGo() },
                             onChoice = { which, on ->
@@ -227,6 +234,8 @@ private fun InGarden(
     clipboard: ClipboardNow?,
     onClipboard: (Boolean) -> Unit,
     airPods: MacHandoff.Status?,
+    atLogin: Boolean?,
+    onAtLogin: (Boolean) -> Unit,
     choices: List<Boolean>,
     onBring: (Boolean) -> Unit,
     onChoice: (Int, Boolean) -> Unit,
@@ -300,6 +309,8 @@ private fun InGarden(
         },
         onBring = onBring,
         onChoice = onChoice,
+        atLogin = atLogin,
+        onAtLogin = onAtLogin,
     )
 
     val id = removing

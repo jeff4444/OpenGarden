@@ -46,6 +46,49 @@ class MacSettings(folder: File) {
         get() = values.getProperty("follow", "true") == "true"
         set(value) = set("follow", value.toString())
 
+    /**
+     * The app this is running from, if it is a real app (OpenGarden.app) and not a run from the
+     * source: only a real app can be opened at login.
+     */
+    val app: File? = System.getProperty("opengarden.native")?.let(::File)?.parentFile?.parentFile?.parentFile?.takeIf { it.name.endsWith(".app") }
+
+    private val atLogin = File(System.getProperty("user.home"), "Library/LaunchAgents/dev.opengarden.mac.plist")
+
+    /**
+     * Whether OpenGarden opens when the person logs in, in the menu bar with no window. macOS
+     * does the opening: this only leaves it the instruction, or takes it away.
+     */
+    var openAtLogin: Boolean
+        get() = atLogin.exists()
+        set(value) {
+            val app = app
+            if (!value || app == null) {
+                atLogin.delete()
+                return
+            }
+            atLogin.parentFile.mkdirs()
+            atLogin.writeText(
+                """
+                <?xml version="1.0" encoding="UTF-8"?>
+                <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+                <plist version="1.0">
+                <dict>
+                    <key>Label</key><string>dev.opengarden.mac</string>
+                    <key>ProgramArguments</key>
+                    <array>
+                        <string>/usr/bin/open</string>
+                        <string>-g</string>
+                        <string>${app.absolutePath.replace("&", "&amp;").replace("<", "&lt;")}</string>
+                        <string>--args</string>
+                        <string>--hidden</string>
+                    </array>
+                    <key>RunAtLoad</key><true/>
+                </dict>
+                </plist>
+                """.trimIndent() + "\n",
+            )
+        }
+
     @Synchronized
     private fun set(name: String, value: String) {
         values.setProperty(name, value)

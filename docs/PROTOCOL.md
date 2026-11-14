@@ -81,8 +81,8 @@ checks the other's. Only a holder of the garden key can produce it.
 |---|---|---|
 | 0 | The link itself | Written |
 | 1 | Device list | Written: see below |
-| 2 | Clipboard | Planned: ClipBridge's CLIP / DATA / END messages |
-| 3 | Hand-off | Planned: settings and anything too large for a beacon |
+| 2 | Clipboard | Written: see "The shared clipboard" |
+| 3 | Hand-off | Written: see "Hand-off" |
 | 4 | Joining | Written: used only on a link keyed by a join request's one-time key |
 | 16 and up | Future features | |
 
@@ -111,6 +111,40 @@ written yet.
 Each end sends a frame on channel 0 every 15 seconds, and a link that has said nothing for 45 is
 closed. When two members connect to each other at the same moment, both keep the link made by
 the member with the smaller device id and close the other.
+
+## The shared clipboard (channel 2)
+
+Each message is one byte saying what it is, then its body (JSON unless said otherwise):
+
+| # | Name | Body |
+|---|---|---|
+| 1 | HOLD | `{id, time, has, awake}`: the stamp of what this member holds, whether it still has the contents, and whether it is awake (a phone with its screen off is not) |
+| 2 | WANT | `{id}`: send me that |
+| 3 | CLIP | `{stamp: {id, time}, items: [{kind, mime, name, size}], sensitive, digest}`: a copy is coming |
+| 4 | DATA | stamp id (8 bytes), item number (4 bytes), then up to 256 KiB of that item's bytes |
+| 5 | END | `{id}`: that was all of it; put it on the clipboard |
+| 6 | SKIP | `{id}`: stop sending it, I have it or don't want it |
+
+A copy made on a device goes at once (CLIP, DATA, END) to every linked member that is awake.
+Everyone, on linking and whenever what they hold changes, says HOLD; a member that hears of a
+newer copy than its own asks for it with WANT, and a member that hears an older one from an
+awake member answers with its own HOLD. So a copy reaches members the copying device isn't
+linked to, a device that was asleep or away catches up, and nobody is sent a copy twice.
+
+A stamp's `time` only moves forward and jumps past any it has seen, so wrong clocks don't
+reorder copies. Whatever is on a clipboard when the app starts is stamped "now" with no
+contents: a restart neither sends old contents nor is handed them. `digest` is the SHA-256 of
+the items (kind, mime, name, bytes): a local copy whose digest equals what the device already
+holds is not a new copy. A copy is at most 100 MB and 20 items; `kind` is TEXT, HTML (beside
+text) or FILE (an image is a file with an image type).
+
+## Hand-off (channel 3)
+
+`{"e": earbuds, "s": state}`: what the sender is doing with those earbuds (their Bluetooth
+address). `s` is `BUSY`, `IDLE` or `AWAY` from the device that has them, `TAKING` from a device
+about to take them from one that is playing, and absent for "nothing to say any more". A
+member repeats what it is saying once a second; one not heard for three seconds is taken to
+have stopped. The same four words go out as beacons (below) for devices with no link.
 
 ## Beacons
 
