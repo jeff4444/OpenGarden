@@ -235,6 +235,8 @@ class AACPManager(private val device: AppleDevice) {
         val opcode = packet[4]
         if (opcode == MessageOpcode.UNKNOWN_55.value || opcode == MessageOpcode.AUDIO_SOURCE.value) {
             Log.i(TAG, "audio note: ${packet.joinToString(" ") { "%02X".format(it) }}")
+            // 0x55 ends in 0x32 when a music stream to the AirPods starts (0x19 when it stops).
+            if (opcode == MessageOpcode.UNKNOWN_55.value && packet.last() == 0x32.toByte()) device.onMusicStreamStarted()
         } else if (traceAll && !(opcode == MessageOpcode.MICROPHONE_STREAM.value && packet.size > 7 && packet[6] == 0x01.toByte())) {
             Log.i(TAG, "trace in: ${packet.joinToString(" ") { "%02X".format(it) }}")
         }
@@ -582,7 +584,11 @@ class AACPManager(private val device: AppleDevice) {
                 if (packet.size < 8 || packet[6] != 0x01.toByte()) {
                     // Not sound: the AirPods answering a start or a stop.
                     Log.i(TAG, "mic stream reply: ${packet.joinToString(" ") { "%02X".format(it) }}")
-                    if (packet.size > 10) micReplies.tryEmit(packet.copyOfRange(10, packet.size))
+                    if (packet.size > 10) {
+                        val body = packet.copyOfRange(10, packet.size)
+                        micReplies.tryEmit(body)
+                        device.onMicrophoneReply(body)
+                    }
                     return
                 }
                 try {

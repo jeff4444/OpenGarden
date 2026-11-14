@@ -452,7 +452,7 @@ class LibrePodsService: Service() {
                 Log.i(tag, "A2DP suspended: ${am.getParameters("A2dpSuspended")}")
             }
             when (stop) {
-                null -> device.aacp.endMicrophoneStream()
+                null -> device.endMicrophoneStream()
                 "none" -> {}
                 else -> Log.i(tag, "stopping with $stop: ${device.aacp.sendMicrophoneCommand(hex(stop))}")
             }
@@ -482,7 +482,8 @@ class LibrePodsService: Service() {
             val rms = if (samples > 0) kotlin.math.sqrt(sumSquares / samples) else 0.0
             Log.i(tag, "got $frames frames in ${lasted} ms, $outOfOrder out of order, timestamp steps ${gaps.entries.sortedByDescending { it.value }.take(4)}, " +
                 "frame bytes ${sizes.minOrNull()}..${sizes.maxOrNull()} avg ${if (sizes.isEmpty()) 0 else sizes.sum() / sizes.size}")
-            Log.i(tag, "decoded: $rate Hz x $channels, $samples samples (${if (lasted > 0) samples * 1000 / lasted else 0} per second), rms ${"%.0f".format(rms)}")
+            Log.i(tag, "decoded: $rate Hz x $channels, $samples samples (${if (lasted > 0) samples * 1000 / lasted else 0} per second), rms ${"%.0f".format(rms)}, " +
+                "${if (lasted > 0) frames * 1000 / lasted else 0} frames/s")
             // Into a WAV at the AirPods' real rate: the stream's header says 48 kHz, but 480-sample
             // frames come 133 times a second (their timestamps step 180 at 24 kHz: 7.5 ms each).
             if (rate > 0) {

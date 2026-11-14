@@ -49,7 +49,8 @@ public final class MicTest {
         System.out.println("context: " + context.getPackageName() + " uid " + android.os.Process.myUid());
         double freq = args.length > 2 ? Double.parseDouble(args[2]) : 440;
         int sourceRate = args.length > 3 ? Integer.parseInt(args[3]) : RATE;
-        if (what.equals("inject")) inject(context, seconds, freq, sourceRate);
+        if (what.equals("beep")) beep(context, seconds, freq);
+        else if (what.equals("inject")) inject(context, seconds, freq, sourceRate);
         else record(context, seconds, freq);
         System.exit(0);
     }
@@ -127,6 +128,34 @@ public final class MicTest {
             System.out.println("unregistered");
         }
     }
+
+    /** A tone from the phone's own speaker (not the headphones), as a known sound for a mic to hear. */
+    static void beep(Context context, int seconds, double freq) throws Exception {
+        AudioManager am = context.getSystemService(AudioManager.class);
+        android.media.AudioDeviceInfo speaker = null;
+        for (android.media.AudioDeviceInfo d : am.getDevices(AudioManager.GET_DEVICES_OUTPUTS))
+            if (d.getType() == android.media.AudioDeviceInfo.TYPE_BUILTIN_SPEAKER) speaker = d;
+        AudioTrack track = new AudioTrack.Builder()
+                .setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).build())
+                .setAudioFormat(new AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT).setSampleRate(RATE).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
+                .setBufferSizeInBytes(RATE)
+                .build();
+        System.out.println("speaker " + (speaker != null) + ", routed " + track.setPreferredDevice(speaker));
+        track.play();
+        short[] buf = new short[RATE / 50];
+        long n = 0;
+        long end = System.currentTimeMillis() + seconds * 1000L;
+        while (System.currentTimeMillis() < end) {
+            // freq 0: white noise instead of a tone.
+            for (int i = 0; i < buf.length; i++, n++)
+                buf[i] = (short) (freq > 0 ? Math.sin(2 * Math.PI * freq * n / RATE) * 20000 : (noise.nextDouble() * 2 - 1) * 16000);
+            track.write(buf, 0, buf.length);
+        }
+        track.stop();
+        track.release();
+    }
+
+    private static final java.util.Random noise = new java.util.Random(1);
 
     static void record(Context context, int seconds, double freq) throws Exception {
         int min = AudioRecord.getMinBufferSize(RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT);

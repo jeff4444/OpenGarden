@@ -241,6 +241,7 @@ object SystemMicrophone {
         if (streamingFor == device) return
         val link = link ?: return
         val decoding = EldDecoder()
+        val leveller = Leveller(RATE)
         decoder = decoding
         streamingFor = device
         streamStartedAt = SystemClock.elapsedRealtime()
@@ -250,7 +251,12 @@ object SystemMicrophone {
         frameJob = scope.launch(start = CoroutineStart.UNDISPATCHED) {
             device.microphoneFrames.collect { frame ->
                 lastFrameAt = SystemClock.elapsedRealtime()
-                runCatching { decoding.decode(frame.accessUnit) { pcm -> link.micSound(pcm) } }
+                runCatching {
+                    decoding.decode(frame.accessUnit) { pcm ->
+                        leveller.process(pcm)
+                        link.micSound(pcm)
+                    }
+                }
             }
         }
         val asked = device.openMicrophone(USER)

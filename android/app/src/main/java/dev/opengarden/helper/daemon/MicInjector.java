@@ -19,6 +19,7 @@ package dev.opengarden.helper.daemon;
 
 import android.content.Context;
 import android.media.AudioAttributes;
+import android.media.AudioDeviceInfo;
 import android.media.AudioFormat;
 import android.media.AudioManager;
 import android.media.AudioRecordingConfiguration;
@@ -61,6 +62,12 @@ final class MicInjector {
     private static final int QUEUE_BLOCKS = 24;
     /** No sound for this long: stop playing into the mix, so Android hands recordings back to the phone's mic. */
     private static final long IDLE_MS = 600;
+    /**
+     * A recording still on another mic this long after the sound started coming chose that mic
+     * itself (an app's own choice of device comes before any policy; Recorder does this), so it's
+     * left alone and doesn't keep the AirPods' mic on.
+     */
+    private static final long PINNED_MS = 1500;
 
     private static final int[] PRESETS = {
             MediaRecorder.AudioSource.MIC,
@@ -82,6 +89,15 @@ final class MicInjector {
     private AudioManager.AudioRecordingCallback callback;
     private volatile boolean running;
     private boolean wanted;
+    private Handler on;
+    /** Since when sound has been playing into the mix (uptime), or 0. */
+    private volatile long playingSince;
+    /** Recordings (by session) not on the mix, since when; and those that chose their own mic. */
+    private final java.util.Map<Integer, Long> offMixSince = new java.util.HashMap<>();
+    private final java.util.Set<Integer> pinned = new java.util.HashSet<>();
+    private final Runnable recheck = () -> {
+        if (running && audio != null) check(audio.getActiveRecordingConfigurations());
+    };
 
     MicInjector(Listener listener) {
         this.listener = listener;
@@ -131,6 +147,7 @@ final class MicInjector {
     }
 
     private void setUp(int rate, Handler h) throws Exception {
+        on = h;
         Context context = ShellContext.get();
         audio = context.getSystemService(AudioManager.class);
 
@@ -202,6 +219,7 @@ final class MicInjector {
                     if (block == null) {
                         if (playing) {
                             playing = false;
+                            playingSince = 0;
                             to.pause();
                             to.flush();
                             Log.i("no sound from the AirPods; recordings go back to the phone's mic");
@@ -211,7 +229,11 @@ final class MicInjector {
                     if (!playing) {
                         playing = true;
                         to.play();
+                        playingSince = android.os.SystemClock.uptimeMillis();
                         Log.i("the AirPods' sound is coming; recordings move to it");
+                        // See which recordings moved, once they have had the time to.
+                        Handler hh = on;
+                        if (hh != null) hh.postDelayed(recheck, PINNED_MS + 100);
                     }
                     to.write(block, 0, block.length);
                 } catch (InterruptedException e) {
@@ -241,11 +263,40 @@ final class MicInjector {
      * sound comes, then from the mix); tells the listener when that changes.
      */
     private void check(List<AudioRecordingConfiguration> configs) {
+        long time = android.os.SystemClock.uptimeMillis();
+        long since = playingSince;
         boolean now = false;
+        boolean again = false;
+        java.util.Set<Integer> active = new java.util.HashSet<>();
         for (AudioRecordingConfiguration c : configs) {
-            if (c.isClientSilenced()) continue;
-            int source = c.getClientAudioSource();
-            for (int p : PRESETS) if (p == source) now = true;
+            if (c.isClientSilenced() || !taken(c.getClientAudioSource())) continue;
+            int session = c.getClientAudioSessionId();
+            active.add(session);
+            if (pinned.contains(session)) continue;
+            AudioDeviceInfo from = c.getAudioDevice();
+            int type = from == null ? -1 : from.getType();
+            // It chose the AirPods' call mic itself: that is what it gets.
+            if (type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO || type == AudioDeviceInfo.TYPE_BLE_HEADSET) continue;
+            if (type == AudioDeviceInfo.TYPE_REMOTE_SUBMIX || since == 0) {
+                offMixSince.remove(session);
+            } else {
+                Long seen = offMixSince.get(session);
+                if (seen == null) offMixSince.put(session, time);
+                long from0 = Math.max(since, seen == null ? time : seen);
+                if (time - from0 >= PINNED_MS) {
+                    pinned.add(session);
+                    Log.i(who(c) + " chose its own mic; leaving it be");
+                    continue;
+                }
+                again = true;
+            }
+            now = true;
+        }
+        pinned.retainAll(active);
+        offMixSince.keySet().retainAll(active);
+        if (again && on != null) {
+            on.removeCallbacks(recheck);
+            on.postDelayed(recheck, PINNED_MS + 100);
         }
         if (now == wanted) return;
         wanted = now;
@@ -254,6 +305,20 @@ final class MicInjector {
             listener.wanted(now);
         } catch (Throwable ignored) {
         }
+    }
+
+    /** The recording app's package (a hidden getter; the shell may read it), for the log. */
+    private static String who(AudioRecordingConfiguration c) {
+        try {
+            return String.valueOf(AudioRecordingConfiguration.class.getMethod("getClientPackageName").invoke(c));
+        } catch (Throwable t) {
+            return "an app";
+        }
+    }
+
+    private static boolean taken(int source) {
+        for (int p : PRESETS) if (p == source) return true;
+        return false;
     }
 
     /** Sound for the mix: 16-bit mono at the rate [start] was given. */
@@ -294,5 +359,8 @@ final class MicInjector {
         }
         queue.clear();
         wanted = false;
+        playingSince = 0;
+        Handler hh = on;
+        if (hh != null) hh.removeCallbacks(recheck);
     }
 }

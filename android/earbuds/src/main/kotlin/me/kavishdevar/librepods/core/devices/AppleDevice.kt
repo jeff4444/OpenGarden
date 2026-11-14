@@ -45,6 +45,8 @@ import kotlin.time.Duration.Companion.seconds
 private const val TAG = "AppleDevice"
 // The recorder's name among the mic's users.
 private const val RECORDER = "recorder"
+// After the mic stops with no music playing, music that starts within this long gets restarted.
+private const val REPAIR_WINDOW_MS = 5_000L
 
 @SuppressLint("MissingPermission")
 class AppleDevice(
@@ -316,6 +318,20 @@ class AppleDevice(
     }
 
     /**
+     * The AirPods answered a mic-stream command. A start can come late: asked for just as a call
+     * (or an app wanting the call mic) took the AirPods, they hold it, ignore the stop, and start
+     * streaming once the call ends, with nobody listening. Such a start is stopped at once.
+     */
+    internal fun onMicrophoneReply(body: ByteArray) {
+        if (body.firstOrNull() != 0x01.toByte()) return
+        synchronized(micUsers) {
+            if (micUsers.isNotEmpty()) return
+        }
+        Log.i(TAG, "the AirPods started their mic for nobody (a late answer); stopping it")
+        endMicrophoneStream()
+    }
+
+    /**
      * Stops the mic stream so the music stays in both ears. Stopping it while music plays leaves
      * the AirPods playing in one ear only (the second bud stops getting the sound: 0x55 drops to its
      * "not streaming" value although the music goes on), until the music stream next pauses and
@@ -323,24 +339,50 @@ class AppleDevice(
      * straight away: a blip of about half a second, instead of the minutes in one ear (or the
      * seconds of silence that disconnecting and reconnecting A2DP used to cost).
      */
-    private fun endMicrophoneStream() {
+    fun endMicrophoneStream() {
         if (!aacp.endMicrophoneStream()) return
         CoroutineScope(Dispatchers.IO).launch {
             val answered = kotlinx.coroutines.withTimeoutOrNull(1500.milliseconds) {
                 aacp.micReplies.first { it.firstOrNull() == 0x04.toByte() }
             } != null
-            val audio = context.getSystemService(android.media.AudioManager::class.java)
-            // Only while music is streaming to them (with nothing playing, the next play starts both
-            // buds afresh), and never during a call, when Android holds the music stream paused
-            // itself. (Not isMusicActive: the helper's own track into the mic counts as music.)
-            if (a2dpStreaming() && audio.mode == android.media.AudioManager.MODE_NORMAL) {
-                audio.setParameters("A2dpSuspended=true")
-                audio.setParameters("A2dpSuspended=false")
-                Log.i(TAG, "mic stream stopped${if (answered) "" else " (no answer)"}; music stream restarted so both buds play")
+            // Music streaming now: restart it. Not streaming: a music stream that starts in the next
+            // few seconds comes up in one ear too (seen with a video played back right after
+            // recording it), so that one is restarted once it has started.
+            // (Not isMusicActive: the helper's own track into the mic counts as music.)
+            if (a2dpStreaming()) {
+                restartMusicStream("mic stream stopped${if (answered) "" else " (no answer)"}")
             } else {
-                Log.i(TAG, "mic stream stopped${if (answered) "" else " (no answer)"}")
+                repairStartUntil = SystemClock.elapsedRealtime() + REPAIR_WINDOW_MS
+                Log.i(TAG, "mic stream stopped${if (answered) "" else " (no answer)"}; watching for music starting")
             }
         }
+    }
+
+    /** Until when (elapsed realtime) a music stream that starts is restarted, after a mic stop. */
+    @Volatile private var repairStartUntil = 0L
+
+    /** The AirPods say a music stream to them started. */
+    internal fun onMusicStreamStarted() {
+        val until = repairStartUntil
+        if (until == 0L || SystemClock.elapsedRealtime() > until) return
+        repairStartUntil = 0L
+        CoroutineScope(Dispatchers.IO).launch {
+            delay(300.milliseconds) // let it settle first
+            restartMusicStream("music started soon after the mic stopped")
+        }
+    }
+
+    /** Pauses and resumes the music stream to the AirPods, so both buds play: a blip of about half a second. */
+    private fun restartMusicStream(why: String) {
+        val audio = context.getSystemService(android.media.AudioManager::class.java)
+        // Never during a call, when Android holds the music stream paused itself.
+        if (audio.mode != android.media.AudioManager.MODE_NORMAL) {
+            Log.i(TAG, "$why; in a call, leaving the music stream alone")
+            return
+        }
+        audio.setParameters("A2dpSuspended=true")
+        audio.setParameters("A2dpSuspended=false")
+        Log.i(TAG, "$why; music stream restarted so both buds play")
     }
 
     @Volatile private var a2dp: android.bluetooth.BluetoothA2dp? = null
