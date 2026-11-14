@@ -62,9 +62,7 @@ fun main() {
     // Lets the black mark in the menu bar turn white on a dark menu bar, like the system's own.
     System.setProperty("apple.awt.enableTemplateImages", "true")
     val platform = MacPlatform()
-    val ownPicture: Painter? = runCatching {
-        platform.picture()?.let { BitmapPainter(Image.makeFromEncoded(it.readBytes()).toComposeImageBitmap()) }
-    }.getOrNull()
+    val ownPicture: Painter? = runCatching { platform.picture()?.let(::trimmed) }.getOrNull()
 
     application {
         var state by remember { mutableStateOf(Member.State()) }
@@ -125,6 +123,25 @@ fun main() {
             }
         }
     }
+}
+
+/**
+ * A picture without the clear space around what it shows. macOS's picture of a Mac leaves a wide
+ * margin, which would make the Mac look small beside devices whose pictures fill their frame.
+ */
+private fun trimmed(file: java.io.File): Painter {
+    val image = javax.imageio.ImageIO.read(file)
+    var left = image.width; var top = image.height; var right = -1; var bottom = -1
+    for (y in 0 until image.height) for (x in 0 until image.width) {
+        if ((image.getRGB(x, y) ushr 24) > 8) {
+            if (x < left) left = x
+            if (x > right) right = x
+            if (y < top) top = y
+            if (y > bottom) bottom = y
+        }
+    }
+    val shown = if (right < left) image else image.getSubimage(left, top, right - left + 1, bottom - top + 1)
+    return BitmapPainter(shown.toComposeImageBitmap())
 }
 
 /** Not in a garden yet: show a code and wait for a phone to scan it. */

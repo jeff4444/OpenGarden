@@ -71,10 +71,12 @@ garden in Application Support (private, out of Time Machine), links over Wi-Fi w
 picture of this Mac, and stays in the menu bar when its window is closed.
 
 Checked: every screen drawn and compared with the design; the running app let in by a test
-phone (`tools/peer`), linked, and its garden saved and reopened.
+phone (`tools/peer`), linked, and its garden saved and reopened. And for real, on 14 Nov 2026:
+a Pixel 6a scanned this Mac's code with its camera, the Mac joined the phone's garden with both
+pairs of earbuds in it, each shows the other as nearby, and after the Mac app restarted the
+phone found it again by itself. That is the test this step was to be done by.
 
-Still to do: a real phone scanning a real Mac's code (the test this step is done by); the
-menu-bar panel as designed (today the menu-bar item only opens the window or quits); start at
+Still to do: the menu-bar panel as designed (today the menu-bar item only opens the window or quits); start at
 login; listening for other Macs (it announces, phones find it, but two Macs don't find each
 other yet); sharing a Mac's picture with the garden so phones show it; the Swift native layer;
 a slim, properly packaged app (see Open questions).
