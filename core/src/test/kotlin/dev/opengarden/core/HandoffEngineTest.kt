@@ -1,0 +1,240 @@
+package dev.opengarden.core
+
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+class HandoffEngineTest {
+    private val IDLE = 0x04
+    private val PLAYING = 0x05
+    private val CALL = 0x06
+
+    /** One device, with time under the test's control. Everything the engine asks for is written down. */
+    private inner class Device(kind: DeviceKind = DeviceKind.MAC, settings: Handoff.Settings = Handoff.Settings()) : HandoffEngine.Hands {
+        val did = ArrayList<String>()
+        var now = 1_000_000L
+        var here = false
+        var worn = true
+        var host = IDLE
+        var playing = false
+        var touchedAt = 0L
+        var callHere = false
+        var heardEarbuds = true
+        val engine = HandoffEngine(kind, this, settings)
+
+        override fun take() { did += "take" }
+        override fun release() { did += "release"; here = false }
+        override fun pause() { did += "pause"; playing = false }
+        override fun quiet(on: Boolean) { did += if (on) "quiet" else "unquiet" }
+        override fun say(state: Beacon.State?) { did += "say ${state ?: "nothing"}" }
+
+        /** Lets [ms] pass, the platform reporting ten times a second as it does. */
+        fun pass(ms: Long, during: () -> Unit = {}) {
+            repeat((ms / 100).toInt()) {
+                now += 100
+                during()
+                engine.tick(HandoffEngine.Seen(here, if (heardEarbuds) 100 else null, worn, host, playing, now - touchedAt, callHere), now)
+            }
+        }
+        fun touch() { touchedAt = now }
+        fun play() { playing = true }
+        fun connected() { here = true; engine.takeEnded(true) }
+        fun holderSays(state: Beacon.State?, kind: DeviceKind = DeviceKind.PHONE) = engine.heard("other", kind, state, now)
+        fun took() = "take" in did
+    }
+
+    @Test
+    fun `a song the person just started brings idle earbuds over at once, quietly`() = with(Device()) {
+        pass(1_000)
+        touch(); play()
+        pass(100)
+        assertEquals(listOf("quiet"), did.filter { it == "quiet" || it == "take" })
+        pass(200)
+        assertTrue(took())
+        connected()
+        pass(200)
+        assertTrue("unquiet" in did)
+        assertEquals("say BUSY", did.last { it.startsWith("say") })
+    }
+
+    @Test
+    fun `a short sound nobody asked for never moves them, a long one does`() {
+        with(Device()) {
+            pass(60_000) // nobody has touched this device for a minute
+            play()
+            pass(1_000, during = {})
+            playing = false
+            pass(1_000)
+            assertFalse(took())
+            assertEquals(did.count { it == "quiet" }, did.count { it == "unquiet" })
+        }
+        with(Device()) {
+            pass(60_000)
+            play()
+            pass(1_400)
+            assertFalse(took())
+            pass(300)
+            assertTrue(took())
+        }
+    }
+
+    @Test
+    fun `nothing is taken from a call, or when they are in nobody's ears, or when they are out of reach`() {
+        with(Device()) { host = CALL; pass(500); touch(); play(); pass(5_000); assertFalse(took()) }
+        with(Device()) { worn = false; pass(500); touch(); play(); pass(5_000); assertFalse(took()) }
+        with(Device()) { heardEarbuds = false; pass(500); touch(); play(); pass(5_000); assertFalse(took()) }
+    }
+
+    @Test
+    fun `the newest play wins over a playing device after a moment, and says so first`() = with(Device()) {
+        host = PLAYING
+        pass(500, during = { holderSays(Beacon.State.BUSY) })
+        touch(); play()
+        pass(1_400, during = { holderSays(Beacon.State.BUSY) })
+        assertFalse(took())
+        pass(300, during = { holderSays(Beacon.State.BUSY) })
+        assertTrue(took())
+        assertTrue(did.indexOf("say TAKING") in 0 until did.indexOf("take"))
+    }
+
+    @Test
+    fun `a playing device keeps them when the sound here wasn't started by the person, or the setting is off`() {
+        with(Device()) {
+            host = PLAYING
+            pass(60_000, during = { holderSays(Beacon.State.BUSY) })
+            play() // a video starting by itself
+            pass(5_000, during = { holderSays(Beacon.State.BUSY) })
+            assertFalse(took())
+        }
+        with(Device(settings = Handoff.Settings(takeFromBusy = false))) {
+            host = PLAYING
+            pass(500, during = { holderSays(Beacon.State.BUSY) })
+            touch(); play()
+            pass(5_000, during = { holderSays(Beacon.State.BUSY) })
+            assertFalse(took())
+        }
+    }
+
+    @Test
+    fun `a device that says it has gone idle is believed before the earbuds catch up`() = with(Device()) {
+        // The phone paused a moment ago; the earbuds still say "playing" and will for seconds.
+        host = PLAYING
+        pass(300, during = { holderSays(Beacon.State.IDLE) })
+        touch(); play()
+        pass(400, during = { holderSays(Beacon.State.IDLE) })
+        assertTrue(took())
+        assertFalse("say TAKING" in did)
+    }
+
+    @Test
+    fun `taken straight back mid-song, a device stops taking from playing devices for a while`() = with(Device()) {
+        host = PLAYING
+        pass(300, during = { holderSays(Beacon.State.BUSY) })
+        touch(); play()
+        pass(1_800, during = { holderSays(Beacon.State.BUSY) })
+        assertTrue(took())
+        connected()
+        pass(3_000)
+        // The other device plays again and takes them back.
+        here = false
+        playing = true
+        pass(1_000, during = { holderSays(Beacon.State.BUSY) })
+        did.clear()
+        playing = false
+        pass(1_000, during = { holderSays(Beacon.State.BUSY) })
+        touch(); play()
+        pass(10_000, during = { holderSays(Beacon.State.BUSY) })
+        assertFalse(took())
+        // Idle earbuds are still taken.
+        playing = false
+        host = IDLE
+        pass(1_000, during = { holderSays(Beacon.State.IDLE) })
+        touch(); play()
+        pass(500, during = { holderSays(Beacon.State.IDLE) })
+        assertTrue(took())
+    }
+
+    @Test
+    fun `it gives way to a device that says it is taking, and losing them unasked doesn't blast the speakers`() {
+        with(Device()) {
+            here = true; playing = true
+            pass(1_000)
+            did.clear()
+            pass(300, during = { engine.heard("phone", DeviceKind.PHONE, Beacon.State.TAKING, now) })
+            assertEquals(listOf("pause", "release"), did.filter { it == "pause" || it == "release" || it == "quiet" })
+        }
+        with(Device()) {
+            here = true; playing = true
+            pass(1_000)
+            did.clear()
+            here = false // taken without warning
+            pass(200)
+            assertEquals(listOf("pause", "quiet"), did.filter { it == "pause" || it == "quiet" })
+            pass(1_000)
+            assertTrue("unquiet" in did)
+        }
+    }
+
+    @Test
+    fun `the device that has them says how busy it is`() = with(Device()) {
+        here = true
+        touch(); play()
+        pass(500)
+        assertEquals("say BUSY", did.last())
+        playing = false
+        pass(500)
+        assertEquals("say IDLE", did.last())
+        pass(61_000) // untouched and silent for a minute
+        assertEquals("say AWAY", did.last())
+        here = false
+        pass(200)
+        assertEquals("say nothing", did.last())
+    }
+
+    @Test
+    fun `with nothing playing they follow the device in use, but not back and forth`() = with(Device()) {
+        pass(500, during = { holderSays(Beacon.State.AWAY) })
+        touch()
+        pass(300, during = { holderSays(Beacon.State.AWAY); touch() })
+        assertTrue(took())
+        connected()
+        pass(1_000)
+        here = false
+        did.clear()
+        pass(10_000, during = { holderSays(Beacon.State.AWAY); touch() })
+        assertFalse(took())
+        pass(11_000, during = { holderSays(Beacon.State.AWAY); touch() })
+        assertTrue(took())
+    }
+
+    @Test
+    fun `a Mac leaves another Mac's earbuds to macOS, a phone does not`() {
+        with(Device(DeviceKind.MAC)) {
+            pass(500, during = { holderSays(Beacon.State.IDLE, DeviceKind.MAC) })
+            touch(); play()
+            pass(5_000, during = { holderSays(Beacon.State.IDLE, DeviceKind.MAC) })
+            assertFalse(took())
+        }
+        with(Device(DeviceKind.PHONE)) {
+            pass(500, during = { holderSays(Beacon.State.IDLE, DeviceKind.MAC) })
+            touch(); play()
+            pass(500, during = { holderSays(Beacon.State.IDLE, DeviceKind.MAC) })
+            assertTrue(took())
+        }
+    }
+
+    @Test
+    fun `a call here takes them at once, except from another call`() {
+        with(Device(DeviceKind.PHONE)) { host = PLAYING; pass(60_000); callHere = true; pass(200); assertTrue(took()) }
+        with(Device(DeviceKind.PHONE)) { host = CALL; pass(500); callHere = true; pass(2_000); assertFalse(took()) }
+    }
+
+    @Test
+    fun `asking for them by hand takes them whatever the rules say`() = with(Device()) {
+        host = PLAYING
+        pass(500)
+        engine.takeNow(now)
+        assertTrue(took())
+    }
+}

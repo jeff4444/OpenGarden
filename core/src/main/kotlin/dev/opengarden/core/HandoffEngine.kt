@@ -1,0 +1,329 @@
+/*
+    OpenGarden: one garden for your Android phones, Macs and earbuds.
+    Copyright (C) 2026 OpenGarden contributors
+
+    This program is free software: you can redistribute it and/or modify
+    it under the terms of the GNU General Public License as published by
+    the Free Software Foundation, either version 3 of the License, or
+    any later version.
+
+    This program is distributed in the hope that it will be useful,
+    but WITHOUT ANY WARRANTY; without even the implied warranty of
+    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+    GNU General Public License for more details.
+
+    You should have received a copy of the GNU General Public License
+    along with this program.  If not, see <https://www.gnu.org/licenses/>.
+*/
+
+package dev.opengarden.core
+
+/**
+ * Hand-off for one device and one pair of earbuds: the earbuds move, by themselves, to the
+ * device the person is using. The rules are [Handoff]'s; this is what turns them into action
+ * over time: it remembers when a sound began, waits out the short ones, keeps the speakers quiet
+ * meanwhile, tells the others before interrupting them, gives way when another device says it is
+ * taking, and backs off after being overruled.
+ *
+ * It sees and does nothing itself. The platform tells it what it sees ([tick], [heard]) about
+ * ten times a second, and carries out what it asks through [Hands]. The phone and the Mac run
+ * this same class, so they can no longer disagree about the rules.
+ *
+ * With more than two devices nothing changes: whichever device holds the earbuds says how busy
+ * it is, the others hear it, and each decides for itself. One exception: between two Macs,
+ * macOS moves AirPods itself, so a Mac leaves another Mac's AirPods to macOS.
+ */
+class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Volatile var settings: Handoff.Settings = Handoff.Settings()) {
+
+    /** What the platform can do. Each returns at once; how a take ended is reported with [takeEnded]. */
+    interface Hands {
+        /** Connect the earbuds to this device and make them its sound output. */
+        fun take()
+
+        /** Let the earbuds go (disconnect them from this device). */
+        fun release()
+
+        /** Pause whatever is playing on this device. */
+        fun pause()
+
+        /** Keep this device's own speakers silent ([on]) or let them sound again. */
+        fun quiet(on: Boolean)
+
+        /**
+         * Tell the rest of the garden what this device is doing with the earbuds: [Beacon.State.BUSY],
+         * IDLE or AWAY while it holds them, TAKING when it is about to take them from a device
+         * that is playing, null when it has nothing to say. Called only when it changes.
+         */
+        fun say(state: Beacon.State?)
+
+        /** Something worth a line in the log; never anything private. */
+        fun note(text: String) {}
+    }
+
+    /** What the platform sees right now. */
+    data class Seen(
+        /** The earbuds are connected to this device. */
+        val here: Boolean,
+        /** How long ago the earbuds' own broadcast was last heard; null if never. */
+        val heardEarbudsAgo: Long?,
+        /** At least one of them is in an ear. */
+        val worn: Boolean,
+        /** The earbuds' host-state byte from that broadcast (see [Handoff.hostFromAirPods]). */
+        val hostState: Int,
+        /** The person's own sound (music, video, a game: not a notification) is playing on this device. */
+        val playing: Boolean,
+        /** How long since the person last touched this device. */
+        val sinceTouched: Long,
+        /** This device is ringing or in a call. */
+        val callHere: Boolean = false,
+    )
+
+    private class Said(val kind: DeviceKind, val state: Beacon.State, var at: Long, val since: Long)
+
+    private val said = HashMap<String, Said>()
+    private val overrule = Handoff.Overrule()
+
+    private var was: Seen? = null
+    private var playingSince = 0L
+    private var wornSince = 0L
+    private var silentSince = 0L
+    /** There is a fresh reason to take: a sound began, or the earbuds went in while one played. Used up by a take. */
+    private var armed = false
+    private var saying: Beacon.State? = null
+    private var takingSaidUntil = 0L
+    private var taking = false
+    private var takeStarted = 0L
+    private var releasingUntil = 0L
+    private var quietWhileWaiting = false
+    private var quietAfterLoss = false
+    private var lostAt = 0L
+    private var leftAt = 0L
+    private var followedAt = 0L
+    private var yieldedAt = 0L
+    private var explained = false
+
+    /** A short account of what the engine last decided, for a screen or a log. */
+    @Volatile var last: String = ""
+        private set
+
+    /**
+     * Another member said what it is doing with the earbuds (over the garden link or by beacon), or
+     * with null that it has stopped saying anything. Whoever holds them keeps saying so, about
+     * once a second; a member not heard from for [HEARD_FOR] is taken to have nothing to say.
+     */
+    @Synchronized
+    fun heard(member: String, kind: DeviceKind, state: Beacon.State?, now: Long) {
+        if (state == null) {
+            said.remove(member)
+            return
+        }
+        val before = said[member]
+        if (before != null && before.state == state && now - before.at <= GAP) before.at = now
+        else said[member] = Said(kind, state, now, now)
+    }
+
+    /** The person asked for the earbuds here, now. */
+    @Synchronized
+    fun takeNow(now: Long) {
+        if (!taking) startTake(now, interrupting = false, why = "asked for")
+    }
+
+    /** The person sent the earbuds away from this device. */
+    @Synchronized
+    fun releaseNow(now: Long) {
+        releasingUntil = now + RELEASING_FOR
+        hands.release()
+    }
+
+    /** The take the engine asked for has ended. */
+    @Synchronized
+    fun takeEnded(success: Boolean) {
+        taking = false
+        if (quietWhileWaiting) {
+            quietWhileWaiting = false
+            hands.quiet(false)
+        }
+        last = if (success) "Connected" else "Couldn't connect"
+        hands.note("take ended: $last")
+    }
+
+    @Synchronized
+    fun tick(seen: Seen, now: Long) {
+        val before = was
+        was = seen
+        said.values.removeAll { now - it.at > HEARD_FOR }
+
+        // What changed since last time.
+        if (before == null || seen.here != before.here) {
+            if (seen.here) silentSince = now else if (before != null) lost(seen, now)
+        }
+        if (seen.playing && before?.playing != true) {
+            playingSince = now
+            armed = true
+            explained = false
+        }
+        if (!seen.playing) {
+            if (before?.playing == true) silentSince = now
+            armed = false
+        }
+        if (seen.worn && before?.worn != true) {
+            wornSince = now
+            if (seen.playing) armed = true
+        }
+        if (quietAfterLoss && (!seen.playing || seen.here) && now - lostAt > UNQUIET_AFTER) {
+            quietAfterLoss = false
+            hands.quiet(false)
+        }
+
+        val holder = holder(now)
+        val someoneTaking = said.values.any { it.state == Beacon.State.TAKING }
+
+        // Give way to a device that says it is taking them, so its connection is quick and nothing
+        // plays on here meanwhile. Between two Macs macOS does this itself.
+        if (seen.here && someoneTaking && now >= releasingUntil && now - yieldedAt > YIELD_EVERY &&
+            !(self == DeviceKind.MAC && said.values.any { it.state == Beacon.State.TAKING && it.kind == DeviceKind.MAC })
+        ) {
+            yieldedAt = now
+            if (seen.playing) hands.pause()
+            releasingUntil = now + RELEASING_FOR
+            hands.note("giving way to a device that is taking them")
+            hands.release()
+        }
+
+        say(
+            when {
+                seen.here -> Handoff.beacon(seen.playing || seen.callHere, seen.sinceTouched, now - silentSince)
+                now < takingSaidUntil -> Beacon.State.TAKING
+                else -> null
+            },
+        )
+
+        if (taking) {
+            if (now - takeStarted > TAKE_TIMEOUT) takeEnded(false)
+            return
+        }
+
+        val fresh = seen.heardEarbudsAgo != null && seen.heardEarbudsAgo <= EARBUDS_HEARD_FOR
+        // Between two Macs, macOS decides.
+        val applesBusiness = self == DeviceKind.MAC && holder?.kind == DeviceKind.MAC
+        val decision = if (seen.here || !fresh || applesBusiness) Handoff.Decision.Leave(Handoff.Why.ALREADY_HERE) else decide(seen, holder, someoneTaking, now)
+
+        when (decision) {
+            is Handoff.Decision.Wait -> {
+                if (!quietWhileWaiting) {
+                    quietWhileWaiting = true
+                    hands.quiet(true)
+                }
+            }
+            is Handoff.Decision.Take -> {
+                if (decision.why == Handoff.Why.IN_USE_HERE) followedAt = now
+                startTake(now, decision.interrupting, decision.why.name)
+            }
+            is Handoff.Decision.Leave -> {
+                if (quietWhileWaiting) {
+                    quietWhileWaiting = false
+                    hands.quiet(false)
+                }
+                // Say once why a sound isn't bringing them over, for whoever reads the log.
+                if (!seen.here && fresh && seen.worn && armed && !explained && now - playingSince > 500) {
+                    explained = true
+                    last = decision.why.name
+                    hands.note("leaving them: ${decision.why}")
+                }
+            }
+        }
+    }
+
+    private fun decide(seen: Seen, holder: Said?, someoneTaking: Boolean, now: Long): Handoff.Decision {
+        // A call here outranks everything but a call there.
+        val earbudsSay = Handoff.hostFromAirPods(seen.hostState)
+        if (seen.callHere && seen.worn && earbudsSay != Handoff.Host.ON_CALL) return Handoff.Decision.Take(Handoff.Why.PLAY_STARTED, interrupting = earbudsSay == Handoff.Host.PLAYING)
+
+        val since = maxOf(playingSince, wornSince)
+        val touchedAt = now - seen.sinceTouched
+        val situation = Handoff.Situation(
+            here = false,
+            worn = seen.worn,
+            host = host(earbudsSay, holder, someoneTaking, now),
+            hostAway = holder?.state == Beacon.State.AWAY && now - holder.at <= AWAY_HEARD_FOR,
+            soundHere = seen.playing && armed,
+            soundFor = now - since,
+            startedByPerson = touchedAt - since > -Handoff.STARTED_WITHIN,
+            inUse = seen.sinceTouched < IN_USE_NOW,
+            overruled = overrule.active(now),
+            sinceFollowed = now - maxOf(followedAt, leftAt),
+        )
+        return Handoff.decide(situation, settings)
+    }
+
+    /**
+     * What the device that has the earbuds is doing. The earbuds say so themselves, but late: a
+     * phone's keep saying "playing" for about five seconds after a pause. So the holder's own word
+     * counts for more: "busy" or "taking" at once, and "idle" over the earbuds' "playing" for
+     * the first [TRUST_IDLE_FOR] after it began saying so.
+     */
+    private fun host(earbudsSay: Handoff.Host, holder: Said?, someoneTaking: Boolean, now: Long): Handoff.Host = when {
+        earbudsSay == Handoff.Host.ON_CALL -> Handoff.Host.ON_CALL
+        someoneTaking || holder?.state == Beacon.State.BUSY -> Handoff.Host.PLAYING
+        holder != null && earbudsSay == Handoff.Host.PLAYING && now - holder.since <= TRUST_IDLE_FOR -> Handoff.Host.IDLE
+        else -> earbudsSay
+    }
+
+    /** The member that says it holds the earbuds, if one does. */
+    private fun holder(now: Long): Said? = said.values.filter { it.state != Beacon.State.TAKING }.maxByOrNull { it.at }
+
+    private fun startTake(now: Long, interrupting: Boolean, why: String) {
+        armed = false
+        taking = true
+        takeStarted = now
+        if (interrupting) {
+            overrule.tookFromBusy(now)
+            takingSaidUntil = now + SAY_TAKING_FOR
+            say(Beacon.State.TAKING)
+        }
+        last = "Connecting"
+        hands.note("taking them: $why")
+        hands.take()
+    }
+
+    /** The earbuds left this device. If it wasn't this device's doing, don't let its sound burst out of the speakers. */
+    private fun lost(seen: Seen, now: Long) {
+        leftAt = now
+        if (overrule.lost(now, seen.playing)) hands.note("taken straight back: not taking from a playing device for a while")
+        if (now < releasingUntil) return
+        armed = false
+        if (seen.playing) {
+            lostAt = now
+            hands.pause()
+            quietAfterLoss = true
+            hands.quiet(true)
+        }
+    }
+
+    private fun say(state: Beacon.State?) {
+        if (state == saying) return
+        saying = state
+        hands.say(state)
+    }
+
+    companion object {
+        /** The earbuds' broadcast counts as current for this long. */
+        const val EARBUDS_HEARD_FOR = 10_000L
+        /** A member's word about the earbuds counts for this long after it was last heard. */
+        const val HEARD_FOR = 3_000L
+        /** Heard again within this of the last time, a member has been saying the same thing all along. */
+        private const val GAP = 3_000L
+        /** A holder's "idle" outweighs the earbuds' "playing" for this long after it began saying so. */
+        const val TRUST_IDLE_FOR = 8_000L
+        /** "Away" must have been heard this recently to bring the earbuds over ahead of time. */
+        private const val AWAY_HEARD_FOR = 2_000L
+        /** The person is using this device right now: touched within this. */
+        private const val IN_USE_NOW = 2_000L
+        const val TAKE_TIMEOUT = 10_000L
+        /** A device about to take the earbuds from one that is playing says so for this long. */
+        const val SAY_TAKING_FOR = 4_000L
+        private const val RELEASING_FOR = 3_000L
+        private const val YIELD_EVERY = 5_000L
+        private const val UNQUIET_AFTER = 600L
+    }
+}
