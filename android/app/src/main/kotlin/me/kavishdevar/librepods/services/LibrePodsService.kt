@@ -437,7 +437,7 @@ class LibrePodsService: Service() {
                     }
                 }
             }
-            val sent = if (start != null) device.aacp.sendMicrophoneCommand(hex(start)) else device.aacp.requestMicrophoneStream()
+            val sent = device.openMicrophone("probe", start?.let { hex(it) })
             Log.i(tag, "asked for the mic stream (${start ?: "usual"}): $sent")
             delay(1500)
             Log.i(tag, "1.5 s in: $frames frames, ${audioLinks()}")
@@ -452,7 +452,7 @@ class LibrePodsService: Service() {
                 Log.i(tag, "A2DP suspended: ${am.getParameters("A2dpSuspended")}")
             }
             when (stop) {
-                null -> device.endMicrophoneStream()
+                null -> device.closeMicrophone("probe")
                 "none" -> {}
                 else -> Log.i(tag, "stopping with $stop: ${device.aacp.sendMicrophoneCommand(hex(stop))}")
             }

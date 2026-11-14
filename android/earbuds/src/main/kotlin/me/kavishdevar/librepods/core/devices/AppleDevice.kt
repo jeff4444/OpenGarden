@@ -300,11 +300,16 @@ class AppleDevice(
     /** The mic stream is on (someone is using it). */
     val microphoneOpen: Boolean get() = synchronized(micUsers) { micUsers.isNotEmpty() }
 
-    /** Starts the AirPods' mic stream for [user], if it isn't already running for someone else. */
-    fun openMicrophone(user: String): Boolean = synchronized(micUsers) {
+    /**
+     * Starts the AirPods' mic stream for [user], if it isn't already running for someone else.
+     * [startBody] replaces the usual start command (for trying others).
+     */
+    fun openMicrophone(user: String, startBody: ByteArray? = null): Boolean = synchronized(micUsers) {
         val first = micUsers.isEmpty()
         micUsers += user
-        if (first) aacp.requestMicrophoneStream() else true
+        if (!first) true
+        else if (startBody != null) aacp.sendMicrophoneCommand(startBody)
+        else aacp.requestMicrophoneStream()
     }
 
     /** [user] is done with the mic; the stream stops when nobody is using it. */
