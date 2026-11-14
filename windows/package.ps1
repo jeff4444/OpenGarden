@@ -8,7 +8,7 @@
 #                                 and, publishing again, leaves this installer where it is. Needs
 #                                 the gh tool signed in.
 #
-# The installer puts OpenGarden in the person's own %LOCALAPPDATA%\Programs\OpenGarden, with no
+# The installer puts OpenGarden in the person's own %LOCALAPPDATA%\OpenGarden App, with no
 # administrator, and adds it to the Start menu and the desktop; a later one updates it in place, and
 # it is removed from Settings, Apps. It isn't signed (that needs a code-signing certificate), so
 # Windows SmartScreen asks once whether to run it. See docs/WINDOWS.md.
@@ -44,10 +44,15 @@ if ($Do -ne "upload") {
 
     Write-Host "==> Windows app"
     $made = "windows\build\compose\binaries\main\exe"
-    Remove-Item -Recurse -Force $made -ErrorAction SilentlyContinue
-    & .\gradlew.bat -q :windows:packageExe
+    $app = "windows\build\compose\binaries\main\app"
+    Remove-Item -Recurse -Force $made, $app -ErrorAction SilentlyContinue
+    # The installer is made from the same jars and resources as the app folder beside it
+    # (createDistributable), which is built fresh too, so that what is checked here, and what can
+    # be tried out from there, is what the installer holds. (packageExe alone leaves an old app
+    # folder where it was.)
+    & .\gradlew.bat -q :windows:createDistributable :windows:packageExe
     if ($LASTEXITCODE -ne 0) { throw "The Windows app didn't build." }
-    if (-not (Test-Path "windows\build\compose\binaries\main\app\OpenGarden\app\resources\opengarden-native.exe")) { throw "The native layer is missing from the app." }
+    if (-not (Test-Path "$app\OpenGarden\app\resources\opengarden-native.exe")) { throw "The native layer is missing from the app." }
     $exe = Get-ChildItem $made -Filter "*.exe" | Select-Object -First 1
     if (-not $exe) { throw "jpackage made no installer." }
 
