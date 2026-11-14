@@ -58,6 +58,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import me.kavishdevar.librepods.core.bluetooth.aacp.types.AppleEvent
@@ -70,6 +71,7 @@ import me.kavishdevar.librepods.R
 import me.kavishdevar.librepods.audio.EldDecoder
 import me.kavishdevar.librepods.audio.WavWriter
 import dev.opengarden.app.PhoneHandoff
+import dev.opengarden.app.describedForGarden
 import me.kavishdevar.librepods.core.bluetooth.MacAddress
 import me.kavishdevar.librepods.core.bluetooth.aacp.types.ControlCommandIdentifier
 import me.kavishdevar.librepods.core.bluetooth.aacp.types.MagicKeyType
@@ -987,7 +989,15 @@ class LibrePodsService: Service() {
             // Music starting is hand-off's business: it watches what plays itself.
             musicPlayed = {}
         )
-        phoneHandoff = PhoneHandoff(this, (application as me.kavishdevar.librepods.LibrePodsApplication).garden, serviceCoroutineScope, handoffPhone)
+        val garden = (application as me.kavishdevar.librepods.LibrePodsApplication).garden
+        phoneHandoff = PhoneHandoff(this, garden, serviceCoroutineScope, handoffPhone)
+        // The garden knows this phone's earbuds whether or not the app is open. (Saying the same again changes nothing.)
+        serviceCoroutineScope.launch {
+            while (isActive) {
+                runCatching { garden.earbuds(devices.value.values.map(::describedForGarden)) }
+                delay(15_000)
+            }
+        }
 
         if (
             checkSelfPermission(Manifest.permission.READ_PHONE_STATE) == PackageManager.PERMISSION_GRANTED &&
@@ -2364,7 +2374,9 @@ class LibrePodsService: Service() {
         )
 
         val notification = NotificationCompat.Builder(this, "foreground_service_status")
-            .setSmallIcon(R.drawable.ic_airpods).setContentTitle(getString(R.string.service_running))
+            .setSmallIcon(R.drawable.ic_opengarden)
+            .setColor(0xFF1A7F45.toInt())
+            .setContentTitle(getString(R.string.service_running))
             .setContentText(getString(R.string.foreground_notification_description))
             .setContentIntent(pendingIntentNotifDisable).setCategory(Notification.CATEGORY_SERVICE)
             .setPriority(NotificationCompat.PRIORITY_LOW).setOngoing(true).build()

@@ -53,9 +53,12 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -291,13 +294,15 @@ fun Chip(text: String) {
 
 /**
  * A pairing code. Always dark on white whatever the theme, so any camera reads it, with
- * OpenGarden's colour in the middle (the code is made with room to lose that much).
+ * OpenGarden's mark in the middle (the code is made with room to lose that much).
  */
 @Composable
 fun QrPicture(qr: Qr, modifier: Modifier = Modifier, box: Dp = 208.dp, code: Dp = 176.dp) {
     val accent = look.colors.accent
+    val onAccent = look.colors.onAccent
     val white = Color.White
     val dark = Color(0xFF111113)
+    val markPainter = rememberVectorPainter(Icons.Mark)
     Box(
         modifier.size(box).clip(RoundedCornerShape(box * 0.09f)).background(white).border(1.dp, Color(0xFFE4E4EA), RoundedCornerShape(box * 0.09f)),
         contentAlignment = Alignment.Center,
@@ -312,7 +317,15 @@ fun QrPicture(qr: Qr, modifier: Modifier = Modifier, box: Dp = 208.dp, code: Dp 
             val corner = (size.width - mark) / 2
             drawRoundRect(white, Offset(corner, corner), Size(mark, mark), CornerRadius(mark * 0.22f))
             val inset = module * 0.9f
-            drawRoundRect(accent, Offset(corner + inset, corner + inset), Size(mark - 2 * inset, mark - 2 * inset), CornerRadius(mark * 0.18f))
+            val badge = mark - 2 * inset
+            drawRoundRect(accent, Offset(corner + inset, corner + inset), Size(badge, badge), CornerRadius(mark * 0.18f))
+            val glyph = badge * 0.8f
+            val glyphOffset = (size.width - glyph) / 2
+            translate(glyphOffset, glyphOffset) {
+                with(markPainter) {
+                    draw(Size(glyph, glyph), colorFilter = ColorFilter.tint(onAccent))
+                }
+            }
         }
     }
 }

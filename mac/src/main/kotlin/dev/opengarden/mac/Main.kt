@@ -308,16 +308,36 @@ private fun trimmed(file: java.io.File): java.awt.image.BufferedImage {
 
 /** OpenGarden's mark for the menu bar: black on clear, which macOS turns white on a dark menu bar. */
 private fun menuBarMark(): java.awt.image.BufferedImage {
-    val side = 44
+    val side = 88
     val image = java.awt.image.BufferedImage(side, side, java.awt.image.BufferedImage.TYPE_INT_ARGB)
     val g = image.createGraphics()
     g.setRenderingHint(java.awt.RenderingHints.KEY_ANTIALIASING, java.awt.RenderingHints.VALUE_ANTIALIAS_ON)
+    g.setRenderingHint(java.awt.RenderingHints.KEY_RENDERING, java.awt.RenderingHints.VALUE_RENDER_QUALITY)
+    g.setRenderingHint(java.awt.RenderingHints.KEY_STROKE_CONTROL, java.awt.RenderingHints.VALUE_STROKE_PURE)
     g.color = java.awt.Color.BLACK
-    val unit = side / 20f
-    g.stroke = java.awt.BasicStroke(1.7f * unit, java.awt.BasicStroke.CAP_ROUND, java.awt.BasicStroke.JOIN_ROUND)
-    fun line(x1: Float, y1: Float, x2: Float, y2: Float) = g.draw(java.awt.geom.Line2D.Float(x1 * unit, y1 * unit, x2 * unit, y2 * unit))
-    line(10f, 5.2f, 5.4f, 13.4f); line(10f, 5.2f, 14.6f, 13.4f); line(5.4f, 13.4f, 14.6f, 13.4f)
-    for ((x, y) in listOf(10f to 5f, 5f to 14f, 15f to 14f)) g.fill(java.awt.geom.Ellipse2D.Float((x - 2.4f) * unit, (y - 2.4f) * unit, 4.8f * unit, 4.8f * unit))
+    val u = side / 100.0
+    g.stroke = java.awt.BasicStroke((9.4 * u).toFloat(), java.awt.BasicStroke.CAP_ROUND, java.awt.BasicStroke.JOIN_ROUND)
+    // Open courtyard ring matching Icons.Mark (center 48.495, 51.505; radius 30; +12° to -102° clockwise).
+    val cx = 48.495 * u
+    val cy = 51.505 * u
+    val r = 30.0 * u
+    g.draw(java.awt.geom.Arc2D.Double(cx - r, cy - r, 2 * r, 2 * r, -12.0, -246.0, java.awt.geom.Arc2D.OPEN))
+    // Emerging leaf with rounded inner stem slit matching Icons.Mark.
+    val leaf = java.awt.geom.Path2D.Double().apply {
+        moveTo(47.02 * u, 49.44 * u)
+        lineTo(62.79 * u, 33.67 * u)
+        curveTo(63.768 * u, 32.692 * u, 65.352 * u, 32.692 * u, 66.33 * u, 33.67 * u)
+        curveTo(67.308 * u, 34.648 * u, 67.308 * u, 36.232 * u, 66.33 * u, 37.21 * u)
+        lineTo(50.56 * u, 52.98 * u)
+        curveTo(49.00 * u, 54.53 * u, 50.49 * u, 56.30 * u, 54.02 * u, 57.01 * u)
+        curveTo(59.26 * u, 58.00 * u, 67.39 * u, 55.24 * u, 73.54 * u, 47.96 * u)
+        curveTo(80.40 * u, 39.96 * u, 83.65 * u, 26.95 * u, 84.36 * u, 15.64 * u)
+        curveTo(73.05 * u, 16.35 * u, 60.04 * u, 19.60 * u, 52.04 * u, 26.46 * u)
+        curveTo(44.76 * u, 32.61 * u, 42.00 * u, 40.74 * u, 42.99 * u, 45.98 * u)
+        curveTo(43.70 * u, 49.51 * u, 45.47 * u, 51.00 * u, 47.02 * u, 49.44 * u)
+        closePath()
+    }
+    g.fill(leaf)
     g.dispose()
     return image
 }

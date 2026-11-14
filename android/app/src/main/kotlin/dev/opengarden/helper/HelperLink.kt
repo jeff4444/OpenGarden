@@ -207,6 +207,22 @@ class HelperLink(context: Context) {
         }
     }
 
+    @Volatile private var sharing = true
+
+    /**
+     * Whether the person wants what they copy on this phone shared. While they don't, the helper
+     * doesn't read what is copied at all.
+     */
+    fun setSharing(on: Boolean) {
+        sharing = on
+        // Not on the caller's thread: a switch is flipped on the main thread, where Android allows no network at all.
+        events.execute {
+            val to = lock.withLock { session } ?: return@execute
+            runCatching { to.channel.send(CH_JSON, JSONObject().put("t", "share").put("on", sharing).bytes()) }
+                .onFailure { Log.i(TAG, "couldn't tell the helper about sharing: ${it.javaClass.simpleName}") }
+        }
+    }
+
     // ---- The virtual head tracker: only the helper may make one (it is the shell, which may open /dev/uhid).
 
     private val headAnswer = java.util.concurrent.atomic.AtomicReference<CompletableFuture<Boolean>?>()
@@ -432,6 +448,8 @@ class HelperLink(context: Context) {
             }
             Log.i(TAG, "connected to the helper, pid ${hello.optInt("pid")}")
             running = true
+            // Before anything else: until it is told, the helper reads nothing that is copied.
+            channel.send(CH_JSON, JSONObject().put("t", "share").put("on", sharing).bytes())
             // Waited for, so nothing more is read from the helper until the app knows it is there.
             runCatching { events.submit { runCatching { onRunning(true) } }.get() }
             val awake = hello.optBoolean("awake", true)

@@ -102,6 +102,7 @@ class GardenHost(private val context: Context) {
     fun setShareClipboard(on: Boolean) {
         settings.edit().putBoolean(SHARE_CLIPBOARD, on).apply()
         _shareClipboard.value = on
+        helper.setSharing(on)
         applySharing()
     }
 
@@ -112,6 +113,7 @@ class GardenHost(private val context: Context) {
         // Turning it on again tells the other devices what this phone holds, and they send what is
         // newer, so a copy made while the helper was away still arrives.
         clipboard.enabled = false
+        helper.setSharing(_shareClipboard.value)
         member.add(clipboard)
         helper.onCopied = { items, files, sensitive -> clipboard.copied(items, files, sensitive) }
         helper.onAwake = { clipboard.awake = it }

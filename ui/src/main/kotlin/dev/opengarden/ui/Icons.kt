@@ -35,10 +35,15 @@ import androidx.compose.ui.unit.dp
 
 /** The few line drawings the screens use, exactly as in the agreed design. */
 object Icons {
-    /** OpenGarden's mark: three devices, joined. */
-    val Mark = icon(20f, 1.6f) {
-        line("M10 5.2 5.4 13.4M10 5.2l4.6 8.2M5.4 13.4h9.2")
-        dot(10f, 5f, 2f); dot(5f, 14f, 2f); dot(15f, 14f, 2f)
+    /** OpenGarden's mark: an open courtyard wall and an emerging leaf. */
+    val Mark = icon(100f, 9.4f) {
+        line("M77.84 57.74A30.0 30.0 0 1 1 42.26 22.16")
+        shape(
+            "M47.02 49.44L62.79 33.67A2.5 2.5 0 0 1 66.33 37.21L50.56 52.98" +
+                "C49.00 54.53 50.49 56.30 54.02 57.01C59.26 58.00 67.39 55.24 73.54 47.96" +
+                "C80.40 39.96 83.65 26.95 84.36 15.64C73.05 16.35 60.04 19.60 52.04 26.46" +
+                "C44.76 32.61 42.00 40.74 42.99 45.98C43.70 49.51 45.47 51.00 47.02 49.44Z",
+        )
     }
     val Settings = icon(20f, 1.6f) {
         line("M3 6h9M16 6h1M3 14h2M9 14h8")
@@ -85,6 +90,10 @@ object Icons {
         }
 
         fun ring(x: Float, y: Float, r: Float) = line(circle(x, y, r))
+
+        fun shape(path: String) {
+            builder.addPath(pathData = addPathNodes(path), fill = ink)
+        }
 
         fun dot(x: Float, y: Float, r: Float) {
             builder.addPath(pathData = addPathNodes(circle(x, y, r)), fill = ink, stroke = ink, strokeLineWidth = stroke)

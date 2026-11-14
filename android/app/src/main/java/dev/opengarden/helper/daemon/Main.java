@@ -78,6 +78,8 @@ import dev.opengarden.core.SecureChannel;
  *                   "end" abandons this one with {"t":"cancel","id"}
  *   from the app  {"t":"write","id","sensitive","items":[...]}, bytes on channel 2, {"t":"end","id"}
  *                   answered with {"t":"wrote","id","ok"}
+ *                 {"t":"share","on"}   whether the person wants what they copy shared. While they
+ *                   don't (and until the app has said), a copy isn't even read.
  *
  * It also holds the virtual head tracker that lets Android's own spatial audio follow the head
  * through AirPods: only the shell may make one (through /dev/uhid).
@@ -462,6 +464,9 @@ public final class Main {
         }
     }
 
+    /** Whether the person wants what they copy shared; the app says so each time it connects and when it changes. */
+    private volatile boolean share = false;
+
     // ------------------------------------------------------------------ the head tracker
 
     private final Object headLock = new Object();
@@ -535,6 +540,8 @@ public final class Main {
 
     /** Binder thread. Android often fires twice per copy, so debounce and coalesce. */
     private void onClipboardChanged() {
+        // Not shared, not read: what the person copies stays where they copied it.
+        if (!share) return;
         final int gen = captureGeneration.incrementAndGet();
         clipExec.schedule(() -> {
             if (captureGeneration.get() != gen) return;
@@ -912,6 +919,10 @@ public final class Main {
                 if (f.getChannel() != CH_JSON) continue;
                 JSONObject m = new JSONObject(new String(f.getBody(), StandardCharsets.UTF_8));
                 switch (m.optString("t")) {
+                    case "share":
+                        share = m.optBoolean("on", false);
+                        Log.i(share ? "sharing what is copied" : "not sharing: copies are left unread");
+                        break;
                     case "head.start":
                         s.send(new JSONObject().put("t", "head.started").put("ok", headStart(s, m.optString("mac"))));
                         break;

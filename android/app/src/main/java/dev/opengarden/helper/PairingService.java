@@ -234,7 +234,8 @@ public final class PairingService extends Service {
             nm.createNotificationChannel(ch);
         }
         NotificationCompat.Builder b = new NotificationCompat.Builder(this, CHANNEL)
-                .setSmallIcon(R.drawable.ic_smartphone)
+                .setSmallIcon(R.drawable.ic_opengarden)
+                .setColor(0xFF1A7F45)
                 .setContentTitle(title)
                 .setContentText(text)
                 .setStyle(new NotificationCompat.BigTextStyle().bigText(text))
@@ -248,7 +249,7 @@ public final class PairingService extends Service {
             int flags = PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_MUTABLE;
             PendingIntent pi = PendingIntent.getBroadcast(this, 0, replyIntent, flags);
             NotificationCompat.Action action = new NotificationCompat.Action.Builder(
-                    R.drawable.ic_smartphone, HelperText.REPLY_ACTION, pi)
+                    R.drawable.ic_opengarden, HelperText.REPLY_ACTION, pi)
                     .addRemoteInput(remoteInput)
                     .setAllowGeneratedReplies(false)
                     .build();

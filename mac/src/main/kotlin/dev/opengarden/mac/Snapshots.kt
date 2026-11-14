@@ -135,7 +135,7 @@ fun AppIcon() {
             Modifier.fillMaxSize(0.805f).clip(RoundedCornerShape(percent = 22)).background(Palette.Light.accent),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(Icons.Mark, Color.White, 232.dp)
+            Icon(Icons.Mark, Color.White, 310.dp)
         }
     }
 }
