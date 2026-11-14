@@ -646,13 +646,31 @@ class HelperLink(context: Context) {
          * notification is up.
          */
         @JvmStatic
+        /**
+         * Opens Developer options at Wireless debugging: scrolled to that row, with the row lit up
+         * for a moment. Settings does both for a page that is opened with the key of one of its rows.
+         */
         fun openDeveloperOptions(context: Context) {
+            val row = android.os.Bundle().apply { putString(SETTINGS_ROW, WIRELESS_DEBUGGING_ROW) }
             try {
-                context.startActivity(Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                context.startActivity(
+                    Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)
+                        .putExtra(SETTINGS_ROW, WIRELESS_DEBUGGING_ROW)
+                        .putExtra(SETTINGS_PAGE_ARGUMENTS, row)
+                        // A fresh page each time: one left open from before would come forward as it was, at its top.
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK),
+                )
             } catch (e: Exception) {
-                // Developer options aren't switched on yet: Settings, to turn them on first.
+                // No such page on this phone: Settings, to find it from there.
                 runCatching { context.startActivity(Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
             }
         }
+
+        // What Android's Settings calls these (they are not in the public API, but every
+        // Settings since Android 8 reads them): the row to show, and the page's arguments.
+        private const val SETTINGS_ROW = ":settings:fragment_args_key"
+        private const val SETTINGS_PAGE_ARGUMENTS = ":settings:show_fragment_args"
+        /** The Wireless debugging row's key in Developer options. */
+        private const val WIRELESS_DEBUGGING_ROW = "toggle_adb_wireless"
     }
 }

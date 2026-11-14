@@ -83,8 +83,18 @@ ClipBridge (`~/Documents/projects/clipbridge`) and the hand-off work in the Libr
   process to itself now (`radio` in `mac/.../Main.kt`); whatever happens to it, the rest carries on.
 - **Android allows no network on the main thread, not even to 127.0.0.1.** A switch flipped on a
   screen that sends one line to the helper fails without a sound if it sends from there.
-- **Developer options are off on every new phone.** "Open Developer options" opened nothing on
-  one. The setup step now says so first and opens About phone.
+- **Developer options are off on every new phone, and Android won't say whether they are.**
+  "Open Developer options" opens nothing on a phone that has them off. Asking Android doesn't
+  help: a Pixel 6a on Android 17 with them on tells an app they are off (the shell is told the
+  truth, and so is an app on the emulator, which is why this was missed there). So the step goes
+  by what happens: it opens Developer options, and only if that screen closes itself at once does
+  it say they are off and offer About phone. That last case has only been seen on the emulator.
+- **Settings can be opened at one row.** Opening a Settings page with the key of one of its rows
+  (`:settings:fragment_args_key`, also inside `:settings:show_fragment_args`) scrolls to that row
+  and lights it up. The step opens Developer options at Wireless debugging (`toggle_adb_wireless`).
+  It needs a fresh page: one left open from before comes forward as it was.
+- **Test on the real phone.** The emulator is a different build of Android and answers some
+  questions differently.
 - **The earbuds scanner compared two clocks** (wall time when a broadcast was heard, time since
   boot when asking how old it was), so a broadcast heard once counted as fresh for ever. Hand-off
   decides on that freshness; fixed in `BLEManager`.

@@ -316,9 +316,9 @@ fun ClipboardSetupScreen(
                 if (at != HelperStep.Done) {
                     Card {
                         Column(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
-                            Numbered(1, "Turn on Wireless debugging", "The button below opens Developer options. Switch it on and allow it on your Wi-Fi.")
+                            Numbered(1, "Turn on Wireless debugging", "The button below takes you to it, in Developer options. Switch it on and allow it on your Wi-Fi.")
                             Hairline(inset = 42.dp)
-                            Numbered(2, "Tap Pair device with pairing code", "Six digits appear. Stay on that screen.")
+                            Numbered(2, "Tap Pair device with pairing code", "It is inside Wireless debugging: tap the words, not the switch. Six digits appear. Stay on that screen.")
                             Hairline(inset = 42.dp)
                             Numbered(3, "Swipe down and type the digits here", "Into the OpenGarden notification, which looks like this:")
                         }

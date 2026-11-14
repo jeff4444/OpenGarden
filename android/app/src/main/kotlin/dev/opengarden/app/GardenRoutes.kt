@@ -25,6 +25,7 @@ import android.content.Intent
 import android.os.Build
 import android.os.SystemClock
 import android.provider.Settings
+import android.util.Log
 import android.view.WindowManager
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.Composable
@@ -45,6 +46,7 @@ import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
 import androidx.core.net.toUri
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.compose.LifecycleStartEffect
 import com.google.accompanist.permissions.rememberMultiplePermissionsState
 import dev.opengarden.core.DeviceKind
 import dev.opengarden.core.DeviceRecord
@@ -126,6 +128,8 @@ fun GardenSurface(content: @Composable () -> Unit) {
 private val SCAN_STEP = Step(1, 3)
 private val ALLOW_STEP = Step(2, 3)
 private val CLIPBOARD_STEP = Step(3, 3)
+/** Developer options that are back this soon after being opened closed themselves: they are switched off. */
+private const val BOUNCED_WITHIN_MS = 1_200L
 
 @Composable
 fun WelcomeRoute(onStarted: () -> Unit, onJoin: () -> Unit) {
@@ -288,15 +292,35 @@ fun ClipboardSetupRoute(inSetup: Boolean, joined: Boolean, onDone: () -> Unit, o
     // The code is typed into a notification, so notifications come first.
     val notifications = rememberAsk(listOf(Manifest.permission.POST_NOTIFICATIONS))
     var begun by remember { mutableStateOf(false) }
-    // Developer options are off on a phone that has never used them, and the step can't begin without them.
-    fun developerOptionsOff() = Settings.Global.getInt(context.contentResolver, Settings.Global.DEVELOPMENT_SETTINGS_ENABLED, 0) == 0
-    var developerOptionsOff by remember { mutableStateOf(developerOptionsOff()) }
+    // Developer options are off on a phone that has never used them, and the step can't begin
+    // without them. Android can't be asked: a Pixel on Android 17 with them on tells an app they
+    // are off. So this goes by what happens. The button opens Developer options; if that screen
+    // closes itself at once (it does when they are off), the step says so and offers About phone.
+    var developerOptionsOff by remember { mutableStateOf(false) }
+    var openedAt by remember { mutableLongStateOf(0L) }
+    var coveredSince by remember { mutableStateOf(false) }
+    var sentToAbout by remember { mutableStateOf(false) }
+    // A screen that really opened covers this one, which is then stopped; one that closes itself at once doesn't.
+    LifecycleStartEffect(Unit) {
+        onStopOrDispose { coveredSince = true }
+    }
     LifecycleResumeEffect(Unit) {
-        developerOptionsOff = developerOptionsOff()
+        if (openedAt != 0L) {
+            val since = SystemClock.elapsedRealtime() - openedAt
+            developerOptionsOff = !coveredSince || since < BOUNCED_WITHIN_MS
+            Log.i("OpenGarden", "developer options: back after $since ms, ${if (coveredSince) "having been covered" else "never covered"}; taken to be ${if (developerOptionsOff) "off" else "on"}")
+        } else if (sentToAbout) {
+            // Back from About phone: taken to be on now. If they aren't, opening them closes again and says so.
+            developerOptionsOff = false
+        }
+        openedAt = 0L
+        sentToAbout = false
         onPauseOrDispose {}
     }
     fun begin() {
         helper.startPairing()
+        coveredSince = false
+        openedAt = SystemClock.elapsedRealtime()
         HelperLink.openDeveloperOptions(context)
     }
     // Asked to begin before notifications were allowed: begin as soon as they are.
@@ -321,8 +345,11 @@ fun ClipboardSetupRoute(inSetup: Boolean, joined: Boolean, onDone: () -> Unit, o
             at = at,
             onBegin = {
                 when {
-                    developerOptionsOff -> runCatching { context.startActivity(Intent(Settings.ACTION_DEVICE_INFO_SETTINGS)) }
-                        .onFailure { runCatching { context.startActivity(Intent(Settings.ACTION_SETTINGS)) } }
+                    developerOptionsOff -> {
+                        sentToAbout = true
+                        runCatching { context.startActivity(Intent(Settings.ACTION_DEVICE_INFO_SETTINGS)) }
+                            .onFailure { runCatching { context.startActivity(Intent(Settings.ACTION_SETTINGS)) } }
+                    }
                     notifications.granted -> begin()
                     else -> {
                         begun = true
