@@ -20,6 +20,8 @@ kotlin {
 
 dependencies {
     implementation(libs.kotlinx.serialization.json)
+    // Makes and reads the pairing codes (QR). Pure Java, so it runs on the phone and the Mac.
+    api(libs.zxing.core)
     testImplementation(kotlin("test"))
 }
 

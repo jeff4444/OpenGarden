@@ -171,3 +171,50 @@ class Registry(private val selfId: String) {
         fun newDeviceId(): String = Crypto.randomBytes(16).toHex()
     }
 }
+
+/**
+ * This device's garden: the key, which device this is, and the device list. One per device, kept
+ * in a file only the app can read (never backed up: the key is the membership).
+ */
+class Garden private constructor(val key: GardenKey, val selfId: String, val registry: Registry) {
+
+    /** This device as the garden knows it. */
+    val self: DeviceRecord? get() = registry.find(selfId)
+
+    /** Changes how this device describes itself, keeping its id. */
+    fun describe(self: DeviceRecord): DeviceRecord = registry.put(self.copy(id = selfId))
+
+    /** Everything needed to open the garden again, as text. Holds the key: store it privately. */
+    fun save(): String = json.encodeToString(Saved(VERSION, key.export().toBase64Url(), selfId, registry.snapshot()))
+
+    @Serializable
+    private data class Saved(val v: Int, val key: String, val selfId: String, val records: List<DeviceRecord>)
+
+    companion object {
+        private const val VERSION = 1
+        private val json = Json { ignoreUnknownKeys = true }
+
+        /** The first device makes the garden. */
+        fun start(self: DeviceRecord): Garden = open(GardenKey.create(), self)
+
+        /** A device that scanned an [Invite] is in the garden from that moment: it holds the key. */
+        fun join(invite: Invite, self: DeviceRecord): Garden = open(invite.gardenKey(), self)
+
+        /** A device handed the key some other way (see [Join]). */
+        fun open(key: GardenKey, self: DeviceRecord, known: Collection<DeviceRecord> = emptyList()): Garden {
+            val registry = Registry(self.id)
+            registry.merge(known)
+            registry.put(self)
+            return Garden(key, self.id, registry)
+        }
+
+        /** Opens what [save] wrote, or null if it isn't a garden this version understands. */
+        fun load(text: String): Garden? = runCatching {
+            val saved = json.decodeFromString<Saved>(text)
+            if (saved.v != VERSION) return null
+            val registry = Registry(saved.selfId)
+            registry.merge(saved.records)
+            Garden(GardenKey(saved.key.base64UrlToBytes()), saved.selfId, registry)
+        }.getOrNull()
+    }
+}
