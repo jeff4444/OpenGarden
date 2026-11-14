@@ -15,8 +15,9 @@
 # updates like any app, but only builds from this computer can update it, and moving to a release
 # key later means removing it and installing again.
 #
-# The Mac app is signed for this Mac only and not notarized (that needs an Apple Developer ID),
-# so on another Mac, macOS has to be told once that it may open. See the release notes.
+# The Mac app comes as a disk image. It is signed for this Mac only and not notarized (that needs
+# an Apple Developer ID), so on another Mac, macOS has to be told once that it may open. See the
+# release notes.
 set -e
 cd "$(dirname "$0")"
 
@@ -48,7 +49,17 @@ fi
 
 echo "==> Mac app"
 sh mac/bundle.sh
-ditto -c -k --keepParent mac/build/OpenGarden.app "$out/OpenGarden-$version-mac-$(uname -m).zip"
+# A disk image: open it and drag OpenGarden onto Applications. Put together outside the project,
+# and without Finder's extra attributes, which a signature doesn't allow.
+stage="$(mktemp -d)"
+trap 'rm -rf "$stage"' EXIT
+ditto --norsrc --noextattr --noqtn mac/build/OpenGarden.app "$stage/OpenGarden.app"
+codesign --verify --deep --strict "$stage/OpenGarden.app"
+ln -s /Applications "$stage/Applications"
+dmg="$out/OpenGarden-$version-mac-$(uname -m).dmg"
+# (newer macOS says this form of hdiutil is deprecated; it still works everywhere)
+hdiutil create -volname "OpenGarden" -srcfolder "$stage" -fs HFS+ -format UDZO -ov "$dmg" 2>&1 >/dev/null | grep -v "is deprecated" >&2 || true
+[ -s "$dmg" ] || { echo "Could not make the disk image." >&2; exit 1; }
 
 (cd "$out" && shasum -a 256 OpenGarden-* > SHA256SUMS.txt)
 echo "==> Built $version:"
@@ -56,7 +67,7 @@ ls -lh "$out" | awk 'NR>1 {print "    " $5 "  " $9}'
 fi
 
 [ "$1" = "publish" ] || [ "$1" = "upload" ] || exit 0
-ls "$out"/OpenGarden-"$version"-android.apk "$out"/OpenGarden-"$version"-mac-*.zip >/dev/null 2>&1 || { echo "Nothing built for $version in $out." >&2; exit 1; }
+ls "$out"/OpenGarden-"$version"-android.apk "$out"/OpenGarden-"$version"-mac-*.dmg >/dev/null 2>&1 || { echo "Nothing built for $version in $out." >&2; exit 1; }
 (cd "$out" && shasum -a 256 -c SHA256SUMS.txt >/dev/null) || { echo "The files in $out are not the ones that were built." >&2; exit 1; }
 
 [ -z "$(git status --porcelain)" ] || { echo "There are uncommitted changes: a release is made from a commit." >&2; exit 1; }

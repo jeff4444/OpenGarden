@@ -13,8 +13,9 @@ working with each other as before.
 1. Quit **LibrePods Handoff** (its menu-bar item, Quit) and **ClipBridge** (its menu-bar item,
    Quit). To stop ClipBridge coming back at login:
    `launchctl bootout gui/$(id -u)/dev.clipbridge.agent`
-2. Install and open OpenGarden: from a release (unzip, move to Applications; the release's
-   notes say how to get past macOS's first refusal), or from source with `mac/bundle.sh install`.
+2. Install and open OpenGarden: from a release (open the disk image and drag OpenGarden onto
+   Applications; the release's notes say how to get past macOS's first refusal), or from source
+   with `mac/bundle.sh install`.
 3. macOS asks twice, once each: **Bluetooth** (to see and move the AirPods) and **devices on
    your local network** (to find the garden). Allow both. Each new build asks again until the
    app is signed with a real identity.
