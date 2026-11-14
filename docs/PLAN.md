@@ -130,6 +130,23 @@ not yet with AirPods on a real phone.
 Not yet done, because it needs a person: the setup step on the real phones (Wireless debugging
 is theirs to switch on), and the release build's shrunk helper running on a phone.
 
+### 6b. The Windows app. Written; checked against a test member
+
+`windows/`: the Mac app's screens and workings, moved into `desktop/` so both computers run the
+same code (the Mac's screens drawn before and after the move are the same, pixel for pixel, but
+for "A Mac or PC"), with a C++ native layer for what only Windows can do. A PC is a new kind of
+device in the core (`PC`); the phone lets one in from "A Mac or PC", and gives the garden the
+AirPods' identity key, which a PC needs to recognise them. On the way the core learnt to save
+the garden on Windows (renaming over a file doesn't work there) and to read a device list with a
+kind it doesn't know.
+
+Checked on 14 Nov 2026 on a Windows 11 laptop: joining, linking, the list, the garden kept over
+a restart, one copy at a time, and the clipboard both ways (text, image, file, a password,
+through another member) against `tools/peer`; the release zip runs. See WINDOWS.md.
+
+Then: a real phone scanning the PC's code; a Mac and a PC in one garden; hand-off with AirPods;
+signing the app, and an installer.
+
 ### 7. Bluetooth when there's no Wi-Fi
 
 A Bluetooth LE channel between phone and Mac carrying the same link. Done when text copied on

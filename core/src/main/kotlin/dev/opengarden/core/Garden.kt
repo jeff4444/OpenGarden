@@ -18,8 +18,15 @@
 
 package dev.opengarden.core
 
+import kotlinx.serialization.KSerializer
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.descriptors.SerialDescriptor
+import kotlinx.serialization.encoding.Decoder
+import kotlinx.serialization.encoding.Encoder
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonDecoder
+import kotlinx.serialization.json.jsonArray
 
 /**
  * A garden is one person's set of devices. What makes a device a member is holding the garden's
@@ -53,6 +60,10 @@ class GardenKey(bytes: ByteArray) {
     }
 }
 
+/**
+ * What a device is. New kinds go at the end: join requests carry the kind as its position here.
+ * A version that doesn't know a kind leaves records of it out (see [ReadableRecords]).
+ */
 @Serializable
 enum class DeviceKind {
     /** An Android phone or tablet running OpenGarden. */
@@ -61,6 +72,26 @@ enum class DeviceKind {
     MAC,
     /** Earbuds or headphones: they can't run anything, so a member that knows them adds them. */
     EARBUDS,
+    /** A Windows PC running OpenGarden. */
+    PC,
+}
+
+/**
+ * A list of device records that leaves out any it can't read, such as a kind of device added by a
+ * newer version, so that one device this version doesn't know never stops the rest from being shared.
+ */
+internal object ReadableRecords : KSerializer<List<DeviceRecord>> {
+    private val list = ListSerializer(DeviceRecord.serializer())
+    override val descriptor: SerialDescriptor = list.descriptor
+
+    override fun serialize(encoder: Encoder, value: List<DeviceRecord>) = list.serialize(encoder, value)
+
+    override fun deserialize(decoder: Decoder): List<DeviceRecord> {
+        val json = decoder as? JsonDecoder ?: return list.deserialize(decoder)
+        return json.decodeJsonElement().jsonArray.mapNotNull { element ->
+            runCatching { json.json.decodeFromJsonElement(DeviceRecord.serializer(), element) }.getOrNull()
+        }
+    }
 }
 
 /**
@@ -177,7 +208,7 @@ class Registry(private val selfId: String) {
     companion object {
         private val json = Json { ignoreUnknownKeys = true }
 
-        fun decode(text: String): List<DeviceRecord> = json.decodeFromString(text)
+        fun decode(text: String): List<DeviceRecord> = json.decodeFromString(ReadableRecords, text)
 
         /** A new id for this device, made once and kept. */
         fun newDeviceId(): String = Crypto.randomBytes(16).toHex()
@@ -200,7 +231,7 @@ class Garden private constructor(val key: GardenKey, val selfId: String, val reg
     fun save(): String = json.encodeToString(Saved(VERSION, key.export().toBase64Url(), selfId, registry.snapshot()))
 
     @Serializable
-    private data class Saved(val v: Int, val key: String, val selfId: String, val records: List<DeviceRecord>)
+    private data class Saved(val v: Int, val key: String, val selfId: String, @Serializable(with = ReadableRecords::class) val records: List<DeviceRecord>)
 
     companion object {
         private const val VERSION = 1

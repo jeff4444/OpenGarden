@@ -83,4 +83,27 @@ class GardenTest {
         b.merge(Registry.decode(a.encode()))
         assertEquals(a.digest(), b.digest())
     }
+
+    @Test
+    fun aWindowsPcIsAMemberLikeAnyOther() {
+        val a = Registry("aa")
+        a.put(phone("aa"))
+        a.put(DeviceRecord(id = "pc", kind = DeviceKind.PC, name = "Desktop", system = "Windows 11"))
+        val b = Registry("bb")
+        b.merge(Registry.decode(a.encode()))
+        assertEquals(DeviceKind.PC, b.find("pc")?.kind)
+        assertEquals(a.digest(), b.digest())
+    }
+
+    @Test
+    fun aKindOfDeviceThisVersionDoesntKnowIsLeftOutNotTheWholeList() {
+        val a = Registry("aa")
+        a.put(phone("aa", "Pixel 10 Pro"))
+        a.put(DeviceRecord(id = "mm", kind = DeviceKind.MAC, name = "Mac"))
+        // As a newer version would send it, with a kind of device added after this one.
+        val newer = a.encode().replace("\"kind\":\"MAC\"", "\"kind\":\"TOASTER\"")
+        val known = Registry.decode(newer)
+        assertEquals(listOf("aa"), known.map { it.id })
+        assertEquals("Pixel 10 Pro", known.single().name)
+    }
 }

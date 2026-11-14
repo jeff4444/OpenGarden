@@ -51,5 +51,14 @@ class WordingTest {
         assertEquals("Pixel 10 Pro", Wording.knows(listOf(phone)))
         assertEquals("your Mac and both pairs of earbuds", Wording.knows(listOf(mac, airpods, buds)))
         assertEquals("Pixel 10 Pro, your Mac and your earbuds", Wording.knows(listOf(phone, mac, airpods)))
+        val pc = record(DeviceKind.PC, "Desktop")
+        assertEquals("Pixel 10 Pro, your Mac, your PC and your earbuds", Wording.knows(listOf(phone, mac, pc, airpods)))
+    }
+
+    @Test
+    fun eachDeviceCallsItselfByWhatItIs() {
+        assertEquals("Just this PC so far.", Wording.summary(1, emptyList(), DeviceKind.PC))
+        assertEquals("Just this Mac so far.", Wording.summary(1, emptyList(), DeviceKind.MAC))
+        assertEquals("Computer", Wording.kind(DeviceKind.PC))
     }
 }

@@ -16,7 +16,7 @@
     along with this program.  If not, see <https://www.gnu.org/licenses/>.
 */
 
-package dev.opengarden.mac
+package dev.opengarden.desktop
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -74,6 +74,7 @@ import dev.opengarden.ui.Toggle
 import dev.opengarden.ui.Wording
 
 private val look @Composable get() = LocalLook.current
+private val desktop @Composable get() = LocalDesktop.current
 
 /** OpenGarden's mark and name, as they sit at the top of a window. */
 @Composable
@@ -87,14 +88,14 @@ private fun Brand() {
 }
 
 /**
- * What a Mac shows before it is in a garden: a code for a phone in the garden to scan, and how.
- * [code] is null while it is being made or when there is a [problem] instead.
+ * What a computer shows before it is in a garden: a code for a phone in the garden to scan, and
+ * how. [code] is null while it is being made or when there is a [problem] instead.
  */
 @Composable
-fun MacJoinScreen(code: Qr?, problem: String?, onStart: () -> Unit) {
+fun DesktopJoinScreen(code: Qr?, problem: String?, onStart: () -> Unit) {
     Column(Modifier.fillMaxSize().background(look.colors.ground)) {
-        // Beside the window's own close, minimise and zoom buttons.
-        Row(Modifier.height(56.dp).padding(start = 84.dp), verticalAlignment = Alignment.CenterVertically) { Brand() }
+        // Beside the window's own close, minimise and zoom buttons, where they are drawn over the window.
+        Row(Modifier.height(56.dp).padding(start = desktop.buttonsAtStart), verticalAlignment = Alignment.CenterVertically) { Brand() }
         Row(
             Modifier.weight(1f).padding(start = 64.dp, end = 64.dp, bottom = 56.dp),
             horizontalArrangement = Arrangement.spacedBy(56.dp),
@@ -102,18 +103,18 @@ fun MacJoinScreen(code: Qr?, problem: String?, onStart: () -> Unit) {
         ) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(28.dp)) {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Say("Add this Mac to your garden", look.type.display, Modifier.semantics { heading() })
+                    Say("Add ${desktop.self} to your garden", look.type.display, Modifier.semantics { heading() })
                     Say("One scan from a phone that’s already in it. Your earbuds and your clipboard follow.", look.type.lead, color = look.colors.quiet)
                 }
                 Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
                     HowTo(1, "Open ", "OpenGarden", " on your phone")
-                    HowTo(2, "Tap ", "Add a device", ", then ", "A Mac")
+                    HowTo(2, "Tap ", "Add a device", ", then ", "A Mac or PC")
                     HowTo(3, "Point the phone at the code on the right")
                 }
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Say("No garden yet?", look.type.note, color = look.colors.quiet)
                     Pressable(onStart, RoundedCornerShape(22.dp), Color.Transparent, Modifier.height(44.dp)) {
-                        Say("Start one on this Mac", look.type.noteStrong, Modifier.padding(horizontal = 6.dp), color = look.colors.accent)
+                        Say("Start one on ${desktop.self}", look.type.noteStrong, Modifier.padding(horizontal = 6.dp), color = look.colors.accent)
                     }
                 }
             }
@@ -166,32 +167,32 @@ sealed interface Place {
 
 /** The shared clipboard as the garden window shows it: on or off, with whom, and the last thing shared. */
 /** [waiting] says which nearby devices a copy won't reach, and why; null when it reaches them all. */
-class MacClipboardView(val on: Boolean, val with: String, val last: String?, val waiting: String? = null) {
-    /** Someone is taking this Mac's copies: the line under "Clipboard" is good news. */
+class DesktopClipboardView(val on: Boolean, val with: String, val last: String?, val waiting: String? = null) {
+    /** Someone is taking this computer's copies: the line under "Clipboard" is good news. */
     val live: Boolean get() = on && with.startsWith("Shared with")
 }
 
 /**
- * The AirPods this Mac knows, as the garden window shows them: where they are, and the one thing
+ * The AirPods this computer knows, as the garden window shows them: where they are, and the one thing
  * to do about it. [choices] are the person's hand-off settings: switch on play, take from a
  * playing device, follow the device in use.
  */
-class MacEarbudsView(val id: String, val name: String, val picture: PictureOf, val line: String, val live: Boolean, val here: Boolean, val choices: List<Boolean>)
+class DesktopEarbudsView(val id: String, val name: String, val picture: PictureOf, val line: String, val live: Boolean, val here: Boolean, val choices: List<Boolean>)
 
 /** What the add-a-device pane shows besides its fixed words. */
-class MacAdd(val code: Qr?, val problem: String?, val joined: String?)
+class DesktopAdd(val code: Qr?, val problem: String?, val joined: String?)
 
 /** The garden window: every device down the side, and one place at a time beside it. */
 @Composable
-fun MacGardenScreen(
+fun DesktopGardenScreen(
     state: Member.State,
     place: Place,
     onPlace: (Place) -> Unit,
-    add: MacAdd,
+    add: DesktopAdd,
     onRemove: (String) -> Unit,
-    clipboard: MacClipboardView? = null,
+    clipboard: DesktopClipboardView? = null,
     onClipboard: (Boolean) -> Unit = {},
-    airPods: MacEarbudsView? = null,
+    airPods: DesktopEarbudsView? = null,
     onBring: (here: Boolean) -> Unit = {},
     onChoice: (which: Int, on: Boolean) -> Unit = { _, _ -> },
     /** Whether OpenGarden opens at login; null when that can't be chosen (not running as an app). */
@@ -208,7 +209,7 @@ fun MacGardenScreen(
             verticalArrangement = Arrangement.spacedBy(18.dp),
         ) {
             // The window's own buttons sit above; the mark and name start under them.
-            Box(Modifier.padding(start = 8.dp, top = 46.dp)) { Brand() }
+            Box(Modifier.padding(start = 8.dp, top = desktop.buttonsAbove)) { Brand() }
             SideItem(selected = place == Place.Garden, onClick = { onPlace(Place.Garden) }) { tint ->
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Icon(Icons.Garden, tint, 18.dp)
@@ -286,12 +287,12 @@ private fun ColumnScope.GardenPane(
     earbuds: List<DeviceLine>,
     others: List<DeviceLine>,
     onPlace: (Place) -> Unit,
-    clipboard: MacClipboardView?,
+    clipboard: DesktopClipboardView?,
     onClipboard: (Boolean) -> Unit,
-    airPods: MacEarbudsView?,
+    airPods: DesktopEarbudsView?,
     onBring: (Boolean) -> Unit,
 ) {
-    PaneTitle("Your garden", Wording.summary(earbuds.size + others.size, Lines.away(state), DeviceKind.MAC))
+    PaneTitle("Your garden", Wording.summary(earbuds.size + others.size, Lines.away(state), desktop.kind))
     if (clipboard != null || airPods != null) {
         Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
             if (airPods != null) EarbudsCard(airPods, onBring, Modifier.weight(1f))
@@ -304,7 +305,7 @@ private fun ColumnScope.GardenPane(
 }
 
 @Composable
-private fun EarbudsCard(view: MacEarbudsView, onBring: (Boolean) -> Unit, modifier: Modifier) {
+private fun EarbudsCard(view: DesktopEarbudsView, onBring: (Boolean) -> Unit, modifier: Modifier) {
     Card(modifier) {
         Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -320,7 +321,7 @@ private fun EarbudsCard(view: MacEarbudsView, onBring: (Boolean) -> Unit, modifi
                 }
             } else {
                 Pressable({ onBring(true) }, RoundedCornerShape(22.dp), look.colors.accent, Modifier.fillMaxWidth().height(44.dp)) {
-                    Say("Bring them to this Mac", look.type.noteStrong, color = look.colors.onAccent)
+                    Say("Bring them to ${desktop.self}", look.type.noteStrong, color = look.colors.onAccent)
                 }
             }
             Say("They come by themselves when you play something here.", look.type.small, color = look.colors.quiet)
@@ -329,7 +330,7 @@ private fun EarbudsCard(view: MacEarbudsView, onBring: (Boolean) -> Unit, modifi
 }
 
 @Composable
-private fun ClipboardCard(view: MacClipboardView, onChange: (Boolean) -> Unit, modifier: Modifier) {
+private fun ClipboardCard(view: DesktopClipboardView, onChange: (Boolean) -> Unit, modifier: Modifier) {
     Card(modifier) {
         Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -389,7 +390,7 @@ private fun ColumnScope.DevicePane(
     state: Member.State,
     earbuds: List<DeviceLine>,
     onRemove: (String) -> Unit,
-    airPods: MacEarbudsView?,
+    airPods: DesktopEarbudsView?,
     onChoice: (Int, Boolean) -> Unit,
     atLogin: Boolean?,
     onAtLogin: (Boolean) -> Unit,
@@ -398,7 +399,7 @@ private fun ColumnScope.DevicePane(
     val view = if (record.kind == DeviceKind.EARBUDS) {
         val line = earbuds.first { it.id == id }
         if (airPods != null) DevicePageView(Wording.kind(DeviceKind.EARBUDS), line.picture, line.name, live = airPods.line.takeIf { airPods.live }, detail = airPods.line.takeIf { !airPods.live })
-        else DevicePageView(Wording.kind(DeviceKind.EARBUDS), line.picture, line.name, detail = line.detail, note = "To use them with this Mac, pair them in this Mac’s Bluetooth settings.")
+        else DevicePageView(Wording.kind(DeviceKind.EARBUDS), line.picture, line.name, detail = line.detail, note = "To use them with ${desktop.self}, pair them in ${desktop.self}’s Bluetooth settings.")
     } else {
         Lines.memberPage(record, state)
     }
@@ -421,7 +422,7 @@ private fun ColumnScope.DevicePane(
         Say("Moving between your devices", look.type.label, Modifier.padding(start = 4.dp), color = look.colors.quiet)
         Card(Modifier.widthIn(max = 560.dp)) {
             val rows = listOf(
-                "Come here when something plays" to "Music or a video you start on this Mac brings them over",
+                "Come here when something plays" to "Music or a video you start on ${desktop.self} brings them over",
                 "Even from a device that is playing" to "The newest thing you play wins; a short sound never does",
                 "Follow the device I’m using" to "With nothing playing, they go where you are",
             )
@@ -442,7 +443,7 @@ private fun ColumnScope.DevicePane(
             Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Say("Open at login", look.type.bodyStrong)
-                    Say("In the menu bar, with no window, so your devices are always in reach", look.type.small, color = look.colors.quiet)
+                    Say("In the ${desktop.tray}, with no window, so your devices are always in reach", look.type.small, color = look.colors.quiet)
                 }
                 Toggle(atLogin, "Open at login", onAtLogin)
             }
@@ -452,7 +453,7 @@ private fun ColumnScope.DevicePane(
 }
 
 @Composable
-private fun ColumnScope.AddPane(add: MacAdd) {
+private fun ColumnScope.AddPane(add: DesktopAdd) {
     PaneTitle("Add a device", "One scan, and it knows every other device in your garden.")
     if (add.joined != null) Banner("${add.joined} joined your garden.", "It already knows every device here.", Modifier.widthIn(max = 560.dp))
     Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -478,7 +479,7 @@ private fun ColumnScope.AddPane(add: MacAdd) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Card {
                 Column(Modifier.padding(22.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Say("Another Mac", look.type.cardTitle)
+                    Say("Another Mac or PC", look.type.cardTitle)
                     Say("Open OpenGarden on it. It shows a code: scan that with a phone in your garden.", look.type.note, color = look.colors.quiet)
                 }
             }

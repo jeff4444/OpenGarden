@@ -16,7 +16,7 @@
     along with this program.  If not, see <https://www.gnu.org/licenses/>.
 */
 
-package dev.opengarden.mac
+package dev.opengarden.desktop
 
 import dev.opengarden.core.Clipboard
 import dev.opengarden.core.ClipboardSync
@@ -32,10 +32,11 @@ import java.io.File
 import java.util.concurrent.Executors
 
 /**
- * This Mac's part in the shared clipboard: the native layer watches and writes the pasteboard,
- * the core's [ClipboardSync] decides everything else. This only passes between the two.
+ * This computer's part in the shared clipboard: the native layer watches and writes the clipboard
+ * (the pasteboard, on a Mac), the core's [ClipboardSync] decides everything else. This only passes
+ * between the two.
  */
-class MacClipboard(private val native: Native, member: Member, folder: File) : ClipboardSync.Local {
+class DesktopClipboard(private val native: Native, member: Member, folder: File) : ClipboardSync.Local {
     override val clips = File(folder, "clips")
     val sync = ClipboardSync(member, this)
 

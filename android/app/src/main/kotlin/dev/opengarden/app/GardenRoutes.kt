@@ -190,7 +190,7 @@ fun JoinScanRoute(onJoined: () -> Unit, onBack: () -> Unit) {
     }
 }
 
-/** A phone in the garden scanning the code a Mac shows, to let the Mac in. */
+/** A phone in the garden scanning the code a Mac or a PC shows, to let it in. */
 @Composable
 fun MacScanRoute(onDone: () -> Unit, onBack: () -> Unit) {
     val host = LocalContext.current.app.garden
@@ -201,8 +201,8 @@ fun MacScanRoute(onDone: () -> Unit, onBack: () -> Unit) {
     GardenSurface {
         ScanScreen(
             step = null,
-            title = "Scan the Mac’s code",
-            how = "Open OpenGarden on the Mac. It shows a code: point this phone at it.",
+            title = "Scan the computer’s code",
+            how = "Open OpenGarden on the Mac or PC. It shows a code: point this phone at it.",
             cameraAllowed = camera.granted,
             onAllowCamera = camera.ask,
             scanning = scanning,
@@ -466,6 +466,7 @@ private fun localEarbuds(device: Device<*, *, *>): LocalEarbuds {
             val known = (metadata as AppleMetadata).model
             if (known != AirPodsModel.UNKNOWN) model = AirPodsSpecs.getSpec(known).name
             battery = (state as AppleState).battery
+            details = airPodsKeys(state as AppleState)
         }
         is PixelBudsDevice -> {
             val meta = metadata as PixelBudsMetadata

@@ -2,7 +2,7 @@
 
 ## The idea
 
-A **garden** is one person's set of devices: Android phones, Macs and earbuds. Each device runs
+A **garden** is one person's set of devices: Android phones, Macs, Windows PCs and earbuds. Each device runs
 the same OpenGarden app (earbuds can't, so a device that knows them speaks for them). Joining is
 one scan, and from then on every device knows every other device and what it can do. Features
 such as hand-off and the shared clipboard are built on that, so a new feature never needs its own
@@ -17,7 +17,8 @@ storage and their own setup, and the rules that both ends had to agree on were w
 | Layer | Where | What it holds |
 |---|---|---|
 | **Core** | `core/` (Kotlin, no platform code) | The garden key and what is derived from it; the device list and how members keep it the same; the encrypted link; pairing codes; beacons; and each feature's rules (when earbuds move, which clipboard copy wins) |
-| **Platform** | `android/`, `mac/` | What differs: Bluetooth, sound, the clipboard itself, files, start at login, the network |
+| **Platform** | `android/`, `mac/`, `windows/` | What differs: Bluetooth, sound, the clipboard itself, files, start at login, the network |
+| **Desktop** | `desktop/` (Kotlin and Compose) | What the Mac app and the Windows app share: the window and its panes, the panel from the menu bar or notification area, and the workings around each one's native layer |
 | **Screens** | `ui/` (Compose, no platform code) | The garden, a device's page, adding a device and the setup path, written once and compiled for each app. Each platform passes in what only it has: pictures of devices, the camera view, the font |
 
 A rule changes in one place and both apps get it. The core is tested on its own, with no devices.
@@ -81,14 +82,34 @@ the pasteboard, find other devices on the network, start at login. The Kotlin si
 native side does and reports.
 
 That layer is `mac/native`: a small Swift program the app starts and speaks to in lines of
-JSON (`Native.kt` is the app's side). It does the pasteboard, Bonjour (announcing this Mac and
-finding other members), and for hand-off the AirPods' connection and broadcasts, the sound
+JSON (`desktop/.../Native.kt` is the app's side, shared with the Windows app). It does the
+pasteboard, Bonjour (announcing this Mac and finding other members), and for hand-off the
+AirPods' connection and broadcasts, the sound
 output, pausing, and beacons. A few one-off questions (the Mac's name, model and picture)
 are still asked of macOS's command-line tools from `MacPlatform`.
 
 `./gradlew :mac:run` runs it; `./gradlew :mac:snapshots` draws every screen to a picture without
 opening a window, to hold up against the design; `mac/bundle.sh install` builds OpenGarden.app
 and puts it in ~/Applications.
+
+## The computers share one app
+
+The window, its panes, the panel, the shared clipboard's and hand-off's workings, and the app's
+start (`desktopApp`) are in `desktop/`, the same for a Mac and a PC. Each app gives it a `Host`:
+what it calls itself ("this Mac", "this PC"), where the window's own buttons are, its mark for
+the menu bar or the notification area, how it opens at login, and how to start its native layer.
+Both native layers take the same commands, so `Native`, `DesktopClipboard` and `DesktopHandoff`
+don't know which they speak to.
+
+## The PC
+
+The Windows app (`windows/`) is the shared desktop app with a `WindowsHost` and a
+`WindowsPlatform`. Its native layer, `windows/native`, is C++ (C++/WinRT and Win32) built with
+Visual Studio's compiler: the clipboard, mDNS through Windows' own DNS-SD, the AirPods'
+broadcasts and the beacons (Bluetooth LE), connecting and releasing the AirPods through the
+Bluetooth audio driver, the sound output, what is playing, pausing, and idle time. A PC is its
+own kind of device (`PC`): it isn't a Mac, and Apple doesn't move AirPods between a PC and a Mac.
+See [WINDOWS.md](WINDOWS.md).
 
 ## Testing without a second device
 

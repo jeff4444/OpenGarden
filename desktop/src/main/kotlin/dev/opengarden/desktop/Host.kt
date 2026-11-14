@@ -1,0 +1,107 @@
+/*
+    OpenGarden: one garden for your Android phones, Macs and earbuds.
+    Copyright (C) 2026 OpenGarden contributors
+
+    This program is free software: you can redistribute it and/or modify
+    it under the terms of the GNU General Public License as published by
+    the Free Software Foundation, either version 3 of the License, or
+    any later version.
+
+    This program is distributed in the hope that it will be useful,
+    but WITHOUT ANY WARRANTY; without even the implied warranty of
+    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+    GNU General Public License for more details.
+
+    You should have received a copy of the GNU General Public License
+    along with this program.  If not, see <https://www.gnu.org/licenses/>.
+*/
+
+package dev.opengarden.desktop
+
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.awt.ComposeWindow
+import androidx.compose.ui.graphics.painter.Painter
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import dev.opengarden.core.DeviceKind
+import dev.opengarden.core.Member
+import java.io.File
+
+/**
+ * What the desktop screens say and leave room for on each kind of computer: its name ("this Mac",
+ * "this PC"), where the window's own buttons are, and where the app waits with its window closed.
+ */
+class Desktop(
+    /** What this computer is in the garden. */
+    val kind: DeviceKind,
+    /** What the person calls it: "Mac", "PC". */
+    val name: String,
+    /** Where the app sits with no window: "menu bar", "notification area". */
+    val tray: String,
+    /** Room left at the start of the window's first row for the window's own buttons (a Mac's are drawn over the content). */
+    val buttonsAtStart: Dp,
+    /** Room left above the sidebar's first item for them. */
+    val buttonsAbove: Dp,
+) {
+    /** "this Mac", "this PC". */
+    val self: String get() = "this $name"
+
+    companion object {
+        /** The Mac's window draws right to its top, under its close, minimise and zoom buttons. */
+        val Mac = Desktop(DeviceKind.MAC, "Mac", "menu bar", buttonsAtStart = 84.dp, buttonsAbove = 46.dp)
+
+        /** A Windows window has its title bar above the content, and its buttons on the right. */
+        val Windows = Desktop(DeviceKind.PC, "PC", "notification area", buttonsAtStart = 24.dp, buttonsAbove = 20.dp)
+    }
+}
+
+/** Which computer the screens are on. */
+val LocalDesktop = staticCompositionLocalOf { Desktop.Mac }
+
+/** What the garden needs from a computer, and what the desktop app shows of it. */
+interface DesktopPlatform : Member.Platform {
+    /** The model, as the computer names it: what picks its picture. */
+    val model: String
+
+    /** The system's own picture of this computer, as a PNG; null if there isn't one. */
+    fun picture(): File? = null
+}
+
+/** Whether the app opens when the person logs in, with no window. */
+interface AtLogin {
+    var on: Boolean
+}
+
+/**
+ * Everything the desktop app needs to know of the computer it runs on. The Mac app and the Windows
+ * app each give one to [DesktopApp], which is the same for both.
+ */
+interface Host {
+    val desktop: Desktop
+
+    /** Starts a native layer (each part of the app that needs one gets its own). Null if it isn't there. */
+    fun startNative(): Native?
+
+    fun platform(native: Native?): DesktopPlatform
+
+    /** Opening at login; null when it can't be chosen (not running as an installed app). */
+    fun atLogin(): AtLogin? = null
+
+    /** The app's mark where it waits with no window: the menu bar, the notification area. */
+    fun trayImage(): java.awt.Image
+
+    /** The window's icon, where the system shows one (the taskbar); null to leave it to the system. */
+    fun windowIcon(): Painter? = null
+
+    /** Before anything else happens. */
+    fun prepare() {}
+
+    /** Makes the main window this computer's own: how its top looks, in light or dark. */
+    fun decorate(window: ComposeWindow, dark: Boolean) {}
+
+    /**
+     * Makes sure this is the only copy of the app running. False if another copy is: it has been
+     * asked to show its window, and this one should stop. [show] is called when a later copy asks.
+     */
+    fun claim(show: () -> Unit): Boolean = true
+}

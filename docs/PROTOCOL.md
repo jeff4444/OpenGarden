@@ -27,7 +27,7 @@ away: an invite is about 110 characters (a 45 to 49 square code), a join request
   layout = 1 | garden key (32) | member's device id (16) | port (2) | addresses | member's name
   ```
 
-- `OGJ1.` **Join request**, shown by a device that wants to join (a Mac).
+- `OGJ1.` **Join request**, shown by a device that wants to join (a Mac or a PC).
 
   ```
   layout = 1 | one-time key (32) | device id (16) | kind (1) | port (2) | addresses | name | model | system
@@ -90,7 +90,12 @@ checks the other's. Only a holder of the garden key can produce it.
 ## Device list
 
 A record: `{id, kind, name, model, system, bluetoothAddress, features, details, updatedAt,
-updatedBy, removed}`. On a difference the record with the later `updatedAt` wins; a tie goes to
+updatedBy, removed}`. `kind` is `PHONE`, `MAC`, `EARBUDS` or `PC` (a Windows PC, which also says
+`"form": "laptop"` or `"desktop"` in its details); a join request carries it as its position in
+that list. A version that doesn't know a kind leaves those records out of what it reads rather
+than refusing the whole list. AirPods' records carry their identity key as `"irk"` (hex) once a
+phone has it: a PC needs it to tell their broadcasts from anyone else's. A detail once given
+for earbuds is kept when a member describes them again without it. On a difference the record with the later `updatedAt` wins; a tie goes to
 the larger `updatedBy`. `updatedAt` comes from a counter that never goes back and jumps past any
 value it sees, so a wrong wall clock on one device can't make it lose, or win, for ever. A removed
 device stays as a record with `removed` set and its details emptied.
@@ -139,6 +144,12 @@ the items (kind, mime, name, bytes): a local copy whose digest equals what the d
 holds is not a new copy. A copy is at most 100 MB and 20 items; `kind` is TEXT, HTML (beside
 text) or FILE (an image is a file with an image type).
 
+On Windows, a copy marked `ExcludeClipboardContentFromMonitorProcessing`, `Clipboard Viewer
+Ignore`, or with `CanIncludeInClipboardHistory` or `CanUploadToCloudClipboard` set to 0 is
+sensitive. What the garden delivers is marked `CanUploadToCloudClipboard` 0, so Windows' own
+cloud clipboard doesn't hand it on a second time, and a sensitive one is kept out of clipboard
+history too.
+
 On a Mac, a copy the garden delivers is written for this Mac only (`.currentHostOnly`), so
 Apple's own clipboard sharing doesn't pass it on to other Apple devices a second time, and a
 clipboard that Apple's sharing brought from another Mac (`com.apple.is-remote-clipboard`) is
@@ -184,6 +195,9 @@ UUID = first 16 bytes of HMAC-SHA256(beacon key, device id + "/" + earbuds id + 
 States: `BUSY`, `IDLE`, `AWAY`, said by the device that has the earbuds, and `TAKING`, said by a
 device about to take them from one that is playing.
 
+Windows doesn't let an app broadcast a bare service UUID, so a PC advertises a Bluetooth service
+with that UUID instead (`GattServiceProvider`); a listener hears the same UUID either way.
+
 ## The phone and its helper
 
 Not between devices: between the phone app and the small program that runs beside it as the
@@ -209,7 +223,7 @@ from the new one. The head tracker goes when the app's connection does.
 
 ## Finding each other
 
-- Wi-Fi (written, on the phone): each member listens on a TCP port (47830 if it is free) and
+- Wi-Fi (written, on every app): each member listens on a TCP port (47830 if it is free) and
   advertises `_opengarden._tcp` by Bonjour/mDNS, named `OpenGarden-` and the first 12 characters
   of its device id, with two text attributes: `g`, the garden id, and `d`, its device id. A
   member that hears another of its garden connects to it.

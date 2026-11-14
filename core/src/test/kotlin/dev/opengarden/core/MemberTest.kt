@@ -55,6 +55,37 @@ class MemberTest {
     }
 
     @Test
+    fun `an earbuds key once given is kept when they are described again without it`() {
+        val phone = Device("Pixel 10 Pro", DeviceKind.PHONE).open()
+        eventually("it knows it has no garden") { phone.state.inGarden == false }
+        phone.start()
+        phone.earbuds(listOf(Member.Earbuds("AA:BB:CC:DD:EE:FF", "AirPods Pro", "AirPods Pro 3", mapOf("irk" to "00112233445566778899aabbccddeeff"))))
+        eventually("the key is in the garden") { phone.state.devices.any { it.details["irk"] != null } }
+        // As the earbuds code describes them before it has read the key back.
+        phone.earbuds(listOf(Member.Earbuds("AA:BB:CC:DD:EE:FF", "AirPods Pro", "AirPods Pro 3")))
+        phone.earbuds(listOf(Member.Earbuds("AA:BB:CC:DD:EE:FF", "AirPods Pro", "AirPods Pro 3", mapOf("colour" to "6"))))
+        eventually("the new detail is in") { phone.state.devices.any { it.details["colour"] == "6" } }
+        val buds = phone.state.devices.single { it.kind == DeviceKind.EARBUDS }
+        assertEquals("00112233445566778899aabbccddeeff", buds.details["irk"])
+    }
+
+    @Test
+    fun `a Windows PC joins by showing a code, like a Mac`() {
+        val phone = Device("Pixel 10 Pro", DeviceKind.PHONE).open()
+        eventually("it knows it has no garden") { phone.state.inGarden == false }
+        phone.start()
+        val pc = Device("Desktop", DeviceKind.PC).open()
+        eventually("the PC knows it has no garden") { pc.state.inGarden == false }
+        val request = assertNotNull(JoinRequest.decode(pc.request()))
+        assertEquals(DeviceKind.PC, request.device.kind)
+        assertEquals(DeviceKind.PC, phone.admit(request).kind)
+        eventually("each lists the other and they are linked") {
+            pc.state.inGarden == true && pc.state.devices.size == 2 && phone.state.linked.size == 1 && pc.state.linked.size == 1
+        }
+        assertEquals(DeviceKind.PC, phone.state.devices.single { it.id == pc.state.selfId }.kind)
+    }
+
+    @Test
     fun `a Mac shows a code, a phone lets it in, and they link`() {
         val phone = Device("Pixel 10 Pro", DeviceKind.PHONE).open()
         phone.start()

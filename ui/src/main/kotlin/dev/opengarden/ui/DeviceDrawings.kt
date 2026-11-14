@@ -155,3 +155,34 @@ fun PlainLaptop(modifier: Modifier = Modifier) {
         drawRoundRect(Color(0xFFA7AAB0), Offset(w / 2 - baseW * 0.07f, top + lidH), Size(baseW * 0.14f, baseH * 0.38f), CornerRadius(baseH * 0.2f))
     }
 }
+
+/**
+ * A computer there is no picture of, as its record describes it: a desktop when the PC says it is
+ * one ("form" in its details), otherwise a laptop.
+ */
+@Composable
+fun PlainComputer(of: PictureOf, modifier: Modifier = Modifier) {
+    if (of.kind == DeviceKind.PC && of.details["form"] == "desktop") PlainDesktop(modifier) else PlainLaptop(modifier)
+}
+
+/** A desktop computer's display on its stand. */
+@Composable
+fun PlainDesktop(modifier: Modifier = Modifier) {
+    val colors = look.colors
+    Canvas(modifier.fillMaxSize()) {
+        val w = size.width
+        val screenW = w * 0.82f
+        val screenH = screenW * 0.6f
+        val neckH = screenH * 0.2f
+        val footH = w * 0.035f
+        val top = (size.height - screenH - neckH - footH) / 2
+        val x = (w - screenW) / 2
+        drawRoundRect(Color(0xFF2E3034), Offset(x, top), Size(screenW, screenH), CornerRadius(screenW * 0.03f))
+        val edge = screenW * 0.025f
+        screen(colors, Offset(x + edge, top + edge), Size(screenW - 2 * edge, screenH - 2 * edge), screenW * 0.015f)
+        val neckW = screenW * 0.12f
+        drawRect(Color(0xFFA7AAB0), Offset(w / 2 - neckW / 2, top + screenH), Size(neckW, neckH))
+        val footW = screenW * 0.42f
+        drawRoundRect(Color(0xFFB9BCC2), Offset(w / 2 - footW / 2, top + screenH + neckH), Size(footW, footH), CornerRadius(footH * 0.5f))
+    }
+}

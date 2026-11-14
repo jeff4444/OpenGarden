@@ -31,7 +31,7 @@ import dev.opengarden.ui.DevicePictureFiles
 import dev.opengarden.ui.DevicePictures
 import dev.opengarden.ui.PhoneFront
 import dev.opengarden.ui.PictureOf
-import dev.opengarden.ui.PlainLaptop
+import dev.opengarden.ui.PlainComputer
 import dev.opengarden.ui.PlainPhone
 import me.kavishdevar.librepods.R
 import me.kavishdevar.librepods.core.devices.AirPodsModel
@@ -54,7 +54,7 @@ object PhonePictures : DevicePictures {
                     val frame = front?.let { fronts[it.file] }
                     if (front != null && frame != null) PhoneFront(front, painterResource(frame)) else PlainPhone()
                 }
-                DeviceKind.MAC -> PlainLaptop()
+                DeviceKind.MAC, DeviceKind.PC -> PlainComputer(of)
             }
         }
     }

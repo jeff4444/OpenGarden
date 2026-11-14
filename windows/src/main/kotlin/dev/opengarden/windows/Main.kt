@@ -1,0 +1,177 @@
+/*
+    OpenGarden: one garden for your Android phones, Macs and earbuds.
+    Copyright (C) 2026 OpenGarden contributors
+
+    This program is free software: you can redistribute it and/or modify
+    it under the terms of the GNU General Public License as published by
+    the Free Software Foundation, either version 3 of the License, or
+    any later version.
+
+    This program is distributed in the hope that it will be useful,
+    but WITHOUT ANY WARRANTY; without even the implied warranty of
+    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+    GNU General Public License for more details.
+
+    You should have received a copy of the GNU General Public License
+    along with this program.  If not, see <https://www.gnu.org/licenses/>.
+*/
+
+package dev.opengarden.windows
+
+import androidx.compose.ui.awt.ComposeWindow
+import androidx.compose.ui.graphics.painter.BitmapPainter
+import androidx.compose.ui.graphics.painter.Painter
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.toComposeImageBitmap
+import com.sun.jna.Library
+import com.sun.jna.Pointer
+import com.sun.jna.platform.win32.Advapi32Util
+import com.sun.jna.platform.win32.WinReg
+import com.sun.jna.ptr.IntByReference
+import dev.opengarden.desktop.AtLogin
+import dev.opengarden.desktop.Desktop
+import dev.opengarden.desktop.DesktopPlatform
+import dev.opengarden.desktop.Host
+import dev.opengarden.desktop.Native
+import dev.opengarden.desktop.desktopApp
+import dev.opengarden.desktop.drawMark
+import dev.opengarden.ui.Palette
+import java.awt.Color
+import java.awt.RenderingHints
+import java.awt.geom.RoundRectangle2D
+import java.awt.image.BaseMultiResolutionImage
+import java.awt.image.BufferedImage
+import java.io.File
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.net.Socket
+import java.nio.channels.FileChannel
+import java.nio.channels.FileLock
+import java.nio.file.StandardOpenOption
+import kotlin.concurrent.thread
+
+fun main(args: Array<String>) = desktopApp(WindowsHost, args)
+
+/** What the desktop app needs of a Windows PC. */
+object WindowsHost : Host {
+    override val desktop = Desktop.Windows
+
+    /**
+     * The native layer: where the build says it is when run from the source, otherwise beside the
+     * app's other resources in the installed app.
+     */
+    override fun startNative(): Native? = Native.start(
+        System.getProperty("opengarden.native")?.let(::File)
+            ?: System.getProperty("compose.application.resources.dir")?.let { File(it, "opengarden-native.exe") },
+    )
+
+    override fun platform(native: Native?): DesktopPlatform = WindowsPlatform(native)
+
+    override fun atLogin(): AtLogin? = WindowsAtLogin.takeIf { it.app != null }
+
+    /** The mark on the accent, as the notification area shows apps: each size drawn, and the one that fits the screen's scale picked. */
+    override fun trayImage(): java.awt.Image = BaseMultiResolutionImage(*listOf(16, 20, 24, 32, 40, 48, 64).map(::icon).toTypedArray())
+
+    override fun windowIcon(): Painter = BitmapPainter(icon(256).toComposeImageBitmap())
+
+    /** The title bar takes the window's own ground colour, in light and in dark, so the screens run to the top as on a Mac. */
+    override fun decorate(window: ComposeWindow, dark: Boolean) {
+        fun apply() = runCatching {
+            val dwm = Dwm.api ?: return@runCatching
+            val handle = com.sun.jna.Native.getWindowPointer(window)
+            val palette = if (dark) Palette.Dark else Palette.Light
+            fun set(attribute: Int, value: Int) = dwm.DwmSetWindowAttribute(handle, attribute, IntByReference(value), 4)
+            set(DWMWA_USE_IMMERSIVE_DARK_MODE, if (dark) 1 else 0)
+            // Windows 11 only; Windows 10 keeps its own colours, which is fine.
+            set(DWMWA_CAPTION_COLOR, colorRef(palette.ground.toArgb()))
+            set(DWMWA_TEXT_COLOR, colorRef(palette.text.toArgb()))
+        }
+        if (window.isDisplayable) apply() else window.addWindowListener(object : java.awt.event.WindowAdapter() {
+            override fun windowOpened(event: java.awt.event.WindowEvent) {
+                apply()
+            }
+        })
+    }
+
+    private var lock: FileLock? = null
+
+    /**
+     * One copy at a time, for each garden folder: a second copy would be a second this-PC, fighting
+     * the first for the network port and the clipboard. A later copy asks the running one, over
+     * this PC's own loopback, to show its window, and stops.
+     */
+    override fun claim(show: () -> Unit): Boolean {
+        val folder = gardenFolder().apply { mkdirs() }
+        val portFile = File(folder, "running.port")
+        val channel = FileChannel.open(File(folder, "running.lock").toPath(), StandardOpenOption.CREATE, StandardOpenOption.WRITE)
+        lock = runCatching { channel.tryLock() }.getOrNull()
+        if (lock == null) {
+            runCatching {
+                Socket(InetAddress.getLoopbackAddress(), portFile.readText().trim().toInt()).use { it.getOutputStream().write("show\n".toByteArray()) }
+            }
+            return false
+        }
+        val server = ServerSocket(0, 4, InetAddress.getLoopbackAddress())
+        portFile.writeText(server.localPort.toString())
+        thread(name = "show-again", isDaemon = true) {
+            while (true) {
+                runCatching { server.accept().use { socket -> if (socket.getInputStream().bufferedReader().readLine() == "show") show() } }
+            }
+        }
+        return true
+    }
+
+    /** OpenGarden's icon drawn at [side] pixels: the mark on the accent, its corners gently rounded. */
+    private fun icon(side: Int): BufferedImage {
+        val image = BufferedImage(side, side, BufferedImage.TYPE_INT_ARGB)
+        val g = image.createGraphics()
+        g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
+        val inset = side * 0.03
+        val box = side - 2 * inset
+        g.color = Color(Palette.Light.accent.toArgb(), true)
+        g.fill(RoundRectangle2D.Double(inset, inset, box, box, box * 0.36, box * 0.36))
+        g.color = Color.WHITE
+        val mark = box * 0.78
+        drawMark(g, mark, inset + (box - mark) / 2, inset + (box - mark) / 2)
+        g.dispose()
+        return image
+    }
+
+    private fun colorRef(argb: Int): Int = ((argb and 0xFF) shl 16) or (argb and 0xFF00) or ((argb shr 16) and 0xFF)
+
+    private const val DWMWA_USE_IMMERSIVE_DARK_MODE = 20
+    private const val DWMWA_CAPTION_COLOR = 35
+    private const val DWMWA_TEXT_COLOR = 36
+}
+
+/** The one call into Windows' window manager the title bar needs. */
+@Suppress("FunctionName")
+private interface Dwm : Library {
+    fun DwmSetWindowAttribute(window: Pointer, attribute: Int, value: IntByReference, size: Int): Int
+
+    companion object {
+        val api: Dwm? by lazy { runCatching { com.sun.jna.Native.load("dwmapi", Dwm::class.java) }.getOrNull() }
+    }
+}
+
+/**
+ * Whether OpenGarden opens when the person signs in to Windows, as its mark in the notification
+ * area with no window: an entry in the person's own Run list, which Windows reads at sign-in.
+ */
+private object WindowsAtLogin : AtLogin {
+    private const val RUN = "Software\\Microsoft\\Windows\\CurrentVersion\\Run"
+    private const val NAME = "OpenGarden"
+
+    /** OpenGarden.exe, when this is the installed app and not a run from the source: only that can open at sign-in. */
+    val app: File? = ProcessHandle.current().info().command().orElse(null)?.let(::File)?.takeIf { it.name.equals("OpenGarden.exe", ignoreCase = true) }
+
+    override var on: Boolean
+        get() = runCatching { Advapi32Util.registryValueExists(WinReg.HKEY_CURRENT_USER, RUN, NAME) }.getOrDefault(false)
+        set(value) {
+            runCatching {
+                val app = app
+                if (value && app != null) Advapi32Util.registrySetStringValue(WinReg.HKEY_CURRENT_USER, RUN, NAME, "\"${app.absolutePath}\" --hidden")
+                else if (Advapi32Util.registryValueExists(WinReg.HKEY_CURRENT_USER, RUN, NAME)) Advapi32Util.registryDeleteValue(WinReg.HKEY_CURRENT_USER, RUN, NAME)
+            }
+        }
+}

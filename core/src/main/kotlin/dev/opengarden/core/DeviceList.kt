@@ -33,7 +33,7 @@ import kotlinx.serialization.json.Json
 class DeviceListSync(private val registry: Registry) {
 
     @Serializable
-    private data class Message(val digest: String? = null, val records: List<DeviceRecord>? = null)
+    private data class Message(val digest: String? = null, @Serializable(with = ReadableRecords::class) val records: List<DeviceRecord>? = null)
 
     /** What came of a message: the records that changed here, and what to send back, if anything. */
     class Outcome(val changed: List<DeviceRecord>, val reply: ByteArray?)

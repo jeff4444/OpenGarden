@@ -64,7 +64,7 @@ fun WelcomeScreen(onStart: () -> Unit, onJoin: () -> Unit) {
             }
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Say("All your devices, one garden.", look.type.hero, Modifier.semantics { heading() })
-                Say("Your phones, Macs and earbuds, working together. No account.", look.type.lead, color = look.colors.quiet)
+                Say("Your phones, computers and earbuds, working together. No account.", look.type.lead, color = look.colors.quiet)
             }
             Column(Modifier.padding(top = 4.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
                 Point(Icons.Earbuds, "Earbuds that move to the device you’re using")

@@ -16,7 +16,7 @@
     along with this program.  If not, see <https://www.gnu.org/licenses/>.
 */
 
-package dev.opengarden.mac
+package dev.opengarden.desktop
 
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -35,9 +35,10 @@ import java.util.concurrent.atomic.AtomicLong
 import kotlin.concurrent.thread
 
 /**
- * The Mac app's native layer (mac/native, Swift): what only Apple's frameworks can do. The app
- * starts it, asks it to do things, and hears from it what happens; it makes no decisions. They
- * talk in lines of JSON over the layer's standard input and output, and it stops when the app does.
+ * A desktop app's native layer: what only the system's own frameworks can do (mac/native, Swift, on
+ * a Mac; windows/native, C++, on Windows). The app starts it, asks it to do things, and hears from
+ * it what happens; it makes no decisions. They talk in lines of JSON over the layer's standard
+ * input and output, the same lines on both systems, and it stops when the app does.
  */
 class Native(binary: File) : Closeable {
     private val process = ProcessBuilder(binary.absolutePath).redirectError(ProcessBuilder.Redirect.INHERIT).start()
@@ -96,15 +97,20 @@ class Native(binary: File) : Closeable {
     }
 
     override fun close() {
+        // Closing its input is the layer's sign to undo what must not outlast the app (muted
+        // speakers, an announcement on the network) and stop; it is ended only if it doesn't.
         runCatching { toNative.close() }
-        process.destroy()
+        if (!runCatching { process.waitFor(2, TimeUnit.SECONDS) }.getOrDefault(false)) process.destroy()
     }
 
     companion object {
         /** Starts the native layer, from where the app's launcher or the build says it is. Null if it isn't there. */
-        fun start(): Native? {
-            val binary = System.getProperty("opengarden.native")?.let(::File)?.takeIf { it.canExecute() } ?: return null
-            return runCatching { Native(binary) }.getOrNull()
+        fun start(): Native? = start(System.getProperty("opengarden.native")?.let(::File))
+
+        /** Starts the native layer at [binary]. Null if it isn't there. */
+        fun start(binary: File?): Native? {
+            val found = binary?.takeIf { it.canExecute() } ?: return null
+            return runCatching { Native(found) }.getOrNull()
         }
     }
 }

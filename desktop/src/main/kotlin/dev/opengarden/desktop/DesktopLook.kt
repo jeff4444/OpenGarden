@@ -16,12 +16,13 @@
     along with this program.  If not, see <https://www.gnu.org/licenses/>.
 */
 
-package dev.opengarden.mac
+package dev.opengarden.desktop
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.painter.BitmapPainter
@@ -38,7 +39,7 @@ import dev.opengarden.ui.DevicePictures
 import dev.opengarden.ui.GardenLook
 import dev.opengarden.ui.PhoneFront
 import dev.opengarden.ui.PictureOf
-import dev.opengarden.ui.PlainLaptop
+import dev.opengarden.ui.PlainComputer
 import dev.opengarden.ui.PlainPhone
 import org.jetbrains.skia.Image
 import java.util.concurrent.ConcurrentHashMap
@@ -50,19 +51,32 @@ private val inter = FontFamily(
     },
 )
 
-/** OpenGarden's look on the Mac: the shared one, with the Mac's way of loading pictures. */
+/**
+ * OpenGarden's look on a computer: the shared one, with the desktop's way of loading pictures, and
+ * the words and window shape of [desktop].
+ */
 @Composable
-fun MacLook(dark: Boolean, ownPicture: Painter? = null, ownModel: String = "", shared: Map<String, Painter> = emptyMap(), content: @Composable () -> Unit) {
-    GardenLook(font = inter, dark = dark, pictures = MacPictures(ownPicture, ownModel, shared), content = content)
+fun DesktopLook(
+    dark: Boolean,
+    ownPicture: Painter? = null,
+    ownModel: String = "",
+    shared: Map<String, Painter> = emptyMap(),
+    desktop: Desktop = LocalDesktop.current,
+    content: @Composable () -> Unit,
+) {
+    CompositionLocalProvider(LocalDesktop provides desktop) {
+        GardenLook(font = inter, dark = dark, pictures = DesktopPictures(ownPicture, desktop.kind, ownModel, shared), content = content)
+    }
 }
 
 /**
- * The pictures of devices as the Mac app loads them: the same files the phone app has, from the
- * app's resources. A Mac is shown by the picture it gave the garden of itself ([shared], by
- * device). [own] is macOS's picture of this Mac's model, which also stands for a Mac of the
- * same model that hasn't given one; any other Mac is a plain laptop until its picture arrives.
+ * The pictures of devices as the desktop apps load them: the same files the phone app has, from the
+ * app's resources. A computer is shown by the picture it gave the garden of itself ([shared], by
+ * device). [own] is the system's picture of this computer's model (a Mac has one), which also
+ * stands for a computer of the same kind and model that hasn't given one; any other is drawn plain
+ * (a laptop, or a desktop for a PC that says it is one) until its picture arrives.
  */
-private class MacPictures(private val own: Painter?, private val ownModel: String, private val shared: Map<String, Painter>) : DevicePictures {
+private class DesktopPictures(private val own: Painter?, private val ownKind: DeviceKind, private val ownModel: String, private val shared: Map<String, Painter>) : DevicePictures {
 
     @Composable
     override fun Draw(of: PictureOf, modifier: Modifier) {
@@ -74,9 +88,9 @@ private class MacPictures(private val own: Painter?, private val ownModel: Strin
                     val frame = front?.let { file(it.file + ".webp") }
                     if (front != null && frame != null) PhoneFront(front, frame) else PlainPhone()
                 }
-                DeviceKind.MAC -> {
-                    val picture = shared[of.id] ?: own.takeIf { of.model == ownModel }
-                    if (picture != null) Image(picture, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit) else PlainLaptop()
+                DeviceKind.MAC, DeviceKind.PC -> {
+                    val picture = shared[of.id] ?: own.takeIf { of.kind == ownKind && of.model == ownModel }
+                    if (picture != null) Image(picture, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit) else PlainComputer(of)
                 }
             }
         }
@@ -85,7 +99,7 @@ private class MacPictures(private val own: Painter?, private val ownModel: Strin
     private companion object {
         val loaded = ConcurrentHashMap<String, Painter>()
 
-        fun file(name: String): Painter? = loaded[name] ?: MacPictures::class.java.getResourceAsStream("/pictures/$name")?.use { stream ->
+        fun file(name: String): Painter? = loaded[name] ?: DesktopPictures::class.java.getResourceAsStream("/pictures/$name")?.use { stream ->
             BitmapPainter(Image.makeFromEncoded(stream.readBytes()).toComposeImageBitmap()).also { loaded[name] = it }
         }
     }

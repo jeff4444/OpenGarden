@@ -1,0 +1,248 @@
+/*
+    OpenGarden: one garden for your Android phones, Macs and earbuds.
+    Copyright (C) 2026 OpenGarden contributors
+
+    This program is free software: you can redistribute it and/or modify
+    it under the terms of the GNU General Public License as published by
+    the Free Software Foundation, either version 3 of the License, or
+    any later version.
+
+    This program is distributed in the hope that it will be useful,
+    but WITHOUT ANY WARRANTY; without even the implied warranty of
+    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+    GNU General Public License for more details.
+
+    You should have received a copy of the GNU General Public License
+    along with this program.  If not, see <https://www.gnu.org/licenses/>.
+*/
+
+package dev.opengarden.desktop
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.ImageComposeScene
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.unit.Density
+import dev.opengarden.core.DeviceKind
+import dev.opengarden.core.DeviceRecord
+import dev.opengarden.core.Member
+import dev.opengarden.core.Qr
+import dev.opengarden.ui.Icon
+import dev.opengarden.ui.Icons
+import dev.opengarden.ui.Palette
+import dev.opengarden.ui.PictureOf
+import dev.opengarden.ui.ClipboardSetupScreen
+import dev.opengarden.ui.HelperStep
+import dev.opengarden.ui.Step
+import dev.opengarden.ui.WelcomeScreen
+import org.jetbrains.skia.EncodedImageFormat
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+
+/**
+ * Draws screens to pictures without opening a window: for looking at a change, and for holding
+ * the built screens up against the agreed design. Run with ./gradlew :mac:snapshots or
+ * :windows:snapshots; the second argument says which computer's screens ("mac", "windows").
+ */
+fun main(args: Array<String>) {
+    val folder = File(args.firstOrNull() ?: "snapshots").apply { mkdirs() }
+    val windows = args.getOrNull(1) == "windows"
+    val desktop = if (windows) Desktop.Windows else Desktop.Mac
+    fun render(width: Int, height: Int, scale: Float, dark: Boolean = false, pointer: Offset? = null, content: @Composable () -> Unit): ByteArray {
+        val scene = ImageComposeScene((width * scale).toInt(), (height * scale).toInt(), Density(scale)) { DesktopLook(dark, desktop = desktop) { content() } }
+        // Twice: pictures and fonts load on the first pass.
+        scene.render()
+        // With the pointer resting somewhere, to see what being pointed at looks like.
+        if (pointer != null) {
+            // As a window does it: the pointer comes in, then moves to where it rests.
+            scene.sendPointerEvent(PointerEventType.Enter, pointer * scale)
+            scene.sendPointerEvent(PointerEventType.Move, pointer * scale)
+            for (frame in 1..30) scene.render(frame * 16_000_000L)
+        }
+        val picture = scene.render(1_000_000_000L)
+        return picture.encodeToData(EncodedImageFormat.PNG)!!.bytes.also { scene.close() }
+    }
+    val samples = if (windows) Samples.windows() else Samples.mac()
+    for (it in samples) {
+        File(folder, "${it.name}.png").writeBytes(render(it.width, it.height, 2f, it.dark, it.pointer, it.content))
+        println("drew ${it.name}")
+    }
+    if (windows) {
+        // The app's icon as Windows wants it, every size in one file, each drawn at its own size.
+        val sizes = listOf(16, 20, 24, 32, 40, 48, 64, 128, 256)
+        File(folder, "icon.ico").writeBytes(ico(sizes.map { side -> side to render(512, 512, side / 512f) { WindowsIcon() } }))
+        println("drew icon.ico")
+    }
+}
+
+/** An icon file: one PNG for each size (Windows Vista and later read PNGs inside icons). */
+private fun ico(pictures: List<Pair<Int, ByteArray>>): ByteArray {
+    val out = ByteArrayOutputStream()
+    val head = ByteBuffer.allocate(6 + 16 * pictures.size).order(ByteOrder.LITTLE_ENDIAN)
+    head.putShort(0).putShort(1).putShort(pictures.size.toShort())
+    var offset = 6 + 16 * pictures.size
+    for ((side, png) in pictures) {
+        head.put((if (side >= 256) 0 else side).toByte()).put((if (side >= 256) 0 else side).toByte()).put(0).put(0)
+        head.putShort(1).putShort(32).putInt(png.size).putInt(offset)
+        offset += png.size
+    }
+    out.write(head.array())
+    for ((_, png) in pictures) out.write(png)
+    return out.toByteArray()
+}
+
+/** A screen to draw, with made-up contents. */
+class Sample(val name: String, val width: Int, val height: Int, val dark: Boolean = false, val pointer: Offset? = null, val content: @Composable () -> Unit)
+
+object Samples {
+    private const val MAC = "00000000000000000000000000000001"
+    private const val PRO = "00000000000000000000000000000002"
+    private const val SIX = "00000000000000000000000000000003"
+    private const val PC = "00000000000000000000000000000004"
+    private val now = System.currentTimeMillis()
+
+    private val macRecord = DeviceRecord(MAC, DeviceKind.MAC, "Jeff’s MacBook Pro", model = "Mac15,6", system = "macOS 27", details = mapOf("joined" to now.toString()))
+    private val phones = listOf(
+        DeviceRecord(PRO, DeviceKind.PHONE, "Pixel 10 Pro", model = "Pixel 10 Pro", system = "Android 17", details = mapOf("joined" to now.toString())),
+        DeviceRecord(SIX, DeviceKind.PHONE, "Pixel 6a", model = "Pixel 6a", system = "Android 17", details = mapOf("joined" to (now - 86_400_000L * 3).toString())),
+    )
+    private val earbuds = listOf(
+        DeviceRecord("AA:BB:CC:DD:EE:01", DeviceKind.EARBUDS, "AirPods Pro", model = "AirPods Pro 3", updatedBy = PRO),
+        DeviceRecord("AA:BB:CC:DD:EE:02", DeviceKind.EARBUDS, "Pixel Buds Pro 2", model = "Pixel Buds Pro 2", updatedBy = SIX),
+    )
+
+    /** A garden like the one in the design: this Mac, a phone nearby, a phone away, two pairs of earbuds. */
+    private val garden = Member.State(
+        inGarden = true,
+        selfId = MAC,
+        devices = listOf(macRecord) + phones + earbuds,
+        linked = setOf(PRO),
+        lastHere = mapOf(SIX to now - 86_400_000L),
+    )
+
+    /** The same garden seen from a Windows laptop that joined it, with the Mac nearby too. */
+    private val pcGarden = Member.State(
+        inGarden = true,
+        selfId = PC,
+        devices = listOf(
+            DeviceRecord(PC, DeviceKind.PC, "Jeff’s Zephyrus", model = "ROG Zephyrus G14", system = "Windows 11", details = mapOf("joined" to now.toString(), "form" to "laptop")),
+            macRecord,
+        ) + phones + earbuds,
+        linked = setOf(PRO, MAC),
+        lastHere = mapOf(SIX to now - 86_400_000L),
+    )
+    private val code = Qr.encode("OGJ1." + "A".repeat(134))
+    private val noAdd = DesktopAdd(null, null, null)
+    private val airPodsElsewhere = DesktopEarbudsView("AA:BB:CC:DD:EE:01", "AirPods Pro", PictureOf(DeviceKind.EARBUDS, "AirPods Pro 3"), "On Pixel 10 Pro · Playing", live = true, here = false, choices = listOf(true, true, true))
+
+    fun mac(): List<Sample> = listOf(
+        Sample("mac-join", 1080, 700) { DesktopJoinScreen(code, null) {} },
+        Sample("mac-join-no-wifi", 1080, 700) { DesktopJoinScreen(null, "Connect this Mac to Wi-Fi. The phone and the Mac need to be on the same network.") {} },
+        Sample("mac-garden", 1080, 700) {
+            DesktopGardenScreen(
+                garden, Place.Garden, {}, noAdd, {}, DesktopClipboardView(true, "Shared with Pixel 10 Pro", "An image, 2 minutes ago, from this Mac"), {},
+                airPodsElsewhere,
+            )
+        },
+        // A phone that is nearby but hasn't done its one-time clipboard step: the card says so.
+        Sample("mac-garden-not-sharing", 1080, 700) {
+            DesktopGardenScreen(
+                garden, Place.Garden, {}, noAdd, {},
+                DesktopClipboardView(true, "Not shared with anyone yet", null, waiting = "Pixel 6a isn’t sharing yet: set up Clipboard on its own page"), {},
+            )
+        },
+        // The pointer over a device's tile, and over a button: each says it can be pressed.
+        Sample("mac-garden-pointer-on-tile", 1080, 700, pointer = Offset(672f, 473f)) { DesktopGardenScreen(garden, Place.Garden, {}, noAdd, {}, DesktopClipboardView(true, "Shared with Pixel 10 Pro", null)) },
+        Sample("mac-garden-pointer-on-button", 1080, 700, dark = true, pointer = Offset(132f, 661f)) { DesktopGardenScreen(garden, Place.Garden, {}, noAdd, {}, DesktopClipboardView(true, "Shared with Pixel 10 Pro", null)) },
+        Sample("mac-garden-pointer-on-row", 1080, 700, pointer = Offset(132f, 385f)) { DesktopGardenScreen(garden, Place.Garden, {}, noAdd, {}, DesktopClipboardView(true, "Shared with Pixel 10 Pro", null)) },
+        Sample("mac-garden-pointer-on-switch", 1080, 700, pointer = Offset(618f, 164f)) { DesktopGardenScreen(garden, Place.Garden, {}, noAdd, {}, DesktopClipboardView(true, "Shared with Pixel 10 Pro", null)) },
+        Sample("mac-garden-pointer-on-tile-dark", 1080, 700, dark = true, pointer = Offset(672f, 473f)) { DesktopGardenScreen(garden, Place.Garden, {}, noAdd, {}, DesktopClipboardView(true, "Shared with Pixel 10 Pro", null)) },
+        Sample("mac-garden-dark", 1080, 700, dark = true) {
+            DesktopGardenScreen(garden, Place.Garden, {}, noAdd, {}, DesktopClipboardView(false, "", null))
+        },
+        Sample("mac-device", 1080, 700) { DesktopGardenScreen(garden, Place.Device(PRO), {}, noAdd, {}) },
+        Sample("mac-airpods", 1080, 700) {
+            DesktopGardenScreen(
+                garden, Place.Device("AA:BB:CC:DD:EE:01"), {}, noAdd, {}, null, {},
+                DesktopEarbudsView("AA:BB:CC:DD:EE:01", "AirPods Pro", PictureOf(DeviceKind.EARBUDS, "AirPods Pro 3"), "On this Mac", live = true, here = true, choices = listOf(true, true, false)),
+            )
+        },
+        Sample("mac-this-mac", 1080, 700) { DesktopGardenScreen(garden, Place.Device(MAC), {}, noAdd, {}) },
+        Sample("mac-add", 1080, 700) { DesktopGardenScreen(garden, Place.Add, {}, DesktopAdd(code, null, "Pixel 10 Pro"), {}) },
+        Sample("mac-menu", 380, 560) {
+            MenuPanel(garden, airPodsElsewhere, DesktopClipboardView(true, "Shared with Pixel 10 Pro", "An image, 2 minutes ago, from this Mac"), {}, {}, {}, {})
+        },
+        Sample("phone-welcome", 390, 844) { WelcomeScreen({}, {}) },
+        Sample("phone-clipboard-setup", 390, 844) { ClipboardSetupScreen(Step(3, 3), HelperStep.ToDo, {}, {}, {}, {}) },
+        Sample("phone-clipboard-waiting", 390, 844, dark = true) { ClipboardSetupScreen(Step(3, 3), HelperStep.Problem("That code wasn’t accepted. Open “Pair device with pairing code” again and type the new code."), {}, {}, {}, {}) },
+        // The app's icon, on a clear ground: mac/bundle.sh makes OpenGarden.icns from this.
+        Sample("icon", 512, 512) { AppIcon() },
+    )
+
+    fun windows(): List<Sample> = listOf(
+        Sample("pc-join", 1080, 700) { DesktopJoinScreen(code, null) {} },
+        Sample("pc-join-no-wifi", 1080, 700) { DesktopJoinScreen(null, "Connect this PC to Wi-Fi. The phone and the PC need to be on the same network.") {} },
+        Sample("pc-garden", 1080, 700) {
+            DesktopGardenScreen(
+                pcGarden, Place.Garden, {}, noAdd, {}, DesktopClipboardView(true, "Shared with two devices", "An image, 2 minutes ago, from this PC"), {},
+                airPodsElsewhere,
+            )
+        },
+        Sample("pc-garden-dark", 1080, 700, dark = true) {
+            DesktopGardenScreen(pcGarden, Place.Garden, {}, noAdd, {}, DesktopClipboardView(true, "Shared with two devices", null), {}, airPodsElsewhere)
+        },
+        Sample("pc-mac", 1080, 700) { DesktopGardenScreen(pcGarden, Place.Device(MAC), {}, noAdd, {}) },
+        Sample("pc-airpods", 1080, 700) {
+            DesktopGardenScreen(
+                pcGarden, Place.Device("AA:BB:CC:DD:EE:01"), {}, noAdd, {}, null, {},
+                DesktopEarbudsView("AA:BB:CC:DD:EE:01", "AirPods Pro", PictureOf(DeviceKind.EARBUDS, "AirPods Pro 3"), "On this PC", live = true, here = true, choices = listOf(true, true, false)),
+            )
+        },
+        Sample("pc-this-pc", 1080, 700) { DesktopGardenScreen(pcGarden, Place.Device(PC), {}, noAdd, {}, atLogin = true) },
+        Sample("pc-add", 1080, 700) { DesktopGardenScreen(pcGarden, Place.Add, {}, DesktopAdd(code, null, "Pixel 10 Pro"), {}) },
+        Sample("pc-menu", 380, 560) {
+            MenuPanel(pcGarden, airPodsElsewhere, DesktopClipboardView(true, "Shared with two devices", "Text, just now, from Pixel 10 Pro"), {}, {}, {}, {})
+        },
+        Sample("pc-menu-dark", 380, 560, dark = true) {
+            MenuPanel(pcGarden, airPodsElsewhere, DesktopClipboardView(true, "Shared with two devices", "Text, just now, from Pixel 10 Pro"), {}, {}, {}, {})
+        },
+        Sample("icon-windows", 512, 512) { WindowsIcon() },
+    )
+}
+
+/** OpenGarden's icon in the shape macOS gives app icons: the mark on the accent, with room around it. */
+@Composable
+fun AppIcon() {
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Box(
+            Modifier.fillMaxSize(0.805f).clip(RoundedCornerShape(percent = 22)).background(Palette.Light.accent),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(Icons.Mark, Color.White, 310.dp)
+        }
+    }
+}
+
+/** OpenGarden's icon as Windows shows app icons: the mark on the accent, filling the square, its corners gently rounded. */
+@Composable
+fun WindowsIcon() {
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Box(
+            Modifier.fillMaxSize(0.94f).clip(RoundedCornerShape(percent = 18)).background(Palette.Light.accent),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(Icons.Mark, Color.White, 360.dp)
+        }
+    }
+}

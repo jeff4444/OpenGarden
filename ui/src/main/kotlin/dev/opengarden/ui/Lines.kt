@@ -22,7 +22,7 @@ import dev.opengarden.core.DeviceKind
 import dev.opengarden.core.DeviceRecord
 import dev.opengarden.core.Member
 
-/** Turns what a [Member] knows into the rows the screens show, the same way on the phone and the Mac. */
+/** Turns what a [Member] knows into the rows the screens show, the same way on the phone and the computers. */
 object Lines {
 
     /** The garden's phones and computers: this device first, then by name. */
@@ -34,7 +34,7 @@ object Lines {
 
     /** [toDo] is something still to be set up on this device, said on its own row ("Clipboard not set up"). */
     fun member(record: DeviceRecord, state: Member.State, toDo: String? = null): DeviceLine = when {
-        record.id == state.selfId -> DeviceLine(record.id, PictureOf(record), record.name, detail = listOfNotNull(if (record.kind == DeviceKind.MAC) "This Mac" else "This phone", toDo).joinToString(" · "))
+        record.id == state.selfId -> DeviceLine(record.id, PictureOf(record), record.name, detail = listOfNotNull(Wording.device(record.kind).replaceFirstChar { it.uppercase() }, toDo).joinToString(" · "))
         record.id in state.linked -> DeviceLine(record.id, PictureOf(record), record.name, live = "Nearby · Wi-Fi")
         else -> DeviceLine(record.id, PictureOf(record), record.name, detail = Wording.lastHere(state.lastHere[record.id]))
     }

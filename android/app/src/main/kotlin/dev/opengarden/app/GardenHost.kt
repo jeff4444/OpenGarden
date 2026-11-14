@@ -141,7 +141,7 @@ class GardenHost(private val context: Context) {
     /** Joins the garden of a scanned invite. The phone is a member from here on; linking follows. */
     suspend fun join(invite: Invite) = io { member.join(invite) }
 
-    /** Lets in a device whose join request was scanned (a Mac). Throws if it can't be reached. */
+    /** Lets in a device whose join request was scanned (a Mac or a PC). Throws if it can't be reached. */
     suspend fun admit(request: JoinRequest): DeviceRecord = io { member.admit(request) }
 
     /** Takes another device out of the garden. */

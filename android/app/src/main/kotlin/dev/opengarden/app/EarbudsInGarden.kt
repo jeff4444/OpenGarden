@@ -19,9 +19,12 @@
 package dev.opengarden.app
 
 import dev.opengarden.core.Member
+import dev.opengarden.core.toHex
+import me.kavishdevar.librepods.core.bluetooth.aacp.types.MagicKeyType
 import me.kavishdevar.librepods.core.devices.AirPodsModel
 import me.kavishdevar.librepods.core.devices.AirPodsSpecs
 import me.kavishdevar.librepods.core.devices.AppleDevice
+import me.kavishdevar.librepods.core.devices.AppleState
 import me.kavishdevar.librepods.core.devices.Device
 import me.kavishdevar.librepods.core.devices.PixelBudsDevice
 
@@ -37,6 +40,7 @@ fun describedForGarden(device: Device<*, *, *>): Member.Earbuds {
         is AppleDevice -> {
             val known = device.metadata.value.model
             if (known != AirPodsModel.UNKNOWN) model = AirPodsSpecs.getSpec(known).name
+            details = airPodsKeys(device.state.value as AppleState)
         }
         is PixelBudsDevice -> {
             val meta = device.metadata.value
@@ -46,3 +50,11 @@ fun describedForGarden(device: Device<*, *, *>): Member.Earbuds {
     }
     return Member.Earbuds(device.macAddress.value, device.metadata.value.name, model, details)
 }
+
+/**
+ * What lets another member tell these AirPods' broadcasts from anyone else's: their identity key
+ * ("irk"), which they gave this phone. A Mac's own Bluetooth recognises AirPods it is paired with;
+ * a Windows PC can't ask the AirPods for the key, so it learns it from the garden.
+ */
+fun airPodsKeys(state: AppleState): Map<String, String> =
+    state.magicKeys[MagicKeyType.IRK]?.let { mapOf("irk" to it.toHex()) } ?: emptyMap()

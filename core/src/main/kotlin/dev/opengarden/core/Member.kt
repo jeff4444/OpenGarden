@@ -266,11 +266,14 @@ class Member(private val platform: Platform, private val changed: (State) -> Uni
             val garden = garden ?: return@execute
             val changed = known.mapNotNull { buds ->
                 val old = garden.registry.find(buds.address)
-                val described = old != null && old.name == buds.name && old.model == buds.model && old.details == buds.details
+                // A detail once known is kept: a description made before everything was read (a
+                // key the earbuds code hasn't loaded yet) says less, not something different.
+                val details = old?.details.orEmpty() + buds.details
+                val described = old != null && old.name == buds.name && old.model == buds.model && old.details == details
                 // Once another member has described them better (a model, say), don't overwrite with less.
                 if (described || (old != null && buds.model.isEmpty() && old.model.isNotEmpty())) return@mapNotNull null
                 garden.registry.put(
-                    DeviceRecord(id = buds.address, kind = DeviceKind.EARBUDS, name = buds.name, model = buds.model, bluetoothAddress = buds.address, details = buds.details),
+                    DeviceRecord(id = buds.address, kind = DeviceKind.EARBUDS, name = buds.name, model = buds.model, bluetoothAddress = buds.address, details = details),
                 )
             }
             if (changed.isEmpty()) return@execute
@@ -377,7 +380,11 @@ class Member(private val platform: Platform, private val changed: (State) -> Uni
             // Only the person whose device this is may read it.
             fresh.setReadable(false, false); fresh.setReadable(true, true)
             fresh.setWritable(false, false); fresh.setWritable(true, true)
-            if (!fresh.renameTo(gardenFile)) error("couldn't replace the saved garden")
+            // In one step, replacing the old file. (File.renameTo won't replace a file on Windows.)
+            java.nio.file.Files.move(
+                fresh.toPath(), gardenFile.toPath(),
+                java.nio.file.StandardCopyOption.REPLACE_EXISTING, java.nio.file.StandardCopyOption.ATOMIC_MOVE,
+            )
         }
     }
 

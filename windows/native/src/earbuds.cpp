@@ -1,0 +1,848 @@
+// AirPods on this PC, for hand-off: seeing where they are and what they say, connecting and letting
+// go, pausing, keeping the speakers quiet, and the beacons devices tell each other with. No rules
+// here: when to do any of it is the shared core's HandoffEngine. The same commands as the Mac's:
+//
+//   earbuds.watch {addresses?, keys?, self?}  start reporting. addresses: the garden's AirPods, to
+//                                 pick which paired ones are meant; keys: their identity keys (hex),
+//                                 to tell their broadcasts from anyone else's; self: the app's pid,
+//                                 whose own sounds aren't the person playing something
+//   -> earbuds.seen {found, name, address, here, heardAgo, worn, state, playing, sinceInput, bluetooth}
+//                                 ten times a second: everything the engine needs to see
+//   earbuds.take {}               connect them here and make them the sound output
+//   -> earbuds.took {ok, seconds, why}
+//   earbuds.release {}            let them go
+//   media.pause {}                pause what is playing
+//   speakers.quiet {on}           silence this PC's own speakers, or let them sound again
+//   beacon.say {uuid?}            broadcast this (nothing, if missing)
+//   beacon.listen {uuids}         report these when heard
+//   -> beacon.heard {uuid}
+//
+// How Windows is made to do each: the AirPods' broadcasts and the beacons are Bluetooth LE
+// advertisements (WinRT). Connecting and releasing are the Bluetooth audio driver's own "one-shot
+// reconnect" and "disconnect", reached through the sound output's kernel-streaming filter (what
+// the Sound settings' Connect button does). Which output is playing, and how loud, is Core Audio;
+// choosing the output is the policy interface every sound-switching tool uses. Pausing is the
+// system's media controls (the ones the media keys drive).
+
+#include "bridge.h"
+
+#include <ole2.h>
+#include <initguid.h>
+#include <mmdeviceapi.h>
+#include <audiopolicy.h>
+#include <devicetopology.h>
+#include <endpointvolume.h>
+#include <functiondiscoverykeys_devpkey.h>
+#include <ks.h>
+#include <ksmedia.h>
+#include <bcrypt.h>
+#include <powrprof.h>
+
+#include <winrt/Windows.Devices.Bluetooth.h>
+#include <winrt/Windows.Devices.Bluetooth.Advertisement.h>
+#include <winrt/Windows.Devices.Bluetooth.GenericAttributeProfile.h>
+#include <winrt/Windows.Devices.Enumeration.h>
+#include <winrt/Windows.Devices.Radios.h>
+#include <winrt/Windows.Media.Control.h>
+#include <winrt/Windows.Storage.Streams.h>
+
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <chrono>
+#include <map>
+#include <mutex>
+#include <optional>
+#include <set>
+
+using namespace bridge;
+using namespace winrt::Windows::Devices::Bluetooth;
+using namespace winrt::Windows::Devices::Bluetooth::Advertisement;
+using namespace winrt::Windows::Devices::Bluetooth::GenericAttributeProfile;
+using namespace winrt::Windows::Devices::Enumeration;
+using namespace winrt::Windows::Devices::Radios;
+using namespace winrt::Windows::Media::Control;
+using Clock = std::chrono::steady_clock;
+
+// The interface Windows' own Sound settings use to choose the output. Not in the SDK, but the same
+// since Windows 7; only the order of its methods matters here.
+interface DECLSPEC_UUID("f8679f50-850a-41cf-9c72-430f290290c8") IPolicyConfig : public IUnknown {
+    virtual HRESULT STDMETHODCALLTYPE GetMixFormat(PCWSTR, WAVEFORMATEX**) = 0;
+    virtual HRESULT STDMETHODCALLTYPE GetDeviceFormat(PCWSTR, INT, WAVEFORMATEX**) = 0;
+    virtual HRESULT STDMETHODCALLTYPE ResetDeviceFormat(PCWSTR) = 0;
+    virtual HRESULT STDMETHODCALLTYPE SetDeviceFormat(PCWSTR, WAVEFORMATEX*, WAVEFORMATEX*) = 0;
+    virtual HRESULT STDMETHODCALLTYPE GetProcessingPeriod(PCWSTR, INT, PINT64, PINT64) = 0;
+    virtual HRESULT STDMETHODCALLTYPE SetProcessingPeriod(PCWSTR, PINT64) = 0;
+    virtual HRESULT STDMETHODCALLTYPE GetShareMode(PCWSTR, void*) = 0;
+    virtual HRESULT STDMETHODCALLTYPE SetShareMode(PCWSTR, void*) = 0;
+    virtual HRESULT STDMETHODCALLTYPE GetPropertyValue(PCWSTR, BOOL, const PROPERTYKEY&, PROPVARIANT*) = 0;
+    virtual HRESULT STDMETHODCALLTYPE SetPropertyValue(PCWSTR, BOOL, const PROPERTYKEY&, PROPVARIANT*) = 0;
+    virtual HRESULT STDMETHODCALLTYPE SetDefaultEndpoint(PCWSTR, ERole) = 0;
+    virtual HRESULT STDMETHODCALLTYPE SetEndpointVisibility(PCWSTR, INT) = 0;
+};
+class DECLSPEC_UUID("870af99c-171d-4f9e-af0d-e63df40c2bc9") CPolicyConfigClient;
+
+namespace {
+
+using Key = std::array<uint8_t, 16>;
+
+// ---- What is known (main thread, unless locked) ----
+
+struct Paired {
+    uint64_t address = 0;
+    std::wstring name;
+    winrt::guid container{};
+    bool hasContainer = false;
+};
+std::optional<Paired> paired;
+std::vector<uint64_t> wanted;
+DWORD appPid = 0;
+
+/** The AirPods' last broadcast that was theirs. Written on Bluetooth's thread. */
+struct Advert {
+    bool worn = false;
+    int state = 0;
+    int rssi = -127;
+    Clock::time_point at{};
+};
+std::mutex advertLock;
+std::optional<Advert> advert;
+std::vector<Key> keys; // guarded by advertLock
+
+std::mutex beaconLock;
+std::set<std::wstring> listening;
+std::map<std::wstring, Clock::time_point> lastHeard;
+
+std::atomic<int> radio{0}; // 0 starting, 1 on, 2 off, 3 none
+BluetoothLEAdvertisementWatcher watcher{nullptr};
+BluetoothLEAdvertisementPublisher publisher{nullptr};
+GattServiceProvider gattBeacon{nullptr};
+std::optional<winrt::guid> saying;
+
+// Sound
+winrt::com_ptr<IMMDeviceEnumerator> sound;
+std::vector<winrt::com_ptr<IMMDevice>> theirOutputs; // the AirPods' outputs, headphones first
+std::vector<winrt::com_ptr<IAudioSessionManager2>> activeOutputs;
+Clock::time_point lastSound{};
+std::wstring quieted;
+int quietTries = 0;
+
+bool taking = false;
+Clock::time_point takeStarted{};
+bool reporting = false;
+
+// ---- Small things ----
+
+std::wstring addressText(uint64_t address) {
+    wchar_t text[18];
+    swprintf_s(text, L"%02X:%02X:%02X:%02X:%02X:%02X", static_cast<int>((address >> 40) & 0xFF), static_cast<int>((address >> 32) & 0xFF),
+               static_cast<int>((address >> 24) & 0xFF), static_cast<int>((address >> 16) & 0xFF), static_cast<int>((address >> 8) & 0xFF),
+               static_cast<int>(address & 0xFF));
+    return text;
+}
+
+std::optional<uint64_t> parseAddress(std::wstring const& text) {
+    uint64_t value = 0;
+    int digits = 0;
+    for (wchar_t c : text) {
+        if (c == L':' || c == L'-') continue;
+        int digit = iswdigit(c) ? c - L'0' : (towupper(c) >= L'A' && towupper(c) <= L'F') ? towupper(c) - L'A' + 10 : -1;
+        if (digit < 0) return std::nullopt;
+        value = (value << 4) | static_cast<uint64_t>(digit);
+        digits++;
+    }
+    if (digits != 12) return std::nullopt;
+    return value;
+}
+
+std::optional<Key> parseKey(std::wstring const& hex) {
+    if (hex.size() != 32) return std::nullopt;
+    Key key{};
+    for (size_t i = 0; i < 16; i++) {
+        wchar_t pair[3] = {hex[2 * i], hex[2 * i + 1], 0};
+        wchar_t* end = nullptr;
+        key[i] = static_cast<uint8_t>(wcstoul(pair, &end, 16));
+        if (end != pair + 2) return std::nullopt;
+    }
+    return key;
+}
+
+/** A UUID as the app writes it: lower case, with dashes, no braces. */
+std::wstring uuidText(winrt::guid const& g) {
+    wchar_t text[37];
+    swprintf_s(text, L"%08x-%04x-%04x-%02x%02x-%02x%02x%02x%02x%02x%02x", g.Data1, g.Data2, g.Data3, g.Data4[0], g.Data4[1], g.Data4[2], g.Data4[3],
+               g.Data4[4], g.Data4[5], g.Data4[6], g.Data4[7]);
+    return text;
+}
+
+std::optional<winrt::guid> parseUuid(std::wstring text) {
+    text.erase(std::remove(text.begin(), text.end(), L'-'), text.end());
+    if (text.size() != 32) return std::nullopt;
+    auto part = [&](size_t at, size_t length) { return std::wcstoull(text.substr(at, length).c_str(), nullptr, 16); };
+    winrt::guid g{};
+    g.Data1 = static_cast<uint32_t>(part(0, 8));
+    g.Data2 = static_cast<uint16_t>(part(8, 4));
+    g.Data3 = static_cast<uint16_t>(part(12, 4));
+    for (size_t i = 0; i < 8; i++) g.Data4[i] = static_cast<uint8_t>(part(16 + 2 * i, 2));
+    return g;
+}
+
+long long millisSince(Clock::time_point then) { return std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - then).count(); }
+
+// ---- Telling the AirPods' broadcasts from anyone else's ----
+
+/** AES-128 of one block, as the Bluetooth specification's e() function (both reversed, as LibrePods does). */
+std::array<uint8_t, 16> e(Key const& key, std::array<uint8_t, 16> const& data) {
+    static BCRYPT_ALG_HANDLE aes = [] {
+        BCRYPT_ALG_HANDLE handle = nullptr;
+        BCryptOpenAlgorithmProvider(&handle, BCRYPT_AES_ALGORITHM, nullptr, 0);
+        BCryptSetProperty(handle, BCRYPT_CHAINING_MODE, reinterpret_cast<PUCHAR>(const_cast<wchar_t*>(BCRYPT_CHAIN_MODE_ECB)), sizeof(BCRYPT_CHAIN_MODE_ECB), 0);
+        return handle;
+    }();
+    Key swappedKey;
+    std::reverse_copy(key.begin(), key.end(), swappedKey.begin());
+    std::array<uint8_t, 16> in, out{};
+    std::reverse_copy(data.begin(), data.end(), in.begin());
+    BCRYPT_KEY_HANDLE handle = nullptr;
+    if (BCryptGenerateSymmetricKey(aes, &handle, nullptr, 0, swappedKey.data(), 16, 0) != 0) return out;
+    ULONG got = 0;
+    BCryptEncrypt(handle, in.data(), 16, nullptr, nullptr, 0, out.data(), 16, &got, 0);
+    BCryptDestroyKey(handle);
+    std::reverse(out.begin(), out.end());
+    return out;
+}
+
+/** Whether a broadcast's random address was made with this identity key (the specification's ah()). */
+bool resolves(uint64_t address, Key const& key) {
+    std::array<uint8_t, 6> rpa; // least significant byte first, as LibrePods reverses the written address
+    for (int i = 0; i < 6; i++) rpa[i] = static_cast<uint8_t>((address >> (8 * i)) & 0xFF);
+    std::array<uint8_t, 16> padded{};
+    padded[0] = rpa[3];
+    padded[1] = rpa[4];
+    padded[2] = rpa[5];
+    auto hash = e(key, padded);
+    return hash[0] == rpa[0] && hash[1] == rpa[1] && hash[2] == rpa[2];
+}
+
+/** Bluetooth's thread. One of Apple's "proximity pairing" broadcasts: 07 19, then 25 bytes. */
+void heardApple(std::vector<uint8_t> const& d, uint64_t from, int rssi) {
+    if (d.size() < 27 || d[0] != 0x07 || d[1] != 0x19) return;
+    std::lock_guard<std::mutex> lock(advertLock);
+    bool theirs;
+    if (!keys.empty()) {
+        theirs = std::any_of(keys.begin(), keys.end(), [&](Key const& key) { return resolves(from, key); });
+    } else {
+        // Without the AirPods' key (no phone in the garden has given it yet), the closest AirPods
+        // are taken to be these: close enough to be in this person's ears.
+        theirs = rssi >= -60 && (!advert || millisSince(advert->at) > 1500 || rssi >= advert->rssi - 6);
+    }
+    if (!theirs) return;
+    // Either bud in an ear: bits 1 and 3 of the status byte, whichever is the primary.
+    uint8_t status = d[5];
+    advert = Advert{(status & 0x0A) != 0, d[10], rssi, Clock::now()};
+}
+
+void heardServices(winrt::Windows::Foundation::Collections::IVector<winrt::guid> const& uuids) {
+    std::lock_guard<std::mutex> lock(beaconLock);
+    if (listening.empty()) return;
+    auto now = Clock::now();
+    for (auto const& uuid : uuids) {
+        std::wstring text = uuidText(uuid);
+        if (!listening.count(text)) continue;
+        auto& last = lastHeard[text];
+        if (now - last < std::chrono::milliseconds(250)) continue;
+        last = now;
+        JsonObject o;
+        putText(o, L"uuid", text);
+        say(L"beacon.heard", o);
+    }
+}
+
+void startWatching() {
+    if (watcher) {
+        if (watcher.Status() != BluetoothLEAdvertisementWatcherStatus::Started) {
+            try {
+                watcher.Start();
+            } catch (...) {
+            }
+        }
+        return;
+    }
+    watcher = BluetoothLEAdvertisementWatcher();
+    watcher.ScanningMode(BluetoothLEScanningMode::Active);
+    watcher.Received([](auto const&, BluetoothLEAdvertisementReceivedEventArgs const& args) {
+        try {
+            auto advertisement = args.Advertisement();
+            auto uuids = advertisement.ServiceUuids();
+            if (uuids.Size() > 0) heardServices(uuids);
+            for (auto const& data : advertisement.ManufacturerData()) {
+                if (data.CompanyId() != 0x004C) continue;
+                auto buffer = data.Data();
+                std::vector<uint8_t> bytes(buffer.Length());
+                winrt::Windows::Storage::Streams::DataReader::FromBuffer(buffer).ReadBytes(bytes);
+                heardApple(bytes, args.BluetoothAddress(), args.RawSignalStrengthInDBm());
+            }
+        } catch (...) {
+        }
+    });
+    try {
+        watcher.Start();
+    } catch (winrt::hresult_error const& e) {
+        log(L"couldn't listen over Bluetooth: " + std::wstring(e.message()));
+    }
+}
+
+// ---- Beacons ----
+
+void stopSaying() {
+    if (publisher) {
+        try {
+            publisher.Stop();
+        } catch (...) {
+        }
+        publisher = nullptr;
+    }
+    if (gattBeacon) {
+        try {
+            gattBeacon.StopAdvertising();
+        } catch (...) {
+        }
+        gattBeacon = nullptr;
+    }
+}
+
+/** Broadcasts one 128-bit service UUID and nothing else, the way the phone and the Mac do. */
+void sayBeacon(std::optional<winrt::guid> uuid) {
+    if (uuid == saying) return;
+    stopSaying();
+    saying = uuid;
+    if (!uuid) return;
+    // Windows decides what an app may put in a broadcast; try the plain way first, then the
+    // advertisement of a service, which carries the same UUID.
+    try {
+        BluetoothLEAdvertisement advertisement;
+        advertisement.ServiceUuids().Append(*uuid);
+        BluetoothLEAdvertisementPublisher candidate(advertisement);
+        candidate.Start();
+        publisher = candidate;
+        log(L"beacon: as a service UUID");
+        return;
+    } catch (winrt::hresult_error const& e) {
+        log(L"beacon: no service UUIDs (" + std::wstring(e.message()) + L")");
+    }
+    try {
+        // A complete list of 128-bit service UUIDs (type 7), least significant byte first.
+        std::array<uint8_t, 16> bytes{};
+        std::array<uint8_t, 16> big = {static_cast<uint8_t>(uuid->Data1 >> 24), static_cast<uint8_t>(uuid->Data1 >> 16), static_cast<uint8_t>(uuid->Data1 >> 8),
+                                       static_cast<uint8_t>(uuid->Data1), static_cast<uint8_t>(uuid->Data2 >> 8), static_cast<uint8_t>(uuid->Data2),
+                                       static_cast<uint8_t>(uuid->Data3 >> 8), static_cast<uint8_t>(uuid->Data3)};
+        for (int i = 0; i < 8; i++) big[8 + i] = uuid->Data4[i];
+        std::reverse_copy(big.begin(), big.end(), bytes.begin());
+        winrt::Windows::Storage::Streams::DataWriter writer;
+        writer.WriteBytes(bytes);
+        BluetoothLEAdvertisementDataSection section(0x07, writer.DetachBuffer());
+        BluetoothLEAdvertisement advertisement;
+        advertisement.DataSections().Append(section);
+        BluetoothLEAdvertisementPublisher candidate(advertisement);
+        candidate.Start();
+        publisher = candidate;
+        log(L"beacon: as a data section");
+        return;
+    } catch (winrt::hresult_error const& e) {
+        log(L"beacon: no data section (" + std::wstring(e.message()) + L")");
+    }
+    auto wanted = *uuid;
+    background([wanted] {
+        try {
+            auto made = GattServiceProvider::CreateAsync(wanted).get();
+            if (made.Error() != BluetoothError::Success) return;
+            auto provider = made.ServiceProvider();
+            GattServiceProviderAdvertisingParameters parameters;
+            parameters.IsDiscoverable(true);
+            parameters.IsConnectable(false);
+            provider.StartAdvertising(parameters);
+            log(L"beacon: as a GATT service");
+            post([provider, wanted] {
+                if (saying == wanted) gattBeacon = provider;
+                else provider.StopAdvertising();
+            });
+        } catch (winrt::hresult_error const& e) {
+            log(L"couldn't broadcast a beacon: " + std::wstring(e.message()));
+        }
+    });
+}
+
+// ---- Sound ----
+
+std::wstring idOf(IMMDevice* device) {
+    LPWSTR id = nullptr;
+    if (FAILED(device->GetId(&id))) return L"";
+    std::wstring text(id);
+    CoTaskMemFree(id);
+    return text;
+}
+
+DWORD stateOf(IMMDevice* device) {
+    DWORD state = 0;
+    device->GetState(&state);
+    return state;
+}
+
+std::wstring defaultOutput() {
+    winrt::com_ptr<IMMDevice> device;
+    if (!sound || FAILED(sound->GetDefaultAudioEndpoint(eRender, eMultimedia, device.put()))) return L"";
+    return idOf(device.get());
+}
+
+std::wstring textProperty(IPropertyStore* store, PROPERTYKEY const& key) {
+    PROPVARIANT value;
+    PropVariantInit(&value);
+    std::wstring text;
+    if (SUCCEEDED(store->GetValue(key, &value)) && value.vt == VT_LPWSTR && value.pwszVal) text = value.pwszVal;
+    PropVariantClear(&value);
+    return text;
+}
+
+/** Every 2 s on the main thread: which outputs are the AirPods', and which outputs are in use. */
+void refreshOutputs() {
+    if (!sound) {
+        CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, IID_PPV_ARGS(sound.put()));
+        if (!sound) return;
+    }
+    std::vector<std::pair<int, winrt::com_ptr<IMMDevice>>> theirs;
+    std::vector<winrt::com_ptr<IAudioSessionManager2>> active;
+    winrt::com_ptr<IMMDeviceCollection> all;
+    if (FAILED(sound->EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE | DEVICE_STATE_UNPLUGGED, all.put()))) return;
+    UINT count = 0;
+    all->GetCount(&count);
+    for (UINT i = 0; i < count; i++) {
+        winrt::com_ptr<IMMDevice> device;
+        if (FAILED(all->Item(i, device.put()))) continue;
+        if (stateOf(device.get()) == DEVICE_STATE_ACTIVE) {
+            winrt::com_ptr<IAudioSessionManager2> sessions;
+            if (SUCCEEDED(device->Activate(__uuidof(IAudioSessionManager2), CLSCTX_ALL, nullptr, sessions.put_void()))) active.push_back(sessions);
+        }
+        if (!paired) continue;
+        winrt::com_ptr<IPropertyStore> store;
+        if (FAILED(device->OpenPropertyStore(STGM_READ, store.put()))) continue;
+        bool same = false;
+        PROPVARIANT value;
+        PropVariantInit(&value);
+        if (paired->hasContainer && SUCCEEDED(store->GetValue(PKEY_Device_ContainerId, &value)) && value.vt == VT_CLSID && value.puuid) {
+            same = memcmp(value.puuid, &paired->container, sizeof(GUID)) == 0;
+        }
+        PropVariantClear(&value);
+        if (!same) same = !paired->name.empty() && textProperty(store.get(), PKEY_DeviceInterface_FriendlyName) == paired->name;
+        if (!same) continue;
+        PropVariantInit(&value);
+        int form = 0;
+        if (SUCCEEDED(store->GetValue(PKEY_AudioEndpoint_FormFactor, &value)) && value.vt == VT_UI4) form = static_cast<int>(value.ulVal);
+        PropVariantClear(&value);
+        // Stereo headphones (A2DP) first: that is the output for music; the headset (HFP) is for calls.
+        theirs.emplace_back(form == Headphones ? 0 : 1, device);
+    }
+    std::stable_sort(theirs.begin(), theirs.end(), [](auto const& a, auto const& b) { return a.first < b.first; });
+    theirOutputs.clear();
+    for (auto& [rank, device] : theirs) theirOutputs.push_back(device);
+    activeOutputs = active;
+}
+
+bool here() {
+    return std::any_of(theirOutputs.begin(), theirOutputs.end(), [](auto const& device) { return stateOf(device.get()) == DEVICE_STATE_ACTIVE; });
+}
+
+bool isTheirs(std::wstring const& id) {
+    return std::any_of(theirOutputs.begin(), theirOutputs.end(), [&](auto const& device) { return idOf(device.get()) == id; });
+}
+
+/** Whether the person's own sound is playing: a session that isn't system sounds or this app, with sound in the last moment. */
+bool playing() {
+    DWORD self = GetCurrentProcessId();
+    for (auto const& manager : activeOutputs) {
+        winrt::com_ptr<IAudioSessionEnumerator> sessions;
+        if (FAILED(manager->GetSessionEnumerator(sessions.put()))) continue;
+        int count = 0;
+        sessions->GetCount(&count);
+        for (int i = 0; i < count; i++) {
+            winrt::com_ptr<IAudioSessionControl> session;
+            if (FAILED(sessions->GetSession(i, session.put()))) continue;
+            AudioSessionState state;
+            if (FAILED(session->GetState(&state)) || state != AudioSessionStateActive) continue;
+            auto described = session.try_as<IAudioSessionControl2>();
+            if (!described || described->IsSystemSoundsSession() == S_OK) continue;
+            DWORD pid = 0;
+            described->GetProcessId(&pid);
+            if (pid == self || (appPid && pid == appPid)) continue;
+            auto meter = session.try_as<IAudioMeterInformation>();
+            float peak = 0;
+            if (meter && SUCCEEDED(meter->GetPeakValue(&peak)) && peak > 0.0005f) lastSound = Clock::now();
+        }
+    }
+    // A song's quiet moments are still the song.
+    return lastSound != Clock::time_point{} && millisSince(lastSound) < 1500;
+}
+
+/** Asks the Bluetooth audio driver behind [output] to connect (or disconnect) the device, as Sound settings' Connect does. */
+bool oneShot(IMMDevice* output, ULONG what) {
+    try {
+        winrt::com_ptr<IDeviceTopology> topology;
+        winrt::check_hresult(output->Activate(__uuidof(IDeviceTopology), CLSCTX_ALL, nullptr, topology.put_void()));
+        winrt::com_ptr<IConnector> connector;
+        winrt::check_hresult(topology->GetConnector(0, connector.put()));
+        winrt::com_ptr<IConnector> other;
+        winrt::check_hresult(connector->GetConnectedTo(other.put()));
+        auto part = other.as<IPart>();
+        winrt::com_ptr<IDeviceTopology> filterTopology;
+        winrt::check_hresult(part->GetTopologyObject(filterTopology.put()));
+        LPWSTR filterId = nullptr;
+        winrt::check_hresult(filterTopology->GetDeviceId(&filterId));
+        winrt::com_ptr<IMMDevice> filter;
+        HRESULT got = sound->GetDevice(filterId, filter.put());
+        CoTaskMemFree(filterId);
+        winrt::check_hresult(got);
+        winrt::com_ptr<IKsControl> control;
+        winrt::check_hresult(filter->Activate(__uuidof(IKsControl), CLSCTX_ALL, nullptr, control.put_void()));
+        KSPROPERTY property{};
+        property.Set = KSPROPSETID_BtAudio;
+        property.Id = what;
+        property.Flags = KSPROPERTY_TYPE_GET;
+        ULONG returned = 0;
+        return SUCCEEDED(control->KsProperty(&property, sizeof(property), nullptr, 0, &returned));
+    } catch (...) {
+        return false;
+    }
+}
+
+void makeDefault(std::wstring const& id) {
+    winrt::com_ptr<IPolicyConfig> policy;
+    if (FAILED(CoCreateInstance(__uuidof(CPolicyConfigClient), nullptr, CLSCTX_ALL, __uuidof(IPolicyConfig), policy.put_void()))) return;
+    policy->SetDefaultEndpoint(id.c_str(), eConsole);
+    policy->SetDefaultEndpoint(id.c_str(), eMultimedia);
+}
+
+bool setMuted(std::wstring const& id, bool muted) {
+    winrt::com_ptr<IMMDevice> device;
+    if (!sound || FAILED(sound->GetDevice(id.c_str(), device.put()))) return false;
+    winrt::com_ptr<IAudioEndpointVolume> volume;
+    if (FAILED(device->Activate(__uuidof(IAudioEndpointVolume), CLSCTX_ALL, nullptr, volume.put_void()))) return false;
+    return SUCCEEDED(volume->SetMute(muted, nullptr));
+}
+
+std::optional<bool> isMuted(std::wstring const& id) {
+    winrt::com_ptr<IMMDevice> device;
+    if (!sound || FAILED(sound->GetDevice(id.c_str(), device.put()))) return std::nullopt;
+    winrt::com_ptr<IAudioEndpointVolume> volume;
+    if (FAILED(device->Activate(__uuidof(IAudioEndpointVolume), CLSCTX_ALL, nullptr, volume.put_void()))) return std::nullopt;
+    BOOL muted = FALSE;
+    if (FAILED(volume->GetMute(&muted))) return std::nullopt;
+    return muted != FALSE;
+}
+
+/** Silences this PC's own speakers (never the earbuds), or undoes that. After the earbuds leave,
+ *  the output falls back to the speakers a moment later, so this keeps trying briefly. */
+void tryQuiet() {
+    if (quietTries <= 0 || !quieted.empty()) return;
+    quietTries--;
+    std::wstring out = defaultOutput();
+    if (!out.empty() && !isTheirs(out)) {
+        if (isMuted(out) == false && setMuted(out, true)) quieted = out;
+        return;
+    }
+    after(30, tryQuiet);
+}
+
+void quiet(bool on) {
+    if (!on) {
+        quietTries = 0;
+        if (!quieted.empty()) {
+            setMuted(quieted, false);
+            quieted.clear();
+        }
+        return;
+    }
+    quietTries = 20;
+    tryQuiet();
+}
+
+// ---- Taking and letting go ----
+
+void finishTake(bool ok, std::wstring const& why) {
+    taking = false;
+    JsonObject o;
+    putFlag(o, L"ok", ok);
+    putNumber(o, L"seconds", millisSince(takeStarted) / 1000.0);
+    putText(o, L"why", why);
+    say(L"earbuds.took", o);
+}
+
+void waitForOutput(Clock::time_point deadline) {
+    if (!taking) return;
+    if (!theirOutputs.empty()) {
+        auto& target = theirOutputs.front();
+        if (stateOf(target.get()) == DEVICE_STATE_ACTIVE) {
+            std::wstring id = idOf(target.get());
+            if (defaultOutput() == id) {
+                finishTake(true, L"");
+                return;
+            }
+            // Windows usually switches by itself; if the output is there and it hasn't, switch.
+            if (millisSince(takeStarted) > 1000) makeDefault(id);
+        }
+    }
+    if (Clock::now() > deadline) {
+        finishTake(false, L"no sound output appeared");
+        return;
+    }
+    after(50, [deadline] { waitForOutput(deadline); });
+}
+
+void take() {
+    if (taking) return;
+    takeStarted = Clock::now();
+    if (!paired) {
+        finishTake(false, L"no AirPods are paired with this PC");
+        return;
+    }
+    refreshOutputs();
+    if (theirOutputs.empty()) {
+        finishTake(false, L"Windows has no sound output for them");
+        return;
+    }
+    taking = true;
+    if (!oneShot(theirOutputs.front().get(), KSPROPERTY_ONESHOT_RECONNECT)) {
+        finishTake(false, L"Windows wouldn't connect them");
+        return;
+    }
+    waitForOutput(Clock::now() + std::chrono::seconds(8));
+}
+
+void release() {
+    for (auto const& output : theirOutputs) {
+        if (stateOf(output.get()) == DEVICE_STATE_ACTIVE) oneShot(output.get(), KSPROPERTY_ONESHOT_DISCONNECT);
+    }
+}
+
+// ---- Finding them ----
+
+/** Background. Which paired Bluetooth device is the AirPods: the garden's, or failing that any AirPods. */
+void findPaired() {
+    std::vector<uint64_t> wantedNow;
+    {
+        std::lock_guard<std::mutex> lock(advertLock);
+        wantedNow = wanted;
+    }
+    background([wantedNow] {
+        std::optional<Paired> chosen;
+        bool exact = false;
+        auto selector = BluetoothDevice::GetDeviceSelectorFromPairingState(true);
+        auto properties = winrt::single_threaded_vector<winrt::hstring>({L"System.Devices.Aep.ContainerId"});
+        for (auto const& info : DeviceInformation::FindAllAsync(selector, properties).get()) {
+            BluetoothDevice device{nullptr};
+            try {
+                device = BluetoothDevice::FromIdAsync(info.Id()).get();
+            } catch (...) {
+            }
+            if (!device) continue;
+            Paired candidate{device.BluetoothAddress(), std::wstring(device.Name())};
+            if (auto value = info.Properties().TryLookup(L"System.Devices.Aep.ContainerId")) {
+                if (auto container = value.try_as<winrt::Windows::Foundation::IReference<winrt::guid>>()) {
+                    candidate.container = container.Value();
+                    candidate.hasContainer = true;
+                }
+            }
+            if (std::find(wantedNow.begin(), wantedNow.end(), candidate.address) != wantedNow.end()) {
+                chosen = candidate;
+                exact = true;
+                break;
+            }
+            if (!chosen && candidate.name.find(L"AirPods") != std::wstring::npos) chosen = candidate;
+        }
+        (void)exact;
+        post([chosen] {
+            bool changed = chosen.has_value() != paired.has_value() || (chosen && paired && chosen->address != paired->address);
+            paired = chosen;
+            if (changed) refreshOutputs();
+        });
+    });
+}
+
+void watchRadio() {
+    background([] {
+        try {
+            auto adapter = BluetoothAdapter::GetDefaultAsync().get();
+            if (!adapter || !adapter.IsLowEnergySupported()) {
+                radio = 3;
+                return;
+            }
+            auto found = adapter.GetRadioAsync().get();
+            if (!found) {
+                radio = 3;
+                return;
+            }
+            radio = found.State() == RadioState::On ? 1 : 2;
+            found.StateChanged([](Radio const& changed, auto const&) {
+                radio = changed.State() == RadioState::On ? 1 : 2;
+                if (radio == 1) post([] { startWatching(); });
+            });
+            static Radio kept{nullptr}; // its events last as long as it does
+            kept = found;
+        } catch (...) {
+            radio = 3;
+        }
+    });
+}
+
+// ---- Reporting ----
+
+void report() {
+    JsonObject seen;
+    putFlag(seen, L"found", paired.has_value());
+    int state = radio.load();
+    putText(seen, L"bluetooth", state == 0 ? L"starting" : state == 1 ? L"on" : state == 2 ? L"Bluetooth is off" : L"unsupported");
+    if (paired) {
+        putText(seen, L"name", paired->name.empty() ? L"AirPods" : paired->name);
+        putText(seen, L"address", addressText(paired->address));
+        putFlag(seen, L"here", here());
+    }
+    {
+        std::lock_guard<std::mutex> lock(advertLock);
+        long long age = advert ? millisSince(advert->at) : -1;
+        putNumber(seen, L"heardAgo", advert && age < 3'600'000 ? static_cast<double>(age) : -1);
+        if (advert) {
+            putFlag(seen, L"worn", advert->worn);
+            putNumber(seen, L"state", advert->state);
+        }
+    }
+    putFlag(seen, L"playing", playing());
+    // Since the last key press, click or move of the pointer on this PC.
+    LASTINPUTINFO input{sizeof(LASTINPUTINFO)};
+    double idle = GetLastInputInfo(&input) ? static_cast<double>(GetTickCount() - input.dwTime) : 0;
+    putNumber(seen, L"sinceInput", idle);
+    say(L"earbuds.seen", seen);
+}
+
+// A PC that goes to sleep holding the earbuds would keep every other device from them.
+ULONG CALLBACK powerChanged(PVOID, ULONG type, PVOID) {
+    if (type == PBT_APMSUSPEND) {
+        HANDLE done = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+        post([done] {
+            release();
+            SetEvent(done);
+        });
+        WaitForSingleObject(done, 1500);
+        CloseHandle(done);
+    }
+    return 0;
+}
+
+} // namespace
+
+void registerEarbuds() {
+    on(L"earbuds.watch", [](JsonObject const& ask, Answer const& answer) {
+        {
+            std::lock_guard<std::mutex> lock(advertLock);
+            wanted.clear();
+            for (auto const& text : texts(ask, L"addresses")) {
+                if (auto address = parseAddress(text)) wanted.push_back(*address);
+            }
+            keys.clear();
+            for (auto const& text : texts(ask, L"keys")) {
+                if (auto key = parseKey(text)) keys.push_back(*key);
+            }
+        }
+        if (ask.HasKey(L"self")) appPid = static_cast<DWORD>(number(ask, L"self"));
+        if (!reporting) {
+            reporting = true;
+            refreshOutputs();
+            watchRadio();
+            startWatching();
+            every(100, report);
+            every(2000, [] {
+                refreshOutputs();
+                if (radio == 1) startWatching();
+            });
+            every(15000, findPaired);
+            static DEVICE_NOTIFY_SUBSCRIBE_PARAMETERS power{powerChanged, nullptr};
+            static HPOWERNOTIFY registration = nullptr;
+            PowerRegisterSuspendResumeNotification(DEVICE_NOTIFY_CALLBACK, &power, reinterpret_cast<PHPOWERNOTIFY>(&registration));
+        }
+        findPaired();
+        answer(JsonObject());
+    });
+    on(L"earbuds.take", [](JsonObject const&, Answer const& answer) {
+        take();
+        answer(JsonObject());
+    });
+    on(L"earbuds.release", [](JsonObject const&, Answer const& answer) {
+        release();
+        answer(JsonObject());
+    });
+    on(L"media.pause", [](JsonObject const&, Answer const& answer) {
+        background([answer] {
+            bool paused = false;
+            try {
+                auto media = GlobalSystemMediaTransportControlsSessionManager::RequestAsync().get();
+                for (auto const& session : media.GetSessions()) {
+                    if (session.GetPlaybackInfo().PlaybackStatus() == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing) {
+                        paused = session.TryPauseAsync().get() || paused;
+                    }
+                }
+            } catch (...) {
+            }
+            JsonObject o;
+            putFlag(o, L"ok", paused);
+            answer(o);
+        });
+    });
+    on(L"speakers.quiet", [](JsonObject const& ask, Answer const& answer) {
+        quiet(flag(ask, L"on"));
+        answer(JsonObject());
+    });
+    on(L"beacon.say", [](JsonObject const& ask, Answer const& answer) {
+        sayBeacon(ask.HasKey(L"uuid") ? parseUuid(text(ask, L"uuid")) : std::nullopt);
+        answer(JsonObject());
+    });
+    on(L"beacon.listen", [](JsonObject const& ask, Answer const& answer) {
+        {
+            std::lock_guard<std::mutex> lock(beaconLock);
+            listening.clear();
+            for (auto const& uuid : texts(ask, L"uuids")) {
+                std::wstring lowered = uuid;
+                for (auto& c : lowered) c = towlower(c);
+                listening.insert(lowered);
+            }
+        }
+        if (!watcher) startWatching();
+        answer(JsonObject());
+    });
+    // For trying it out: what this PC's Bluetooth can do.
+    on(L"bluetooth.info", [](JsonObject const&, Answer const& answer) {
+        background([answer] {
+            JsonObject o;
+            try {
+                auto adapter = BluetoothAdapter::GetDefaultAsync().get();
+                putFlag(o, L"adapter", adapter != nullptr);
+                if (adapter) {
+                    putFlag(o, L"lowEnergy", adapter.IsLowEnergySupported());
+                    putFlag(o, L"central", adapter.IsCentralRoleSupported());
+                    putFlag(o, L"peripheral", adapter.IsPeripheralRoleSupported());
+                    putFlag(o, L"advertisementOffload", adapter.IsAdvertisementOffloadSupported());
+                }
+            } catch (winrt::hresult_error const& e) {
+                putText(o, L"why", std::wstring(e.message()));
+            }
+            answer(o);
+        });
+    });
+    atExit([] {
+        // Nothing this did may outlast the app: the speakers sound again, and the beacon stops.
+        quiet(false);
+        stopSaying();
+        if (watcher) {
+            try {
+                watcher.Stop();
+            } catch (...) {
+            }
+        }
+    });
+}

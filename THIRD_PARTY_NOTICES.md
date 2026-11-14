@@ -16,8 +16,11 @@ GPL-3.0-or-later. Files brought from it keep their `me.kavishdevar.librepods` pa
 | ZXing core | Making and reading pairing codes (QR) | Apache-2.0 |
 | AndroidX CameraX | The camera view that reads a code | Apache-2.0 |
 | AndroidX, Jetpack Compose, kotlinx.serialization | The apps themselves | Apache-2.0 |
-| Compose Multiplatform and Skiko (JetBrains) | The Mac app's screens | Apache-2.0 |
+| Compose Multiplatform and Skiko (JetBrains) | The Mac app's and the Windows app's screens | Apache-2.0 |
 | JetBrains Runtime (OpenJDK) | Copied into OpenGarden.app by `mac/bundle.sh` to run it | GPL-2.0 with the Classpath exception |
+| OpenJDK (a trimmed runtime made by jpackage) | Inside the Windows app, to run it | GPL-2.0 with the Classpath exception |
+| JNA and JNA Platform | The Windows app's title bar and its login item | Apache-2.0 (or LGPL-2.1) |
+| C++/WinRT and the Windows SDK headers (Microsoft) | Compiling the Windows app's native layer; nothing of them ships but what the compiler makes | MIT (C++/WinRT) |
 | libadb-android (Muntashir Al-Islam) | Starting the phone's helper through the phone's own Wireless debugging | GPL-3.0-or-later OR Apache-2.0 |
 | sun-security-android | The certificate for that connection's key | GPL-2.0 with the Classpath exception |
 | spake2-android (comes with libadb-android) | The pairing-code handshake | LGPL-3.0 |

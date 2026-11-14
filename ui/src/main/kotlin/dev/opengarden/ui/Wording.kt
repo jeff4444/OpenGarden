@@ -36,7 +36,7 @@ object Wording {
 
     /** The line under "Your garden". [away] are the phones and computers this device can't reach now. */
     fun summary(devices: Int, away: List<String>, self: DeviceKind = DeviceKind.PHONE): String = when {
-        devices <= 1 -> "Just this ${if (self == DeviceKind.MAC) "Mac" else "phone"} so far."
+        devices <= 1 -> "Just ${device(self)} so far."
         away.isEmpty() -> "${counted(devices)} devices, all in sync."
         away.size == 1 -> "${counted(devices)} devices. ${away[0]} isn’t nearby."
         else -> "${counted(devices)} devices. ${counted(away.size)} aren’t nearby."
@@ -119,11 +119,19 @@ object Wording {
 
     fun kind(kind: DeviceKind): String = when (kind) {
         DeviceKind.PHONE -> "Phone"
-        DeviceKind.MAC -> "Computer"
+        DeviceKind.MAC, DeviceKind.PC -> "Computer"
         DeviceKind.EARBUDS -> "Earbuds"
     }
 
-    /** What a new member already knows, for the welcome after joining: "your Mac and both pairs of earbuds". */
+    /** What a device calls itself: "this Mac", "this PC", "this phone". */
+    fun device(self: DeviceKind): String = when (self) {
+        DeviceKind.MAC -> "this Mac"
+        DeviceKind.PC -> "this PC"
+        DeviceKind.EARBUDS -> "these earbuds"
+        DeviceKind.PHONE -> "this phone"
+    }
+
+    /** What a new member already knows, for the welcome after joining: "your Mac, your PC and both pairs of earbuds". */
     fun knows(others: List<DeviceRecord>): String? {
         fun some(n: Int, one: String, many: String) = when (n) {
             0 -> null
@@ -134,6 +142,7 @@ object Wording {
         val parts = listOfNotNull(
             others.filter { it.kind == DeviceKind.PHONE }.let { phones -> if (phones.size == 1) phones[0].name else some(phones.size, "", "phones") },
             others.filter { it.kind == DeviceKind.MAC }.let { macs -> if (macs.size == 1) "your Mac" else some(macs.size, "", "your Macs") },
+            others.filter { it.kind == DeviceKind.PC }.let { pcs -> if (pcs.size == 1) "your PC" else some(pcs.size, "", "your PCs") },
             some(others.count { it.kind == DeviceKind.EARBUDS }, "your earbuds", "pairs of earbuds"),
         )
         return when (parts.size) {

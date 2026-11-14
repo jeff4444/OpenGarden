@@ -16,7 +16,7 @@
     along with this program.  If not, see <https://www.gnu.org/licenses/>.
 */
 
-package dev.opengarden.mac
+package dev.opengarden.desktop
 
 import dev.opengarden.core.Beacon
 import dev.opengarden.core.DeviceKind
@@ -34,12 +34,22 @@ import kotlinx.serialization.json.putJsonArray
 import java.util.UUID
 
 /**
- * Hand-off on this Mac: the native layer sees and does, the core's [HandoffEngine] decides, and
- * what the engine says about the earbuds goes out over the garden's links and as a beacon.
+ * Hand-off on this computer: the native layer sees and does, the core's [HandoffEngine] decides,
+ * and what the engine says about the earbuds goes out over the garden's links and as a beacon.
+ *
+ * [describe]: the native layer is told which AirPods the garden knows, and the keys that tell
+ * their broadcasts from anyone else's. A Mac's own Bluetooth knows AirPods it is paired with by
+ * itself; Windows doesn't, so the Windows app says.
  */
-class MacHandoff(private val native: Native, private val member: Member, private val settings: MacSettings) {
+class DesktopHandoff(
+    private val native: Native,
+    private val member: Member,
+    private val settings: Settings,
+    kind: DeviceKind,
+    private val describe: Boolean = false,
+) {
 
-    /** What the garden window shows about the AirPods this Mac knows. */
+    /** What the garden window shows about the AirPods this computer knows. */
     data class Status(val name: String, val address: String, val here: Boolean, val playing: Boolean, val nearby: Boolean, val holder: String?, val holderPlaying: Boolean, val note: String)
 
     @Volatile var status: Status? = null
@@ -65,7 +75,10 @@ class MacHandoff(private val native: Native, private val member: Member, private
         override fun note(text: String) { println("hand-off: $text") }
     }
 
-    val engine: HandoffEngine = HandoffEngine(DeviceKind.MAC, hands, wanted())
+    val engine: HandoffEngine = HandoffEngine(kind, hands, wanted())
+
+    /** What the native layer was last told of the garden's AirPods. */
+    private var described: List<Pair<String, String?>>? = null
 
     private val channel: HandoffChannel = HandoffChannel(member) { from, kind, about, state ->
         if (about == earbuds) engine.heard(from, kind, state, System.currentTimeMillis())
@@ -81,8 +94,22 @@ class MacHandoff(private val native: Native, private val member: Member, private
             val kind = member.state.devices.firstOrNull { it.id == device }?.kind ?: DeviceKind.PHONE
             engine.heard(device, kind, state, System.currentTimeMillis())
         }
-        native.ask("earbuds.watch")
+        native.ask("earbuds.watch") { if (describe) airPods(this) }
     }
+
+    /** The garden's AirPods for the native layer: their addresses, and their identity keys where a phone gave them. */
+    private fun airPods(into: kotlinx.serialization.json.JsonObjectBuilder) {
+        val known = gardenAirPods()
+        described = known
+        into.putJsonArray("addresses") { known.forEach { add(it.first) } }
+        into.putJsonArray("keys") { known.mapNotNull { it.second }.forEach { add(it) } }
+        into.put("self", ProcessHandle.current().pid())
+    }
+
+    private fun gardenAirPods(): List<Pair<String, String?>> = member.state.devices
+        .filter { it.kind == DeviceKind.EARBUDS && (it.model.startsWith("AirPods") || it.name.contains("AirPods") || "irk" in it.details) }
+        .map { it.id to it.details["irk"] }
+        .sortedBy { it.first }
 
     /** The person's choices changed. */
     fun settingsChanged() {
@@ -94,10 +121,12 @@ class MacHandoff(private val native: Native, private val member: Member, private
 
     private fun wanted() = Handoff.Settings(switchOnPlay = settings.handoff, takeFromBusy = settings.takeFromBusy, follow = settings.follow)
 
-    /** Ten times a second: what the native layer sees of the AirPods and of this Mac. */
+    /** Ten times a second: what the native layer sees of the AirPods and of this computer. */
     private fun seen(message: JsonObject) {
         fun flag(name: String) = message[name]?.jsonPrimitive?.boolean == true
         val garden = member.state
+        // The garden learnt of AirPods, or of their key: the native layer should know them too.
+        if (describe && gardenAirPods() != described) native.tell("earbuds.watch") { airPods(this) }
         if (garden.inGarden != true || !flag("found")) {
             if (status != null) {
                 status = null
@@ -111,7 +140,7 @@ class MacHandoff(private val native: Native, private val member: Member, private
         if (address != earbuds || members != knownMembers) {
             earbuds = address
             knownMembers = members
-            // The garden should know these earbuds, and this Mac should know every other member's beacons for them.
+            // The garden should know these earbuds, and this computer should know every other member's beacons for them.
             member.earbuds(listOf(Member.Earbuds(address, name, model = "")))
             listeningFor = member.beacons(address)
             native.tell("beacon.listen") { putJsonArray("uuids") { listeningFor.keys.forEach { add(it.toString()) } } }

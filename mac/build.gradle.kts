@@ -1,8 +1,9 @@
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
-// The Mac app: Kotlin and Compose, like the phone app. It uses the core as it is, and compiles
-// the shared screens (ui/src/main/kotlin, which hold no platform code) for the desktop itself,
-// so both apps draw from the same files. Pictures and the font are the phone app's own files too.
+// The Mac app: Kotlin and Compose, like the phone app. Almost all of it is shared with the Windows
+// app (desktop/, which compiles the shared screens in ui/ for the desktop); this is what only a Mac
+// has: how it describes itself, where it keeps the garden, its picture, the menu bar, opening at
+// login, and the native layer (Swift) that does what only Apple's frameworks can.
 plugins {
     alias(libs.plugins.kotlin.jvm)
     alias(libs.plugins.compose.multiplatform)
@@ -16,42 +17,20 @@ java {
     targetCompatibility = JavaVersion.VERSION_17
 }
 
-// The earbuds renders, phone fronts and Inter, gathered from where the phone app keeps them.
-val gatherPictures by tasks.registering(Sync::class) {
-    into(layout.buildDirectory.dir("generated/pictures"))
-    from("../android/earbuds/src/main/res-apple/drawable-nodpi") {
-        include("img_airpods_*_buds.png", "img_airpods_max_*.png")
-        into("pictures")
-    }
-    from("../android/app/src/main/res/drawable-nodpi") {
-        include("img_pixel_buds_pro_2_*.png", "img_phone_*.webp")
-        into("pictures")
-    }
-    from("../android/app/src/main/res/font") {
-        include("inter.ttf")
-        into("fonts")
-    }
-}
-
 kotlin {
     compilerOptions {
         jvmTarget = JvmTarget.JVM_17
     }
-    sourceSets.main {
-        kotlin.srcDir("../ui/src/main/kotlin")
-        resources.srcDir(gatherPictures)
-    }
 }
 
 dependencies {
-    implementation(project(":core"))
+    implementation(project(":desktop"))
     implementation(compose.desktop.currentOs)
-    // The lines the app and its native layer say to each other.
     implementation(libs.kotlinx.serialization.json)
 }
 
 // The native layer (Swift), built with the compiler from Apple's Command Line Tools.
-val buildNative by tasks.registering(Exec::class) {
+val buildNative = tasks.register<Exec>("buildNative") {
     inputs.dir("native/Sources")
     outputs.file(layout.buildDirectory.file("native/opengarden-native"))
     commandLine("sh", "native/build.sh")
@@ -73,8 +52,8 @@ tasks.register<JavaExec>("snapshots") {
     group = "verification"
     description = "Draws the Mac app's screens to mac/build/snapshots."
     classpath = sourceSets.main.get().runtimeClasspath
-    mainClass = "dev.opengarden.mac.SnapshotsKt"
-    args(layout.buildDirectory.dir("snapshots").get().asFile.absolutePath)
+    mainClass = "dev.opengarden.desktop.SnapshotsKt"
+    args(layout.buildDirectory.dir("snapshots").get().asFile.absolutePath, "mac")
     jvmArgs("-Djava.awt.headless=true")
 }
 

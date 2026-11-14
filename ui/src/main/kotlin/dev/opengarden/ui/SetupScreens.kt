@@ -382,7 +382,7 @@ data class AddView(
     val joined: String? = null,
 )
 
-/** Adding a device: a code for a phone to scan, the way to add a Mac, and how earbuds get in. */
+/** Adding a device: a code for a phone to scan, the way to add a Mac or a PC, and how earbuds get in. */
 @Composable
 fun AddDeviceScreen(view: AddView, onClose: () -> Unit, onScanMac: () -> Unit, onPairEarbuds: () -> Unit) {
     Ground {
@@ -419,8 +419,8 @@ fun AddDeviceScreen(view: AddView, onClose: () -> Unit, onScanMac: () -> Unit, o
                     Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                         DevicePicture(PictureOf(DeviceKind.MAC), Modifier.size(56.dp))
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Say("A Mac", look.type.cardTitle)
-                            Say("Open OpenGarden on the Mac, then scan the code on its screen.", look.type.note, color = look.colors.quiet)
+                            Say("A Mac or PC", look.type.cardTitle)
+                            Say("Open OpenGarden on the computer, then scan the code on its screen.", look.type.note, color = look.colors.quiet)
                         }
                         Say("Scan", look.type.noteStrong, Modifier.clip(RoundedCornerShape(16.dp)).background(look.colors.accent).padding(horizontal = 14.dp, vertical = 8.dp), color = look.colors.onAccent)
                     }

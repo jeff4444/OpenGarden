@@ -1,0 +1,507 @@
+/*
+    OpenGarden: one garden for your Android phones, Macs and earbuds.
+    Copyright (C) 2026 OpenGarden contributors
+
+    This program is free software: you can redistribute it and/or modify
+    it under the terms of the GNU General Public License as published by
+    the Free Software Foundation, either version 3 of the License, or
+    any later version.
+
+    This program is distributed in the hope that it will be useful,
+    but WITHOUT ANY WARRANTY; without even the implied warranty of
+    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+    GNU General Public License for more details.
+
+    You should have received a copy of the GNU General Public License
+    along with this program.  If not, see <https://www.gnu.org/licenses/>.
+*/
+
+package dev.opengarden.desktop
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.painter.BitmapPainter
+import androidx.compose.ui.graphics.painter.Painter
+import androidx.compose.ui.graphics.toComposeImageBitmap
+import androidx.compose.ui.unit.DpSize
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Window
+import androidx.compose.ui.window.WindowPosition
+import androidx.compose.ui.window.application
+import androidx.compose.ui.window.rememberWindowState
+import dev.opengarden.core.ClipboardSync
+import dev.opengarden.core.DeviceKind
+import dev.opengarden.core.Member
+import dev.opengarden.core.PictureShare
+import dev.opengarden.core.Qr
+import dev.opengarden.ui.ConfirmSheet
+import dev.opengarden.ui.LocalLook
+import dev.opengarden.ui.PictureOf
+import dev.opengarden.ui.Wording
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.jetbrains.skia.Image
+import java.awt.Dimension
+import kotlin.concurrent.thread
+
+/** Set with -Dopengarden.debug=true: prints pairing codes as they are shown, for tests to read. Never set in a build people use. */
+private val debug = System.getProperty("opengarden.debug") == "true"
+
+/**
+ * The desktop app, the same on a Mac and on Windows: the garden window, the panel that opens from
+ * the app's mark in the menu bar or the notification area, the shared clipboard, hand-off and the
+ * pictures of devices. What differs between the two comes from [host].
+ */
+fun desktopApp(host: Host, args: Array<String>) {
+    val desktop = host.desktop
+    // Opened at login, it starts with no window, as just its mark.
+    val shownState = mutableStateOf("--hidden" !in args)
+    // Each time the window is asked for again, so it comes to the front even when already open.
+    val askedFor = mutableStateOf(0)
+    // Opened again while it runs: the copy already running shows its window, and this one stops.
+    if (!host.claim {
+            shownState.value = true
+            askedFor.value++
+        }
+    ) return
+    host.prepare()
+    // What only the system's own frameworks can do. Without it the garden still works; the features that need it don't.
+    val native = host.startNative()
+    // Bluetooth has a native process to itself. macOS stops a process that touches Bluetooth
+    // without the person's leave (or, run outside the app, without the words that ask for it),
+    // and that must never take the clipboard and finding other members down with it.
+    val radio = if (System.getProperty("opengarden.handoff") == "off") null else host.startNative()
+    val platform = host.platform(native)
+    // The system's picture of this computer, cut close: what it shows of itself and gives the garden.
+    val ownImage = runCatching { platform.picture()?.let(::trimmed) }.getOrNull()
+    val ownPicture: Painter? = ownImage?.let { BitmapPainter(it.toComposeImageBitmap()) }
+
+    val settings = Settings(platform.folder)
+    val login = host.atLogin()
+
+    application {
+        var state by remember { mutableStateOf(Member.State()) }
+        val member = remember { Member(platform) { state = it } }
+        var lastShared by remember { mutableStateOf<ClipboardSync.Shared?>(null) }
+        // Who really shares their clipboard, which is not everyone who is nearby.
+        var sharingWith by remember { mutableStateOf(emptySet<String>()) }
+        var sharing by remember { mutableStateOf(settings.clipboard) }
+        var airPods by remember { mutableStateOf<DesktopHandoff.Status?>(null) }
+        var choices by remember { mutableStateOf(listOf(settings.handoff, settings.takeFromBusy, settings.follow)) }
+        val handoff = remember {
+            radio?.let { DesktopHandoff(it, member, settings, desktop.kind, describe = desktop.kind == DeviceKind.PC) }?.also { h -> h.onChange = { airPods = h.status } }
+        }
+        val clipboard = remember {
+            native?.let { DesktopClipboard(it, member, platform.folder) }?.also { board ->
+                board.sync.enabled = settings.clipboard
+                board.sync.onShared = { lastShared = it }
+                board.sync.onSharingWith = { sharingWith = board.sync.sharingWith() }
+            }
+        }
+        // Pictures of the garden's devices, as their owners drew them: this computer's, and those other computers gave.
+        val shared = remember { mutableStateMapOf<String, Painter>() }
+        val pictures = remember {
+            val folder = java.io.File(platform.folder, "pictures")
+            fun show(device: String, file: java.io.File?) {
+                val painter = runCatching { file?.let { BitmapPainter(javax.imageio.ImageIO.read(it).toComposeImageBitmap()) } }.getOrNull()
+                if (painter != null) shared[device] = painter else shared.remove(device)
+            }
+            PictureShare(member, folder).also { share ->
+                for (file in folder.listFiles().orEmpty()) if (file.name.endsWith(".png")) show(file.name.removeSuffix(".png"), file)
+                share.onPicture = { device -> show(device, share.file(device)) }
+                member.add(share)
+            }
+        }
+        LaunchedEffect(state.selfId) {
+            if (state.selfId.isEmpty() || ownImage == null) return@LaunchedEffect
+            val png = java.io.ByteArrayOutputStream().also { javax.imageio.ImageIO.write(ownImage, "png", it) }.toByteArray()
+            thread { runCatching { pictures.own(png) } }
+        }
+        var shown by shownState
+        var atLogin by remember { mutableStateOf(login?.on) }
+
+        // "2 minutes ago" has to keep up with the clock.
+        val now by produceState(System.currentTimeMillis()) {
+            while (true) {
+                delay(20_000)
+                value = System.currentTimeMillis()
+            }
+        }
+        fun name(id: String) = state.devices.firstOrNull { it.id == id }?.name
+        val clipboardView = clipboard?.let {
+            DesktopClipboardView(
+                on = sharing,
+                // "Nobody nearby" would be wrong when a device is nearby and only isn't sharing.
+                with = state.linked.filter { it in sharingWith }.mapNotNull(::name).sorted().let { names ->
+                    if (names.isEmpty() && state.linked.isNotEmpty()) "Not shared with anyone yet" else Wording.sharedWith(names)
+                },
+                waiting = Wording.notSharing(state.devices.filter { it.id in state.linked && it.id !in sharingWith && it.kind != DeviceKind.EARBUDS }),
+                last = lastShared?.let { shared -> Wording.lastShared(shared.clip, shared.from?.let { from -> name(from) ?: "another device" }, shared.at, here = desktop.self, now = now) },
+            )
+        }
+        val airPodsView = airPods?.let { seen ->
+            val record = state.devices.firstOrNull { it.id == seen.address }
+            DesktopEarbudsView(
+                id = seen.address,
+                name = record?.name ?: seen.name,
+                picture = record?.let { PictureOf(it) } ?: PictureOf(DeviceKind.EARBUDS),
+                line = when {
+                    seen.here -> "On ${desktop.self}" + if (seen.playing) " · Playing" else ""
+                    seen.holder != null -> "On ${name(seen.holder) ?: "another device"}" + if (seen.holderPlaying) " · Playing" else ""
+                    seen.nearby -> "Nearby"
+                    else -> "Not nearby"
+                },
+                live = seen.here || seen.holder != null,
+                here = seen.here,
+                choices = choices,
+            )
+        }
+        val onClipboard: (Boolean) -> Unit = { on ->
+            sharing = on
+            settings.clipboard = on
+            clipboard?.sync?.enabled = on
+        }
+        val onBring: (Boolean) -> Unit = { here -> if (here) handoff?.bringHere() else handoff?.letGo() }
+        val quit = {
+            thread {
+                runCatching { member.close() }
+                // Their goodbyes: the native layers undo what must not outlast the app.
+                runCatching { native?.close() }
+                runCatching { radio?.close() }
+            }
+            exitApplication()
+        }
+        val dark = isSystemInDarkTheme()
+
+        // Closing the window leaves OpenGarden as its mark (in the menu bar, or the notification
+        // area), still linked to the garden. A click on the mark opens the panel.
+        var panelAt by remember { mutableStateOf<java.awt.Point?>(null) }
+        // A click on the mark while the panel is open reaches the mark after the panel has closed
+        // itself, having lost the focus to it: that click must not open it again.
+        var panelClosedAt by remember { mutableStateOf(0L) }
+        DisposableEffect(Unit) {
+            // A click on the app in the Dock (or opening it again) brings the window back.
+            runCatching {
+                java.awt.Desktop.getDesktop().addAppEventListener(java.awt.desktop.AppReopenedListener { shown = true })
+            }
+            val icon = runCatching {
+                java.awt.TrayIcon(host.trayImage(), "OpenGarden").apply {
+                    isImageAutoSize = true
+                    addActionListener { shown = true }
+                    addMouseListener(object : java.awt.event.MouseAdapter() {
+                        override fun mousePressed(event: java.awt.event.MouseEvent) {
+                            val reopening = System.currentTimeMillis() - panelClosedAt < 300
+                            panelAt = if (panelAt == null && !reopening) java.awt.Point(event.xOnScreen, event.yOnScreen) else null
+                        }
+                    })
+                }.also { java.awt.SystemTray.getSystemTray().add(it) }
+            }.getOrNull()
+            onDispose { icon?.let { java.awt.SystemTray.getSystemTray().remove(it) } }
+        }
+        panelAt?.let { at ->
+            val size = DpSize(380.dp, 560.dp)
+            val where = panelPosition(at, size.width.value.toInt(), size.height.value.toInt())
+            Window(
+                onCloseRequest = { panelAt = null },
+                title = "OpenGarden",
+                undecorated = true,
+                transparent = true,
+                resizable = false,
+                alwaysOnTop = true,
+                state = rememberWindowState(size = size, position = WindowPosition(where.x.dp, where.y.dp)),
+            ) {
+                // It goes away when the person clicks anywhere else.
+                DisposableEffect(Unit) {
+                    val watch = object : java.awt.event.WindowFocusListener {
+                        override fun windowGainedFocus(event: java.awt.event.WindowEvent) {}
+                        override fun windowLostFocus(event: java.awt.event.WindowEvent) {
+                            panelAt = null
+                            panelClosedAt = System.currentTimeMillis()
+                        }
+                    }
+                    window.addWindowFocusListener(watch)
+                    window.toFront()
+                    window.requestFocus()
+                    onDispose { window.removeWindowFocusListener(watch) }
+                }
+                DesktopLook(dark = dark, ownPicture = ownPicture, ownModel = platform.model, shared = shared, desktop = desktop) {
+                    MenuPanel(
+                        state = state,
+                        airPods = airPodsView,
+                        clipboard = clipboardView,
+                        onBring = onBring,
+                        onClipboard = onClipboard,
+                        onOpen = {
+                            shown = true
+                            panelAt = null
+                        },
+                        onQuit = quit,
+                    )
+                }
+            }
+        }
+
+        if (shown) {
+            Window(
+                onCloseRequest = { shown = false },
+                title = "OpenGarden",
+                icon = remember { host.windowIcon() },
+                state = rememberWindowState(size = DpSize(1080.dp, 700.dp), position = WindowPosition.Aligned(Alignment.Center)),
+            ) {
+                DisposableEffect(Unit) {
+                    window.minimumSize = Dimension(920, 620)
+                    onDispose {}
+                }
+                // How the window's top looks, which follows light and dark.
+                DisposableEffect(dark) {
+                    host.decorate(window, dark)
+                    onDispose {}
+                }
+                // Asked for again (by opening the app again), it comes to the front.
+                LaunchedEffect(askedFor.value) { window.toFront() }
+                if (debug) {
+                    // For tests: writes the window's own picture to window.png when a file named "snap" appears beside the garden.
+                    LaunchedEffect(Unit) {
+                        while (true) {
+                            delay(500)
+                            val ask = java.io.File(platform.folder, "snap")
+                            if (!ask.exists()) continue
+                            ask.delete()
+                            runCatching {
+                                fun find(c: java.awt.Component): org.jetbrains.skiko.SkiaLayer? =
+                                    c as? org.jetbrains.skiko.SkiaLayer ?: (c as? java.awt.Container)?.components?.firstNotNullOfOrNull(::find)
+                                find(window)?.screenshot()?.let { java.io.File(platform.folder, "window.png").writeBytes(Image.makeFromBitmap(it).encodeToData()!!.bytes) }
+                            }.onFailure { println("SNAP-FAILED " + it) }
+                        }
+                    }
+                }
+                DesktopLook(dark = dark, ownPicture = ownPicture, ownModel = platform.model, shared = shared, desktop = desktop) {
+                    when (state.inGarden) {
+                        null -> Box(Modifier.fillMaxSize().background(LocalLook.current.colors.ground))
+                        false -> Joining(member, platform)
+                        true -> InGarden(
+                            member,
+                            state,
+                            clipboard = clipboardView,
+                            onClipboard = onClipboard,
+                            airPods = airPodsView,
+                            onBring = onBring,
+                            onChoice = { which, on ->
+                                when (which) {
+                                    0 -> settings.handoff = on
+                                    1 -> settings.takeFromBusy = on
+                                    else -> settings.follow = on
+                                }
+                                choices = listOf(settings.handoff, settings.takeFromBusy, settings.follow)
+                                handoff?.settingsChanged()
+                            },
+                            atLogin = atLogin,
+                            onAtLogin = { on ->
+                                login?.on = on
+                                atLogin = login?.on
+                            },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Where the panel opens for a click at [at] on the app's mark: under it when the mark is at the
+ * top of the screen (a Mac's menu bar), above it when it is at the bottom (Windows' taskbar),
+ * centred on the click and kept on the screen.
+ */
+private fun panelPosition(at: java.awt.Point, width: Int, height: Int): java.awt.Point {
+    val environment = java.awt.GraphicsEnvironment.getLocalGraphicsEnvironment()
+    val screen = environment.screenDevices.map { it.defaultConfiguration }.firstOrNull { it.bounds.contains(at) } ?: environment.defaultScreenDevice.defaultConfiguration
+    val bounds = screen.bounds
+    val insets = java.awt.Toolkit.getDefaultToolkit().getScreenInsets(screen)
+    val left = (at.x - width / 2).coerceIn(bounds.x + 8, bounds.x + bounds.width - width - 8)
+    val top = if (at.y < bounds.y + bounds.height / 2) bounds.y + insets.top + 6 else bounds.y + bounds.height - insets.bottom - height - 12
+    return java.awt.Point(left, top)
+}
+
+/**
+ * A picture without the clear space around what it shows. macOS's picture of a Mac leaves a wide
+ * margin, which would make the Mac look small beside devices whose pictures fill their frame.
+ */
+private fun trimmed(file: java.io.File): java.awt.image.BufferedImage {
+    val image = javax.imageio.ImageIO.read(file)
+    var left = image.width; var top = image.height; var right = -1; var bottom = -1
+    for (y in 0 until image.height) for (x in 0 until image.width) {
+        if ((image.getRGB(x, y) ushr 24) > 8) {
+            if (x < left) left = x
+            if (x > right) right = x
+            if (y < top) top = y
+            if (y > bottom) bottom = y
+        }
+    }
+    return if (right < left) image else image.getSubimage(left, top, right - left + 1, bottom - top + 1)
+}
+
+/**
+ * OpenGarden's mark, drawn with [g]'s colour into the square of [side] pixels at ([x], [y]): for the
+ * menu bar (black, which macOS turns white on a dark one) and the notification area.
+ */
+fun drawMark(g: java.awt.Graphics2D, side: Double, x: Double = 0.0, y: Double = 0.0) {
+    g.setRenderingHint(java.awt.RenderingHints.KEY_ANTIALIASING, java.awt.RenderingHints.VALUE_ANTIALIAS_ON)
+    g.setRenderingHint(java.awt.RenderingHints.KEY_RENDERING, java.awt.RenderingHints.VALUE_RENDER_QUALITY)
+    g.setRenderingHint(java.awt.RenderingHints.KEY_STROKE_CONTROL, java.awt.RenderingHints.VALUE_STROKE_PURE)
+    val u = side / 100.0
+    fun h(value: Double) = x + value * u
+    fun v(value: Double) = y + value * u
+    g.stroke = java.awt.BasicStroke((9.4 * u).toFloat(), java.awt.BasicStroke.CAP_ROUND, java.awt.BasicStroke.JOIN_ROUND)
+    // Open courtyard ring matching Icons.Mark (center 48.495, 51.505; radius 30; +12° to -102° clockwise).
+    val r = 30.0 * u
+    g.draw(java.awt.geom.Arc2D.Double(h(48.495) - r, v(51.505) - r, 2 * r, 2 * r, -12.0, -246.0, java.awt.geom.Arc2D.OPEN))
+    // Emerging leaf with rounded inner stem slit matching Icons.Mark.
+    val leaf = java.awt.geom.Path2D.Double().apply {
+        moveTo(h(47.02), v(49.44))
+        lineTo(h(62.79), v(33.67))
+        curveTo(h(63.768), v(32.692), h(65.352), v(32.692), h(66.33), v(33.67))
+        curveTo(h(67.308), v(34.648), h(67.308), v(36.232), h(66.33), v(37.21))
+        lineTo(h(50.56), v(52.98))
+        curveTo(h(49.00), v(54.53), h(50.49), v(56.30), h(54.02), v(57.01))
+        curveTo(h(59.26), v(58.00), h(67.39), v(55.24), h(73.54), v(47.96))
+        curveTo(h(80.40), v(39.96), h(83.65), v(26.95), h(84.36), v(15.64))
+        curveTo(h(73.05), v(16.35), h(60.04), v(19.60), h(52.04), v(26.46))
+        curveTo(h(44.76), v(32.61), h(42.00), v(40.74), h(42.99), v(45.98))
+        curveTo(h(43.70), v(49.51), h(45.47), v(51.00), h(47.02), v(49.44))
+        closePath()
+    }
+    g.fill(leaf)
+}
+
+/** Not in a garden yet: show a code and wait for a phone to scan it. */
+@Composable
+private fun Joining(member: Member, platform: Member.Platform) {
+    val desktop = LocalDesktop.current
+    val scope = rememberCoroutineScope()
+    // Null until asked once; empty when this computer has no address to put in a code.
+    var code by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(Unit) {
+        var madeFor: List<String>? = null
+        while (true) {
+            // The code holds this computer's address, so a change of network needs a new one.
+            val addresses = withContext(Dispatchers.IO) { platform.addresses() }
+            if (addresses != madeFor) {
+                madeFor = addresses
+                code = withContext(Dispatchers.IO) {
+                    if (addresses.isEmpty()) "".also { member.stopRequest() } else runCatching { member.request() }.getOrDefault("")
+                }
+                if (debug && !code.isNullOrEmpty()) println("JOIN-CODE $code")
+            }
+            delay(3_000)
+        }
+    }
+    DisposableEffect(Unit) {
+        onDispose { thread { runCatching { member.stopRequest() } } }
+    }
+    DesktopJoinScreen(
+        code = remember(code) { code?.takeIf { it.isNotEmpty() }?.let(Qr::encode) },
+        problem = "Connect ${desktop.self} to Wi-Fi. The phone and the ${desktop.name} need to be on the same network.".takeIf { code == "" },
+        onStart = { scope.launch(Dispatchers.IO) { member.start() } },
+    )
+}
+
+@Composable
+private fun InGarden(
+    member: Member,
+    state: Member.State,
+    clipboard: DesktopClipboardView?,
+    onClipboard: (Boolean) -> Unit,
+    airPods: DesktopEarbudsView?,
+    onBring: (Boolean) -> Unit,
+    onChoice: (Int, Boolean) -> Unit,
+    atLogin: Boolean?,
+    onAtLogin: (Boolean) -> Unit,
+) {
+    val desktop = LocalDesktop.current
+    val scope = rememberCoroutineScope()
+    var place by remember { mutableStateOf<Place>(Place.Garden) }
+    var removing by remember { mutableStateOf<String?>(null) }
+
+    // A device that is no longer in the garden has no page to show.
+    val shown = place
+    if (shown is Place.Device && state.devices.none { it.id == shown.id }) place = Place.Garden
+
+    // The invite is only made, and only kept, while the add-a-device pane is open.
+    var invite by remember { mutableStateOf<String?>(null) }
+    var before by remember { mutableStateOf(emptySet<String>()) }
+    LaunchedEffect(place == Place.Add) {
+        invite = null
+        if (place != Place.Add) return@LaunchedEffect
+        before = state.devices.map { it.id }.toSet()
+        while (true) {
+            invite = withContext(Dispatchers.IO) { member.invite() } ?: ""
+            if (debug && !invite.isNullOrEmpty()) println("INVITE $invite")
+            delay(3_000)
+        }
+    }
+    val joined = state.devices.firstOrNull { it.id !in before && it.kind != DeviceKind.EARBUDS }?.name.takeIf { place == Place.Add }
+
+    DesktopGardenScreen(
+        state = state,
+        place = place,
+        onPlace = { place = it },
+        add = DesktopAdd(
+            code = remember(invite) { invite?.takeIf { it.isNotEmpty() }?.let(Qr::encode) },
+            problem = "Connect ${desktop.self} to Wi-Fi to add a device. The two need to be on the same network.".takeIf { invite == "" },
+            joined = joined,
+        ),
+        onRemove = { removing = it },
+        clipboard = clipboard,
+        onClipboard = onClipboard,
+        airPods = airPods,
+        onBring = onBring,
+        onChoice = onChoice,
+        atLogin = atLogin,
+        onAtLogin = onAtLogin,
+    )
+
+    val id = removing
+    val record = state.devices.firstOrNull { it.id == id }
+    if (id != null && record != null) {
+        if (id == state.selfId) {
+            ConfirmSheet(
+                title = "Leave your garden?",
+                body = "${desktop.self.replaceFirstChar { it.uppercase() }} forgets the garden, and your other devices stop seeing it. You can join again with one scan.",
+                yes = "Leave",
+                onYes = {
+                    removing = null
+                    scope.launch(Dispatchers.IO) { member.leave() }
+                },
+                onNo = { removing = null },
+            )
+        } else {
+            ConfirmSheet(
+                title = "Remove ${record.name}?",
+                body = "It leaves your garden the next time it’s nearby, and stops sharing with your other devices. It can join again with one scan.",
+                yes = "Remove",
+                onYes = {
+                    removing = null
+                    scope.launch(Dispatchers.IO) { member.remove(id) }
+                },
+                onNo = { removing = null },
+            )
+        }
+    }
+}

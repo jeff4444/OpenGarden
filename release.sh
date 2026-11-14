@@ -21,6 +21,10 @@
 # The Mac app comes as a disk image. It is signed for this Mac only and not notarized (that needs
 # an Apple Developer ID), so on another Mac, macOS has to be told once that it may open. See the
 # release notes.
+#
+# The Windows app is built on a Windows PC, by windows/package.ps1, which can then add it to the
+# release this script published (publishing again here replaces every file, the Windows app's too,
+# so add it after). See docs/WINDOWS.md.
 set -e
 cd "$(dirname "$0")"
 

@@ -19,6 +19,8 @@
 package dev.opengarden.mac
 
 import dev.opengarden.core.DeviceKind
+import dev.opengarden.desktop.DesktopPlatform
+import dev.opengarden.desktop.Native
 import dev.opengarden.core.DeviceRecord
 import dev.opengarden.core.Member
 import kotlinx.serialization.json.int
@@ -39,10 +41,10 @@ import java.util.concurrent.TimeUnit
 class MacPlatform(
     private val native: Native?,
     override val folder: File = File(System.getProperty("opengarden.folder") ?: (System.getProperty("user.home") + "/Library/Application Support/OpenGarden")),
-) : Member.Platform {
+) : DesktopPlatform {
 
     /** The model as macOS names it ("Mac15,6"); also what picks this Mac's picture. */
-    val model: String = ask("sysctl", "-n", "hw.model") ?: ""
+    override val model: String = ask("sysctl", "-n", "hw.model") ?: ""
 
     init {
         folder.mkdirs()
@@ -132,7 +134,7 @@ class MacPlatform(
      * macOS's own picture of this Mac's model, as a PNG, read once and kept in the garden's folder.
      * Null if macOS won't say, in which case the Mac is drawn as a plain laptop.
      */
-    fun picture(): File? {
+    override fun picture(): File? {
         val file = File(folder, "this-mac.png")
         if (file.length() > 0) return file
         val script = """

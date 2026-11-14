@@ -16,7 +16,7 @@
     along with this program.  If not, see <https://www.gnu.org/licenses/>.
 */
 
-package dev.opengarden.mac
+package dev.opengarden.desktop
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -51,16 +51,18 @@ import dev.opengarden.ui.Toggle
 import dev.opengarden.ui.Wording
 
 private val look @Composable get() = LocalLook.current
+private val desktop @Composable get() = LocalDesktop.current
 
 /**
- * What drops down from OpenGarden's mark in the menu bar: where the earbuds are, whether the
- * clipboard is shared, who is nearby, and the way to the full window. For a glance, not for setup.
+ * What opens from OpenGarden's mark in the menu bar (or the notification area): where the earbuds
+ * are, whether the clipboard is shared, who is nearby, and the way to the full window. For a
+ * glance, not for setup.
  */
 @Composable
 fun MenuPanel(
     state: Member.State,
-    airPods: MacEarbudsView?,
-    clipboard: MacClipboardView?,
+    airPods: DesktopEarbudsView?,
+    clipboard: DesktopClipboardView?,
     onBring: (here: Boolean) -> Unit,
     onClipboard: (Boolean) -> Unit,
     onOpen: () -> Unit,
@@ -84,7 +86,7 @@ fun MenuPanel(
                     Box(Modifier.size(8.dp).clip(CircleShape).background(if (away.isEmpty()) look.colors.accent else look.colors.track))
                     Say(
                         when {
-                            members.isEmpty() -> "Just this Mac"
+                            members.isEmpty() -> "Just ${desktop.self}"
                             away.isEmpty() -> "All in sync"
                             away.size == 1 -> "${away[0]} isn’t nearby"
                             else -> "${Wording.counted(away.size)} aren’t nearby"
@@ -99,7 +101,7 @@ fun MenuPanel(
 
         if (state.inGarden != true) {
             Box(Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(look.colors.card), contentAlignment = Alignment.Center) {
-                Say("This Mac isn’t in a garden yet. Open OpenGarden to add it.", look.type.note, Modifier.padding(24.dp), color = look.colors.quiet)
+                Say("${desktop.self.replaceFirstChar { it.uppercase() }} isn’t in a garden yet. Open OpenGarden to add it.", look.type.note, Modifier.padding(24.dp), color = look.colors.quiet)
             }
         } else {
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -116,7 +118,7 @@ fun MenuPanel(
                             Pressable({ onBring(false) }, RoundedCornerShape(22.dp), look.colors.well, Modifier.fillMaxWidth().height(44.dp)) { Say("Let them go", look.type.noteStrong) }
                         } else {
                             Pressable({ onBring(true) }, RoundedCornerShape(22.dp), look.colors.accent, Modifier.fillMaxWidth().height(44.dp)) {
-                                Say("Bring them to this Mac", look.type.noteStrong, color = look.colors.onAccent)
+                                Say("Bring them to ${desktop.self}", look.type.noteStrong, color = look.colors.onAccent)
                             }
                         }
                     }
@@ -133,7 +135,7 @@ fun MenuPanel(
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
                             Say(if (clipboard.on) "Clipboard shared" else "Clipboard not shared", look.type.bodyStrong, lines = 1)
                             // What a copy won't reach comes first: it is the thing the person would otherwise have to guess.
-                            Say((clipboard.waiting.takeIf { clipboard.on }) ?: clipboard.last ?: if (clipboard.on) clipboard.with else "Copies stay on this Mac", look.type.small, color = look.colors.quiet, lines = 1)
+                            Say((clipboard.waiting.takeIf { clipboard.on }) ?: clipboard.last ?: if (clipboard.on) clipboard.with else "Copies stay on ${desktop.self}", look.type.small, color = look.colors.quiet, lines = 1)
                         }
                         Toggle(clipboard.on, "Share the clipboard", onClipboard)
                     }

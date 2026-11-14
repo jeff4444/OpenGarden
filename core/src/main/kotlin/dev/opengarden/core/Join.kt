@@ -39,7 +39,7 @@ object Join {
     const val CHANNEL = 4
 
     @Serializable
-    private data class Welcome(val key: String, val records: List<DeviceRecord>, val port: Int)
+    private data class Welcome(val key: String, @Serializable(with = ReadableRecords::class) val records: List<DeviceRecord>, val port: Int)
 
     /** What the new device has after a member let it in. */
     class Joined(val garden: Garden, val memberHost: String, val memberPort: Int)
