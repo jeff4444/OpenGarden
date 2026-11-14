@@ -68,6 +68,10 @@ fun main(args: Array<String>) {
     System.setProperty("apple.awt.enableTemplateImages", "true")
     // What only Apple's frameworks can do. Without it the garden still works; the features that need it don't.
     val native = Native.start()
+    // Bluetooth has a native process to itself. macOS stops a process that touches Bluetooth
+    // without the person's leave (or, run outside the app, without the words that ask for it),
+    // and that must never take the clipboard and finding other members down with it.
+    val radio = if (System.getProperty("opengarden.handoff") == "off") null else Native.start()
     val platform = MacPlatform(native)
     // macOS's picture of this Mac, cut close: what this Mac shows of itself and gives the garden.
     val ownImage = runCatching { platform.picture()?.let(::trimmed) }.getOrNull()
@@ -83,7 +87,7 @@ fun main(args: Array<String>) {
         var airPods by remember { mutableStateOf<MacHandoff.Status?>(null) }
         var choices by remember { mutableStateOf(listOf(settings.handoff, settings.takeFromBusy, settings.follow)) }
         val handoff = remember {
-            native?.let { MacHandoff(it, member, settings) }?.also { h -> h.onChange = { airPods = h.status } }
+            radio?.let { MacHandoff(it, member, settings) }?.also { h -> h.onChange = { airPods = h.status } }
         }
         val clipboard = remember {
             native?.let { MacClipboard(it, member, platform.folder) }?.also { board ->

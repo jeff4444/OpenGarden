@@ -1,0 +1,324 @@
+/*
+    OpenGarden - your devices, one garden
+    Copyright (C) 2026 OpenGarden contributors
+
+    This program is free software: you can redistribute it and/or modify
+    it under the terms of the GNU General Public License as published by
+    the Free Software Foundation, either version 3 of the License, or
+    any later version.
+
+    This program is distributed in the hope that it will be useful,
+    but WITHOUT ANY WARRANTY; without even the implied warranty of
+    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+    GNU General Public License for more details.
+
+    You should have received a copy of the GNU General Public License
+    along with this program.  If not, see <https://www.gnu.org/licenses/>.
+*/
+
+package dev.opengarden.app
+
+import android.annotation.SuppressLint
+import android.bluetooth.BluetoothManager
+import android.bluetooth.le.AdvertiseCallback
+import android.bluetooth.le.AdvertiseData
+import android.bluetooth.le.AdvertiseSettings
+import android.bluetooth.le.ScanCallback
+import android.bluetooth.le.ScanFilter
+import android.bluetooth.le.ScanResult
+import android.bluetooth.le.ScanSettings
+import android.content.Context
+import android.media.AudioManager
+import android.os.ParcelUuid
+import android.os.SystemClock
+import android.util.Log
+import dev.opengarden.core.Beacon
+import dev.opengarden.core.DeviceKind
+import dev.opengarden.core.Handoff
+import dev.opengarden.core.HandoffChannel
+import dev.opengarden.core.HandoffEngine
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import me.kavishdevar.librepods.core.data.apple.AccessoryState
+import me.kavishdevar.librepods.core.devices.AppleDevice
+import me.kavishdevar.librepods.core.devices.ComponentStatus
+import me.kavishdevar.librepods.utils.MediaController
+import java.util.UUID
+
+/**
+ * Hand-off on this phone: AirPods move, by themselves, to the device the person is using.
+ *
+ * The core's [HandoffEngine] decides, the same one the Mac runs, so the two can't disagree
+ * about the rules. This is the phone around it: what it sees of the AirPods and of the phone
+ * goes in about ten times a second, what the engine asks for is carried out by the earbuds
+ * service ([Phone]), and what it says about the AirPods goes to the garden over its links and,
+ * for members this phone has no link to, as a Bluetooth beacon.
+ *
+ * Each pair of AirPods the phone knows has an engine of its own.
+ */
+@SuppressLint("MissingPermission")
+class PhoneHandoff(private val context: Context, private val garden: GardenHost, private val scope: CoroutineScope, private val phone: Phone) {
+
+    /** What only the earbuds service sees and can do. */
+    interface Phone {
+        /** The AirPods this phone is paired with. */
+        fun airPods(): List<AppleDevice>
+
+        /** How long ago their own broadcast was last heard; null if never. */
+        fun heardAgo(device: AppleDevice): Long?
+
+        /** They are connected to this phone. */
+        fun here(device: AppleDevice): Boolean
+
+        /** Both are in their case, or the person disconnected them: leave them alone. */
+        fun leftAlone(device: AppleDevice): Boolean
+
+        /** The screen is on and unlocked: the nearest thing to "this phone is being used". */
+        fun inUse(): Boolean
+
+        /** The screen is on at all. */
+        fun screenOn(): Boolean
+
+        /** The phone is ringing or in a call. */
+        fun onCall(): Boolean
+
+        /** Connects [device] and makes it the sound output; with [resume], carries on what was paused for it. [done] says whether they came. */
+        fun bringOver(device: AppleDevice, resume: Boolean, done: (Boolean) -> Unit)
+
+        /** Disconnects [device] from this phone, without holding it disconnected. */
+        fun letGo(device: AppleDevice)
+    }
+
+    private val audio = context.getSystemService(AudioManager::class.java)
+    private val adapter = context.getSystemService(BluetoothManager::class.java)?.adapter
+
+    /** One pair of AirPods: its engine, and this phone's voice about it. */
+    private inner class Pair(val device: AppleDevice) {
+        /** The AirPods' id in the garden: their address, as every member writes it. */
+        val address: String = device.macAddress.value.uppercase()
+        private var saying: UUID? = null
+        private var voice: AdvertiseCallback? = null
+
+        private val hands: HandoffEngine.Hands = object : HandoffEngine.Hands {
+            override fun take() {
+                scope.launch(Dispatchers.Main) {
+                    // Hold what is playing until they are here, so it doesn't start on the phone's speaker.
+                    val resume = MediaController.mediaPlaying
+                    if (resume) {
+                        MediaController.pausedWhileTakingOver = true
+                        MediaController.sendPause(force = true)
+                    }
+                    phone.bringOver(device, resume) { came -> engine.takeEnded(came) }
+                }
+            }
+
+            override fun release() {
+                scope.launch(Dispatchers.IO) { phone.letGo(device) }
+            }
+
+            override fun pause() {
+                scope.launch(Dispatchers.Main) { MediaController.sendPause(force = true) }
+            }
+
+            override fun quiet(on: Boolean) = this@PhoneHandoff.quiet(on)
+
+            override fun say(state: Beacon.State?) {
+                channel.say(address, state)
+                // "Away" can go on for hours with the phone in a pocket, and nothing waits on it.
+                beacon(state?.let { garden.member.beacon(address, it) }, slow = state == Beacon.State.AWAY)
+            }
+
+            override fun note(text: String) {
+                Log.i(TAG, text)
+            }
+        }
+
+        val engine: HandoffEngine = HandoffEngine(DeviceKind.PHONE, hands, wanted())
+
+        fun wanted(): Handoff.Settings {
+            val chosen = device.settings.value
+            return Handoff.Settings(switchOnPlay = chosen.connectOnMediaWhenAccessoryIdle, takeFromBusy = chosen.takeWhenOtherPlaying, follow = chosen.followDeviceInUse)
+        }
+
+        /** Broadcasts [uuid], which is one thing this phone says about these AirPods; null stops. */
+        @Synchronized
+        fun beacon(uuid: UUID?, slow: Boolean = false) {
+            if (uuid == saying) return
+            val advertiser = adapter?.bluetoothLeAdvertiser
+            voice?.let { old -> runCatching { advertiser?.stopAdvertising(old) } }
+            voice = null
+            saying = null
+            if (uuid == null || advertiser == null) return
+            val settings = AdvertiseSettings.Builder()
+                .setAdvertiseMode(if (slow) AdvertiseSettings.ADVERTISE_MODE_BALANCED else AdvertiseSettings.ADVERTISE_MODE_LOW_LATENCY)
+                .setTxPowerLevel(AdvertiseSettings.ADVERTISE_TX_POWER_HIGH)
+                .setConnectable(false)
+                .setTimeout(0)
+                .build()
+            // One 128-bit service UUID and nothing else: all a Mac can broadcast, so all anyone says.
+            val data = AdvertiseData.Builder().setIncludeDeviceName(false).setIncludeTxPowerLevel(false).addServiceUuid(ParcelUuid(uuid)).build()
+            val started = object : AdvertiseCallback() {
+                override fun onStartFailure(errorCode: Int) {
+                    Log.w(TAG, "the beacon couldn't start: error $errorCode")
+                }
+            }
+            runCatching {
+                advertiser.startAdvertising(settings, data, started)
+                voice = started
+                saying = uuid
+            }.onFailure { Log.w(TAG, "the beacon couldn't start", it) }
+        }
+    }
+
+    private val pairs = HashMap<String, Pair>()
+
+    private val channel: HandoffChannel = HandoffChannel(garden.member) { from, kind, about, state ->
+        synchronized(pairs) { pairs[about] }?.engine?.heard(from, kind, state, System.currentTimeMillis())
+    }
+
+    // Since when the phone has been out of the person's hands.
+    private var lastInUse = System.currentTimeMillis()
+
+    init {
+        garden.member.add(channel)
+        scope.launch(Dispatchers.Default) {
+            while (isActive) {
+                val lively = runCatching { tick() }.onFailure { Log.w(TAG, "hand-off tick failed", it) }.getOrDefault(false)
+                // In a pocket with nothing playing there is nothing to be quick about.
+                delay(if (lively) 100 else 1_000)
+            }
+        }
+    }
+
+    /** Stops saying anything and listening; the service is going away. */
+    fun close() {
+        synchronized(pairs) { pairs.values.toList() }.forEach { it.beacon(null) }
+        listen(emptyMap(), force = true)
+        quiet(false)
+        channel.close()
+    }
+
+    /** One look at everything, for every pair. True if it is worth looking again soon. */
+    private fun tick(): Boolean {
+        val now = System.currentTimeMillis()
+        val inUse = phone.inUse()
+        if (inUse) lastInUse = now
+        val playing = MediaController.mediaPlaying
+        val onCall = phone.onCall()
+        val known = phone.airPods()
+
+        val current = synchronized(pairs) {
+            pairs.keys.retainAll(known.map { it.macAddress.value.uppercase() }.toSet())
+            known.map { device -> pairs.getOrPut(device.macAddress.value.uppercase()) { Pair(device) } }
+        }
+        for (pair in current) {
+            val device = pair.device
+            pair.engine.settings = pair.wanted()
+            val state = device.state.value
+            pair.engine.tick(
+                HandoffEngine.Seen(
+                    here = phone.here(device),
+                    // Left alone, they are as good as not there.
+                    heardEarbudsAgo = if (phone.leftAlone(device)) null else phone.heardAgo(device),
+                    worn = state.componentState.any { it.status == ComponentStatus.IN_EAR },
+                    hostState = hostState(device),
+                    playing = playing,
+                    sinceTouched = if (inUse) 0 else now - lastInUse,
+                    callHere = onCall,
+                ),
+                now,
+            )
+        }
+
+        // Members this phone has no link to are heard by their beacons, while there is a reason to listen.
+        val lively = phone.screenOn() || playing || onCall
+        val wanted = HashMap<UUID, Heard>()
+        if (lively) for (pair in current) for ((uuid, said) in garden.member.beacons(pair.address)) wanted[uuid] = Heard(pair, said.first, said.second)
+        listen(wanted)
+        return lively
+    }
+
+    /**
+     * What the AirPods' host is doing, as the byte they broadcast: flags, of which bit 0 is media
+     * playing and bit 1 a call; zero is no host at all. Before the byte is known, the nearest
+     * thing to the state they name.
+     */
+    private fun hostState(device: AppleDevice): Int {
+        val state = device.state.value
+        return when {
+            state.accessoryStateByte >= 0 -> state.accessoryStateByte
+            state.state == AccessoryState.Disconnected -> 0x00
+            state.state == AccessoryState.Call -> 0x06
+            state.state == AccessoryState.Music -> 0x05
+            else -> 0x04
+        }
+    }
+
+    // Whether the phone's own sound is off because the engine asked, and not because the person muted it.
+    private var quieted = false
+
+    /** Keeps what plays here from sounding on the phone's speaker while the AirPods are on their way. */
+    @Synchronized
+    private fun quiet(on: Boolean) {
+        if (on == quieted) return
+        if (on) {
+            if (audio.isStreamMute(AudioManager.STREAM_MUSIC)) return
+            audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_MUTE, 0)
+        } else {
+            audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_UNMUTE, 0)
+        }
+        quieted = on
+    }
+
+    private class Heard(val pair: Pair, val member: String, val state: Beacon.State)
+
+    private var listeningFor: Map<UUID, Heard> = emptyMap()
+    private var ear: ScanCallback? = null
+    private var listenedAt = 0L
+
+    /** Listens for exactly these beacons; none stops listening. */
+    @Synchronized
+    private fun listen(wanted: Map<UUID, Heard>, force: Boolean = false) {
+        if (wanted.keys == listeningFor.keys && !force) return
+        // Android refuses an app that starts scanning more than five times in thirty seconds.
+        val since = SystemClock.elapsedRealtime() - listenedAt
+        if (wanted.isNotEmpty() && since < 7_000 && !force) return
+        val scanner = adapter?.bluetoothLeScanner
+        ear?.let { old -> runCatching { scanner?.stopScan(old) } }
+        ear = null
+        listeningFor = emptyMap()
+        if (wanted.isEmpty() || scanner == null) return
+        val heard = object : ScanCallback() {
+            override fun onScanResult(callbackType: Int, result: ScanResult) {
+                val said = result.scanRecord?.serviceUuids?.firstNotNullOfOrNull { wanted[it.uuid] } ?: return
+                val kind = garden.state.value.devices.firstOrNull { it.id == said.member }?.kind ?: DeviceKind.MAC
+                said.pair.engine.heard(said.member, kind, said.state, System.currentTimeMillis())
+            }
+
+            override fun onScanFailed(errorCode: Int) {
+                Log.w(TAG, "couldn't listen for beacons: error $errorCode")
+            }
+        }
+        val filters = wanted.keys.map { ScanFilter.Builder().setServiceUuid(ParcelUuid(it)).build() }
+        val settings = ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).setReportDelay(0).build()
+        runCatching {
+            scanner.startScan(filters, settings, heard)
+            ear = heard
+            listeningFor = wanted
+            listenedAt = SystemClock.elapsedRealtime()
+        }.onFailure { Log.w(TAG, "couldn't listen for beacons", it) }
+    }
+
+    /** A line about each pair for a debugging command: what the engine last decided. Nothing private. */
+    fun report(): String = synchronized(pairs) { pairs.values.toList() }.joinToString("\n") { pair ->
+        val holder = pair.engine.holding(System.currentTimeMillis())
+        "AirPods: ${pair.engine.last.ifEmpty { "nothing decided yet" }}; " + (holder?.let { "a member says ${it.second}" } ?: "nobody says they hold them")
+    }
+
+    private companion object {
+        const val TAG = "PhoneHandoff"
+    }
+}

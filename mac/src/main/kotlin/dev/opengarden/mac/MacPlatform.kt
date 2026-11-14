@@ -91,6 +91,17 @@ class MacPlatform(
             }
         }
         native.ask("bonjour.browse") { put("type", SERVICE) }
+        // For tests: a member Bonjour can't show, such as a phone emulator behind adb's port
+        // forwarding. -Dopengarden.reach=<device id>@<host>:<port>. Never set in a build people use.
+        System.getProperty("opengarden.reach")?.let { where ->
+            runCatching {
+                val device = where.substringBefore('@')
+                val hosts = listOf(where.substringAfter('@').substringBeforeLast(':'))
+                val at = where.substringAfterLast(':').toInt()
+                known[device] = hosts to at
+                found(device, hosts, at)
+            }
+        }
         return object : Member.Discovery {
             override fun known(): Map<String, Pair<List<String>, Int>> = known.toMap()
             override fun close() {

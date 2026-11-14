@@ -18,8 +18,16 @@ GPL-3.0-or-later. Files brought from it keep their `me.kavishdevar.librepods` pa
 | AndroidX, Jetpack Compose, kotlinx.serialization | The apps themselves | Apache-2.0 |
 | Compose Multiplatform and Skiko (JetBrains) | The Mac app's screens | Apache-2.0 |
 | JetBrains Runtime (OpenJDK) | Copied into OpenGarden.app by `mac/bundle.sh` to run it | GPL-2.0 with the Classpath exception |
+| libadb-android (Muntashir Al-Islam) | Starting the phone's helper through the phone's own Wireless debugging | GPL-3.0-or-later OR Apache-2.0 |
+| sun-security-android | The certificate for that connection's key | GPL-2.0 with the Classpath exception |
+| spake2-android (comes with libadb-android) | The pairing-code handshake | LGPL-3.0 |
+| Bouncy Castle (comes with libadb-android) | Cryptography for that handshake | Bouncy Castle licence (MIT-style) |
+| Conscrypt | TLS 1.3 for that connection | Apache-2.0 |
+| HiddenApiBypass (LSPosed) | A fallback for the same connection on some phones | Apache-2.0 |
 
-The phone app lists every library it ships under Settings, Open source licenses. The notice for
+The licence texts that aren't the GPL-3.0 in LICENSE are in `legal/`. The phone app lists the
+libraries it ships under Settings, Open source licenses (that list is generated and is behind:
+it lacks the camera, pairing-code and helper libraries above). The notice for
 the virtual head tracker's HID descriptor is beside its code
 (`android/app/src/main/kotlin/me/kavishdevar/librepods/spatial/system/THIRD_PARTY_NOTICES.md`).
 
@@ -37,3 +45,9 @@ the virtual head tracker's HID descriptor is beside its code
 ## Fonts
 
 Inter, by Rasmus Andersson, SIL Open Font License 1.1.
+
+## ClipBridge
+
+The phone's helper (`android/app/src/main/java/dev/opengarden/helper`), the Mac's pasteboard
+code (`mac/native/Sources/Pasteboard.swift`) and the end-to-end clipboard checks
+(`tools/clipboard-e2e.sh`, `tools/pbtool.swift`) come from ClipBridge, by the same author.

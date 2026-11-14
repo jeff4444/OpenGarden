@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Debug builds only: lets tests trigger a real copy from an app other than the shell helper. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <!-- adb shell am start -n dev.opengarden.dev/dev.opengarden.helper.TestCopyActivity -es text hello
+             (two dashes before "es"; see TestCopyActivity for the rest) -->
+        <activity
+            android:name="dev.opengarden.helper.TestCopyActivity"
+            android:exported="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+        <provider
+            android:name="dev.opengarden.helper.TestProvider"
+            android:authorities="${applicationId}.test"
+            android:exported="false"
+            android:grantUriPermissions="true" />
+    </application>
+</manifest>

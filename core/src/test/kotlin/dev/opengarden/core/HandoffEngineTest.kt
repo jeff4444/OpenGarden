@@ -237,4 +237,29 @@ class HandoffEngineTest {
         engine.takeNow(now)
         assertTrue(took())
     }
+
+    @Test
+    fun `when they don't come, the song isn't held again a moment later, but the person can still ask`() = with(Device(DeviceKind.PHONE)) {
+        pass(1_000)
+        touch(); play()
+        pass(300)
+        assertEquals(1, did.count { it == "take" })
+        // A phone holds the song while it takes them; they never arrive, and the song carries on from the phone.
+        playing = false
+        engine.takeEnded(false)
+        pass(200)
+        touch(); play()
+        pass(5_000)
+        assertEquals(1, did.count { it == "take" }, "no second try straight away")
+        assertEquals(did.count { it == "quiet" }, did.count { it == "unquiet" }, "and the song is left to sound")
+        engine.takeNow(now)
+        assertEquals(2, did.count { it == "take" })
+        engine.takeEnded(false)
+        // A minute on, a new song tries again.
+        playing = false
+        pass(HandoffEngine.RETRY_AFTER)
+        touch(); play()
+        pass(300)
+        assertEquals(3, did.count { it == "take" })
+    }
 }

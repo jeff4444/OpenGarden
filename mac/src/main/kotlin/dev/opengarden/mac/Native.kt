@@ -45,6 +45,9 @@ class Native(binary: File) : Closeable {
     private val asked = ConcurrentHashMap<Long, CompletableFuture<JsonObject>>()
     private val listeners = ConcurrentHashMap<String, (JsonObject) -> Unit>()
     private val nextId = AtomicLong(1)
+    /** The native process has ended; whatever it did for the app is off. */
+    @Volatile var stopped = false
+        private set
 
     init {
         thread(name = "native-reader", isDaemon = true) {
@@ -57,7 +60,8 @@ class Native(binary: File) : Closeable {
                     message["on"]?.jsonPrimitive?.content?.let { event -> runCatching { listeners[event]?.invoke(message) } }
                 }
             }
-            // It has stopped: nobody still waiting will get an answer.
+            // It has stopped: nobody still waiting will get an answer, and nobody asking later waits for one.
+            stopped = true
             asked.values.forEach { it.completeExceptionally(IllegalStateException("the native layer stopped")) }
         }
     }
@@ -69,6 +73,7 @@ class Native(binary: File) : Closeable {
 
     /** Asks for something and waits for the answer. Null if it failed, stopped or took too long. */
     fun ask(command: String, seconds: Long = 10, with: JsonObjectBuilder.() -> Unit = {}): JsonObject? {
+        if (stopped) return null
         val id = nextId.getAndIncrement()
         val answer = CompletableFuture<JsonObject>()
         asked[id] = answer

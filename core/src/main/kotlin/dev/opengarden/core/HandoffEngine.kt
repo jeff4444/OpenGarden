@@ -101,6 +101,9 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
     private var followedAt = 0L
     private var yieldedAt = 0L
     private var explained = false
+    private var ticked = 0L
+    // When a take last ended without the earbuds coming.
+    private var failedAt = Long.MIN_VALUE / 2
 
     /** A short account of what the engine last decided, for a screen or a log. */
     @Volatile var last: String = ""
@@ -149,6 +152,7 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
             hands.quiet(false)
         }
         last = if (success) "Connected" else "Couldn't connect"
+        if (!success) failedAt = ticked
         hands.note("take ended: $last")
     }
 
@@ -156,6 +160,7 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
     fun tick(seen: Seen, now: Long) {
         val before = was
         was = seen
+        ticked = now
         said.values.removeAll { now - it.at > HEARD_FOR }
 
         // What changed since last time.
@@ -211,7 +216,13 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
         val fresh = seen.heardEarbudsAgo != null && seen.heardEarbudsAgo <= EARBUDS_HEARD_FOR
         // Between two Macs, macOS decides.
         val applesBusiness = self == DeviceKind.MAC && holder?.kind == DeviceKind.MAC
-        val decision = if (seen.here || !fresh || applesBusiness) Handoff.Decision.Leave(Handoff.Why.ALREADY_HERE) else decide(seen, holder, someoneTaking, now)
+        val decision = when {
+            seen.here || !fresh || applesBusiness -> Handoff.Decision.Leave(Handoff.Why.ALREADY_HERE)
+            // They didn't come a moment ago. Trying again at once would only pause the song again
+            // (a take holds what is playing until they arrive); the person can still ask for them.
+            now - failedAt < RETRY_AFTER -> Handoff.Decision.Leave(Handoff.Why.DID_NOT_COME)
+            else -> decide(seen, holder, someoneTaking, now)
+        }
 
         when (decision) {
             is Handoff.Decision.Wait -> {
@@ -325,6 +336,8 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
         /** The person is using this device right now: touched within this. */
         private const val IN_USE_NOW = 2_000L
         const val TAKE_TIMEOUT = 10_000L
+        /** After a take that didn't bring them, a sound doesn't try again for this long. */
+        const val RETRY_AFTER = 60_000L
         /** A device about to take the earbuds from one that is playing says so for this long. */
         const val SAY_TAKING_FOR = 4_000L
         private const val RELEASING_FOR = 3_000L

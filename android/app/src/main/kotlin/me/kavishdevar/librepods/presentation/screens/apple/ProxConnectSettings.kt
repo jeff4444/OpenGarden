@@ -47,70 +47,21 @@ fun ProxConnectSettingsRoute(
 
     ProxConnectSettingsScreen(
         navigateBack = navigateBack,
-
         alwaysConnectWhenAccessoryDisconnected = uiState.settings.alwaysConnectWhenAccessoryDisconnected,
-        onAlwaysConnectWhenAccessoryDisconnectedChanged = { enabled ->
-            viewModel.updateSettings {
-                it.copy(
-                    alwaysConnectWhenAccessoryDisconnected = enabled
-                )
-            }
-        },
+        onAlwaysConnectWhenAccessoryDisconnectedChanged = { enabled -> viewModel.updateSettings { it.copy(alwaysConnectWhenAccessoryDisconnected = enabled) } },
+        comeWhenPlaying = uiState.settings.connectOnMediaWhenAccessoryIdle,
+        onComeWhenPlayingChanged = { enabled -> viewModel.updateSettings { it.copy(connectOnMediaWhenAccessoryIdle = enabled) } },
         takeWhenOtherPlaying = uiState.settings.takeWhenOtherPlaying,
         onTakeWhenOtherPlayingChanged = { enabled -> viewModel.updateSettings { it.copy(takeWhenOtherPlaying = enabled) } },
         followDeviceInUse = uiState.settings.followDeviceInUse,
         onFollowDeviceInUseChanged = { enabled -> viewModel.updateSettings { it.copy(followDeviceInUse = enabled) } },
-        connectOnPhoneWhenAccessoryDisconnected = uiState.settings.connectOnPhoneWhenAccessoryDisconnected,
-        onConnectOnPhoneWhenAccessoryDisconnectedChanged = { enabled ->
-            viewModel.updateSettings {
-                it.copy(
-                    connectOnPhoneWhenAccessoryDisconnected = enabled
-                )
-            }
-        },
-        connectOnPhoneWhenAccessoryIdle  = uiState.settings.connectOnPhoneWhenAccessoryIdle,
-        onConnectOnPhoneWhenAccessoryIdleChanged = { enabled ->
-            viewModel.updateSettings {
-                it.copy(
-                    connectOnPhoneWhenAccessoryIdle = enabled
-                )
-            }
-        },
-        connectOnPhoneWhenAccessoryMusic  = uiState.settings.connectOnPhoneWhenAccessoryMusic,
-        onConnectOnPhoneWhenAccessoryMusicChanged = { enabled ->
-            viewModel.updateSettings {
-                it.copy(
-                    connectOnPhoneWhenAccessoryMusic = enabled
-                )
-            }
-        },
-
-        connectOnMediaWhenAccessoryDisconnected = uiState.settings.connectOnMediaWhenAccessoryDisconnected,
-        onConnectOnMediaWhenAccessoryDisconnectedChanged = { enabled ->
-            viewModel.updateSettings {
-                it.copy(
-                    connectOnMediaWhenAccessoryDisconnected = enabled
-                )
-            }
-        },
-        connectOnMediaWhenAccessoryIdle  = uiState.settings.connectOnMediaWhenAccessoryIdle,
-        onConnectOnMediaWhenAccessoryIdleChanged = { enabled ->
-            viewModel.updateSettings {
-                it.copy(
-                    connectOnMediaWhenAccessoryIdle = enabled
-                )
-            }
-        },
-        connectOnMediaWhenAccessoryMusic  = uiState.settings.connectOnMediaWhenAccessoryMusic,
-        onConnectOnMediaWhenAccessoryMusicChanged = { enabled ->
-            viewModel.updateSettings {
-                it.copy(
-                    connectOnMediaWhenAccessoryMusic = enabled
-                )
-            }
-        },
     )
 }
+
+/**
+ * How these AirPods move between the person's devices. The three hand-off choices are the same
+ * three, in the same words, as on the Mac; the rules behind them are the garden's.
+ */
 @Composable
 fun ProxConnectSettingsScreen(
     navigateBack: (() -> Unit)?,
@@ -118,24 +69,12 @@ fun ProxConnectSettingsScreen(
     alwaysConnectWhenAccessoryDisconnected: Boolean,
     onAlwaysConnectWhenAccessoryDisconnectedChanged: (Boolean) -> Unit,
 
+    comeWhenPlaying: Boolean = true,
+    onComeWhenPlayingChanged: (Boolean) -> Unit = {},
     takeWhenOtherPlaying: Boolean = true,
     onTakeWhenOtherPlayingChanged: (Boolean) -> Unit = {},
     followDeviceInUse: Boolean = true,
     onFollowDeviceInUseChanged: (Boolean) -> Unit = {},
-
-    connectOnPhoneWhenAccessoryDisconnected: Boolean,
-    onConnectOnPhoneWhenAccessoryDisconnectedChanged: (Boolean) -> Unit,
-    connectOnPhoneWhenAccessoryIdle: Boolean,
-    onConnectOnPhoneWhenAccessoryIdleChanged: (Boolean) -> Unit,
-    connectOnPhoneWhenAccessoryMusic: Boolean,
-    onConnectOnPhoneWhenAccessoryMusicChanged: (Boolean) -> Unit,
-
-    connectOnMediaWhenAccessoryDisconnected: Boolean,
-    onConnectOnMediaWhenAccessoryDisconnectedChanged: (Boolean) -> Unit,
-    connectOnMediaWhenAccessoryIdle: Boolean,
-    onConnectOnMediaWhenAccessoryIdleChanged: (Boolean) -> Unit,
-    connectOnMediaWhenAccessoryMusic: Boolean,
-    onConnectOnMediaWhenAccessoryMusicChanged: (Boolean) -> Unit,
 ) {
     val scrollState = rememberScrollState()
 
@@ -159,74 +98,27 @@ fun ProxConnectSettingsScreen(
             )
 
             StyledToggle(
-                label = "Newest play wins",
-                description = "Take the AirPods even while the other device is playing, when you start something here: " +
-                    "only with the screen on and once the sound has lasted a moment. Calls on the other device are never interrupted.",
+                label = "Come here when something plays",
+                description = "Music or a video you start on this phone brings them over, and so does a call. " +
+                    "A call on another device is never interrupted.",
+                checked = comeWhenPlaying,
+                onCheckedChange = onComeWhenPlayingChanged
+            )
+
+            StyledToggle(
+                label = "Even from a device that is playing",
+                description = "The newest thing you play wins; a short sound never does.",
                 checked = takeWhenOtherPlaying,
                 onCheckedChange = onTakeWhenOtherPlayingChanged
             )
 
             StyledToggle(
-                label = "Follow the device I'm using",
-                description = "With a Mac running LibrePods Handoff: bring the AirPods to this phone when you unlock it " +
-                    "and the Mac isn't being used, before anything plays, so pressing play is instant.",
+                label = "Follow the device I’m using",
+                description = "With nothing playing, they go where you are: to this phone when you unlock it " +
+                    "and your other device isn’t being used, so pressing play is instant.",
                 checked = followDeviceInUse,
                 onCheckedChange = onFollowDeviceInUseChanged
             )
-
-            StyledList(
-                title = stringResource(R.string.prox_connect_on_phone),
-                description = stringResource(R.string.prox_connect_on_phone_description)
-            ) {
-                styledListItem(
-                    contentText = stringResource(R.string.prox_disconnected_label),
-                    selected = connectOnPhoneWhenAccessoryDisconnected,
-                    onClick = {
-                        onConnectOnPhoneWhenAccessoryDisconnectedChanged(!connectOnPhoneWhenAccessoryDisconnected)
-                    }
-                )
-                styledListItem(
-                    contentText = stringResource(R.string.prox_idle_label),
-                    selected = connectOnPhoneWhenAccessoryIdle,
-                    onClick = {
-                        onConnectOnPhoneWhenAccessoryIdleChanged(!connectOnPhoneWhenAccessoryIdle)
-                    }
-                )
-                styledListItem(
-                    contentText = stringResource(R.string.prox_music_label),
-                    selected = connectOnPhoneWhenAccessoryMusic,
-                    onClick = {
-                        onConnectOnPhoneWhenAccessoryMusicChanged(!connectOnPhoneWhenAccessoryMusic)
-                    }
-                )
-            }
-
-            StyledList(
-                title = stringResource(R.string.prox_connect_on_media),
-                description = stringResource(R.string.prox_connect_on_media_description)
-            ) {
-                styledListItem(
-                    contentText = stringResource(R.string.prox_disconnected_label),
-                    selected = connectOnMediaWhenAccessoryDisconnected,
-                    onClick = {
-                        onConnectOnMediaWhenAccessoryDisconnectedChanged(!connectOnMediaWhenAccessoryDisconnected)
-                    }
-                )
-                styledListItem(
-                    contentText = stringResource(R.string.prox_idle_label),
-                    selected = connectOnMediaWhenAccessoryIdle,
-                    onClick = {
-                        onConnectOnMediaWhenAccessoryIdleChanged(!connectOnMediaWhenAccessoryIdle)
-                    }
-                )
-                styledListItem(
-                    contentText = stringResource(R.string.prox_music_label),
-                    selected = connectOnMediaWhenAccessoryMusic,
-                    onClick = {
-                        onConnectOnMediaWhenAccessoryMusicChanged(!connectOnMediaWhenAccessoryMusic)
-                    }
-                )
-            }
 
             Spacer(modifier = Modifier.height(bottomPadding))
         }

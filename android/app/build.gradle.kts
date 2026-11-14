@@ -198,6 +198,17 @@ dependencies {
 //    compileOnly(files("../../../framework-classes.jar"))
     implementation(libs.androidx.healthconnect.client)
     implementation(libs.materialKolor.material3)
+    // The helper (the shared clipboard's hands, run as the shell user) is started through the
+    // phone's own Wireless debugging, as in ClipBridge.
+    // On-device ADB: pairs with this phone's own adbd (SPAKE2/TLS) and opens a shell.
+    implementation(libs.libadb.android)
+    // X.509 self-signed certificate (sun.security.* shims) for the adb key pair.
+    implementation(libs.sun.security.android)
+    // Bundled Conscrypt: TLS 1.3 for adb pairing without reaching into hidden platform classes,
+    // so it behaves the same across OEM builds.
+    implementation(libs.conscrypt.android)
+    // Fallback if the adb library still reaches for the platform Conscrypt on some build.
+    implementation(libs.hiddenapibypass)
 }
 
 aboutLibraries {

@@ -9,7 +9,6 @@ import android.bluetooth.le.ScanFilter
 import android.bluetooth.le.ScanResult
 import android.bluetooth.le.ScanSettings
 import android.content.Context
-import android.os.SystemClock
 import android.util.Log
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -65,7 +64,8 @@ class BLEManager(
 
     private var flushJob: Job? = null
 
-    private val lastSeenMap = mutableMapOf<MacAddress, Long>()
+    // When each device's own broadcast was last heard (wall clock). Read from other threads too.
+    private val lastSeenMap = java.util.concurrent.ConcurrentHashMap<MacAddress, Long>()
     private var connectionTimeoutJob: Job? = null
 
     init {
@@ -533,8 +533,13 @@ class BLEManager(
         }
     }
 
+    /** How long ago the broadcast of the device at [mac] was last heard, in milliseconds; null if never. */
+    fun heardAgo(mac: MacAddress): Long? = lastSeenMap[mac]?.let { (System.currentTimeMillis() - it).coerceAtLeast(0) }
+
     fun getCandidateDevicesForProxConnect(): List<Pair<AppleDevice, AccessoryState>> {
-        val now = SystemClock.elapsedRealtime()
+        // The same clock the broadcasts are stamped with. (This compared against time since boot
+        // before, so a broadcast heard once counted as fresh for ever.)
+        val now = System.currentTimeMillis()
         return getDevices().values
             .filterIsInstance<AppleDevice>()
             .mapNotNull { device ->

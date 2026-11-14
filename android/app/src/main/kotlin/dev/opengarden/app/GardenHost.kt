@@ -23,11 +23,14 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
 import android.provider.Settings
+import dev.opengarden.core.Clipboard
+import dev.opengarden.core.ClipboardSync
 import dev.opengarden.core.DeviceKind
 import dev.opengarden.core.DeviceRecord
 import dev.opengarden.core.Invite
 import dev.opengarden.core.JoinRequest
 import dev.opengarden.core.Member
+import dev.opengarden.helper.HelperLink
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -45,7 +48,8 @@ class GardenHost(private val context: Context) {
     private val _state = MutableStateFlow(Member.State())
     val state: StateFlow<Member.State> = _state.asStateFlow()
 
-    private val member = Member(
+    /** The garden itself. Features (the clipboard, hand-off) hang on it. */
+    internal val member = Member(
         object : Member.Platform {
             // Not backed up: the key is the membership, and a restored copy would be a second this-phone.
             override val folder: File get() = context.noBackupFilesDir
@@ -68,6 +72,60 @@ class GardenHost(private val context: Context) {
                 Discovery(context, gardenId, selfId, port, found).also { it.start() }
         },
     ) { _state.value = it }
+
+    /**
+     * The phone's helper: the small program that runs as the shell user and reads and writes the
+     * clipboard for the app. Its [HelperLink.state] says whether it is set up and running, and it
+     * is where setup begins ([HelperLink.startPairing]).
+     */
+    val helper = HelperLink(context)
+
+    /** The shared clipboard. The core decides everything; the helper is its hands on this phone. */
+    val clipboard = ClipboardSync(
+        member,
+        object : ClipboardSync.Local {
+            override val clips: File get() = helper.clips
+            override fun write(clip: Clipboard.Clip, files: List<File>): Boolean = helper.write(clip, files)
+        },
+    )
+
+    private val settings = context.getSharedPreferences("opengarden", Context.MODE_PRIVATE)
+    private val _shareClipboard = MutableStateFlow(settings.getBoolean(SHARE_CLIPBOARD, true))
+
+    /**
+     * Whether the person wants this phone's clipboard shared with the garden. On unless they turn
+     * it off; it only takes effect while the helper is running, since without it the phone can
+     * neither see what is copied nor put anything on its clipboard.
+     */
+    val shareClipboard: StateFlow<Boolean> = _shareClipboard.asStateFlow()
+
+    fun setShareClipboard(on: Boolean) {
+        settings.edit().putBoolean(SHARE_CLIPBOARD, on).apply()
+        _shareClipboard.value = on
+        applySharing()
+    }
+
+    @Volatile private var helperRunning = false
+
+    init {
+        // Off until the helper answers: nothing is asked for that couldn't be put on the clipboard.
+        // Turning it on again tells the other devices what this phone holds, and they send what is
+        // newer, so a copy made while the helper was away still arrives.
+        clipboard.enabled = false
+        member.add(clipboard)
+        helper.onCopied = { items, files, sensitive -> clipboard.copied(items, files, sensitive) }
+        helper.onAwake = { clipboard.awake = it }
+        helper.onRunning = {
+            helperRunning = it
+            applySharing()
+        }
+    }
+
+    @Synchronized
+    private fun applySharing() {
+        val on = _shareClipboard.value && helperRunning
+        if (clipboard.enabled != on) clipboard.enabled = on
+    }
 
     /** Makes a new garden with this phone as its first device. */
     suspend fun start() = io { member.start() }
@@ -94,4 +152,8 @@ class GardenHost(private val context: Context) {
     fun allowed() = member.allowed()
 
     private suspend fun <T> io(block: () -> T): T = withContext(Dispatchers.IO) { block() }
+
+    private companion object {
+        const val SHARE_CLIPBOARD = "share_clipboard"
+    }
 }

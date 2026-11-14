@@ -86,6 +86,9 @@ class LibrePodsApplication: Application() {
 
         // Opens the saved garden and starts linking to its other devices.
         garden
+        // Connects to the phone's helper (the shared clipboard's hands) if it has been set up;
+        // until then this only waits for setup.
+        garden.helper.start()
 
         super.onCreate()
     }

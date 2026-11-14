@@ -47,6 +47,15 @@
          the person is also asked (ACCESS_LOCAL_NETWORK, under "Nearby devices"). -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
+    <!-- The helper (the shared clipboard's hands, run as the shell user) is started through the
+         phone's own Wireless debugging: finding its pairing and connect services takes mDNS, and
+         the one-time pairing runs in a foreground service whose notification takes the code. -->
+    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <!-- The adb library's manifest names no target Android version, which makes the build add
+         these two on its behalf. Nothing in OpenGarden touches shared storage: take them out. -->
+    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" tools:node="remove" />
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" tools:node="remove" />
     <!-- Reads the pairing code on another device's screen. Nothing else. -->
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
@@ -175,6 +184,42 @@
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/file_paths" />
         </provider>
+
+        <!-- The helper: one-time setup through the phone's own Wireless debugging. The code is
+             typed into this service's notification (see PairingService). -->
+        <service
+            android:name="dev.opengarden.helper.PairingService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+
+        <!-- Starts the helper again after a restart or an app update, and checks on it now and then. -->
+        <service
+            android:name="dev.opengarden.helper.WatchdogJob"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+
+        <receiver
+            android:name="dev.opengarden.helper.PairReplyReceiver"
+            android:exported="false" />
+
+        <receiver
+            android:name="dev.opengarden.helper.HelperBootReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+
+        <!-- Serves images and files copied on another device to whichever app they are pasted
+             into. Exported because the clip is placed on the clipboard by the shell-user helper,
+             which cannot hand out per-app URI grants for this provider. URIs carry a random
+             64-bit id, and only the shell user may write. -->
+        <provider
+            android:name="dev.opengarden.helper.ClipProvider"
+            android:authorities="${applicationId}.clips"
+            android:exported="true"
+            android:grantUriPermissions="true" />
 
         <!-- Roadmap #17: receives Shizuku's Binder, for the system-wide head tracker. -->
         <provider
