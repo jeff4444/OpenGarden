@@ -41,6 +41,27 @@ The measure of the product. On a new device:
 4. The garden screen, with everything already there: the other devices, the earbuds they know,
    and what is switched on.
 
+## The agreed design
+
+Mockups approved on 14 Nov 2026: https://claude.ai/artifact/8SVg1GbqULQ9fRTykZ7Qeg (private).
+Eleven screens: on the phone, the garden, an earbuds page, a Mac's page, adding a device and
+the three-step setup path; on the Mac, joining, the garden window and the menu-bar panel.
+
+- **Ground and cards:** a light neutral ground (`#F2F2F7`), white cards with 24 px corners, pill
+  buttons, hairlines `#EDEDF2`. Text `#111113`, secondary text `#5B5B66`. This is LibrePods' look.
+- **Type:** Inter. Screen titles 30 to 36 px bold, section labels 13 px semibold in the secondary
+  colour, body 15 px.
+- **One accent:** garden green `#1A7F45`, with `#DCEFE3` behind it and `#0F4D2A` on that. It marks
+  what is live (where the earbuds are, what is connected) and the one main action on a screen.
+- **Real pictures of devices, never placeholder icons.** AirPods and Pixel Buds use the renders
+  LibrePods already has. A Mac shows the system's own picture of that model, which the Mac app
+  reads and shares with the garden. Pixel phones use their device frames with a dark screen.
+- **The earbuds header** shows left, right and case side by side, each with its battery level.
+- **Setup** is three numbered steps with a progress bar: scan the code, allow what it needs, and
+  (optional) the one-time step for the background clipboard.
+
+Dark mode and the states in between (connecting, taking the earbuds, errors) are still to draw.
+
 ## Before building any screen
 
 - Draw it first (the garden screen, a device page, each setup step, on both phone and Mac) and

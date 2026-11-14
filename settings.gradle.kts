@@ -17,6 +17,7 @@ dependencyResolutionManagement {
     repositories {
         google()
         mavenCentral()
+        maven("https://jitpack.io")
     }
 }
 
@@ -24,3 +25,7 @@ rootProject.name = "OpenGarden"
 
 // The shared core: everything both apps must agree on, written once.
 include(":core")
+
+// The phone app, and the earbuds code it is built on (from LibrePods).
+include(":android:app")
+include(":android:earbuds")

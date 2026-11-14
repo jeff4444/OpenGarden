@@ -22,3 +22,8 @@ local.properties
 *.keystore
 keystore.properties
 dist/
+
+# Android
+.cxx/
+.externalNativeBuild/
+captures/

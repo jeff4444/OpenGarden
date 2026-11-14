@@ -21,7 +21,7 @@ Early. The shared core exists and is tested; the apps are being moved onto it.
 | Part | State |
 |---|---|
 | `core`: garden key, device list, encrypted link, pairing codes, beacons, hand-off rules, clipboard rules | Written, 37 tests |
-| Phone app (from LibrePods) | Not moved yet |
+| Phone app (from LibrePods) | Brought in and building as OpenGarden; still looks like LibrePods |
 | Mac app | Not started |
 | Clipboard (from ClipBridge) | Rules in `core`; the rest not moved yet |
 | Hand-off | Rules in `core`; phone and Mac sides still live in the LibrePods fork |
@@ -38,7 +38,7 @@ itself, and the screen.
 
 ```
 core/      Shared Kotlin, no Android or macOS code. Used unchanged by both apps.
-android/   The phone app (planned).
+android/   The phone app: app/ and the earbuds code it is built on, earbuds/ (from LibrePods).
 mac/       The Mac app: Kotlin, with a thin Swift layer for what only macOS can do (planned).
 docs/      ARCHITECTURE.md  how the pieces fit
            PROTOCOL.md      what devices say to each other
@@ -51,7 +51,8 @@ docs/      ARCHITECTURE.md  how the pieces fit
 Needs a JDK 17 or later (Android Studio's is fine).
 
 ```bash
-./gradlew :core:test
+./gradlew :core:test                    # the shared core's tests
+./gradlew :android:app:assembleDebug    # the phone app (needs the Android SDK)
 ```
 
 ## Licence

@@ -1,0 +1,86 @@
+/*
+    LibrePods - AirPods liberated from Apple’s ecosystem
+    Copyright (C) 2025 LibrePods contributors
+
+    This program is free software: you can redistribute it and/or modify
+    it under the terms of the GNU General Public License as published by
+    the Free Software Foundation, either version 3 of the License, or
+    any later version.
+
+    This program is distributed in the hope that it will be useful,
+    but WITHOUT ANY WARRANTY; without even the implied warranty of
+    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+    GNU General Public License for more details.
+
+    You should have received a copy of the GNU General Public License
+    along with this program.  If not, see <https://www.gnu.org/licenses/>.
+*/
+
+package me.kavishdevar.librepods.presentation.components.apple
+
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.res.stringResource
+import me.kavishdevar.librepods.R
+import me.kavishdevar.librepods.presentation.components.primitives.StyledList
+import me.kavishdevar.librepods.presentation.components.primitives.styledListItem
+
+@Composable
+fun CallControlSettings(
+    flipped: Boolean,
+    navigateToCallControlScreen: (action: String) -> Unit,
+) {
+    val pressOnceText = stringResource(R.string.press_once)
+    val pressTwiceText = stringResource(R.string.press_twice)
+
+    var singlePressAction by remember { mutableStateOf(if (flipped) pressTwiceText else pressOnceText) }
+    var doublePressAction by remember { mutableStateOf(if (flipped) pressOnceText else pressTwiceText) }
+
+    val muteUnmuteText = stringResource(R.string.mute_unmute)
+    val hangUpText = stringResource(R.string.hang_up)
+
+    StyledList(title = stringResource(R.string.call_controls)) {
+        styledListItem(
+            contentText = stringResource(R.string.answer_call),
+            supportingText = stringResource(R.string.press_once),
+            enabled = false
+        )
+
+        styledListItem(
+            contentText = muteUnmuteText,
+            supportingText = singlePressAction,
+            onClick = { navigateToCallControlScreen(muteUnmuteText) },
+        )
+
+        styledListItem(
+            contentText = hangUpText,
+            supportingText = doublePressAction,
+            onClick = { navigateToCallControlScreen(hangUpText) }
+        )
+
+//        StyledListItem(
+//            contentText =  pressOnceText,
+//            selected = doublePressAction == pressOnceText,
+//            onClick = {
+//                doublePressAction = pressOnceText
+//                singlePressAction = pressTwiceText
+//
+//                onCallControlValueChanged(true)
+//            }
+//        )
+//
+//        StyledListItem(
+//            contentText =  pressTwiceText,
+//            selected = doublePressAction == pressTwiceText,
+//            onClick = {
+//                doublePressAction = pressTwiceText
+//                singlePressAction = pressOnceText
+//
+//                onCallControlValueChanged(false)
+//            }
+//        )
+    }
+}
