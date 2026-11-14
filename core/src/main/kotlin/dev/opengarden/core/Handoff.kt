@@ -74,7 +74,7 @@ object Handoff {
 
     enum class Why {
         ALREADY_HERE, NOT_WORN, NOTHING_PLAYING, SWITCHED_OFF,
-        HOST_ON_CALL, HOST_PLAYING, NOT_STARTED_BY_PERSON, OVERRULED, DID_NOT_COME,
+        HOST_ON_CALL, HOST_PLAYING, NOT_STARTED_BY_PERSON, OVERRULED, DID_NOT_COME, ANOTHER_TAKING,
         PLAY_STARTED, SOUND_LASTED, NEWEST_PLAY, IN_USE_HERE,
     }
 
@@ -178,8 +178,13 @@ object Handoff {
         fun active(now: Long): Boolean = now < until
 
         companion object {
-            const val WITHIN = 20_000L
-            const val FOR = 300_000L
+            /**
+             * Taken back within this counts. Devices fighting over them do it in a second or two;
+             * a person switching back and forth on purpose takes longer (16 s, seen on a 6a and a
+             * Mac), and shouldn't be held to the first device for minutes.
+             */
+            const val WITHIN = 8_000L
+            const val FOR = 120_000L
         }
     }
 }

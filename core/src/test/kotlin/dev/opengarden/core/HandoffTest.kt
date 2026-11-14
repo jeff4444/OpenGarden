@@ -98,9 +98,9 @@ class HandoffTest {
     fun beingTakenStraightBackMidSongMeansBackingOff() {
         val overrule = Handoff.Overrule()
         overrule.tookFromBusy(now = 1_000)
-        assertTrue(overrule.lost(now = 9_000, stillPlaying = true))
+        assertTrue(overrule.lost(now = 4_000, stillPlaying = true))
         assertTrue(overrule.active(now = 10_000))
-        assertFalse(overrule.active(now = 9_000 + Handoff.Overrule.FOR))
+        assertFalse(overrule.active(now = 4_000 + Handoff.Overrule.FOR))
     }
 
     @Test

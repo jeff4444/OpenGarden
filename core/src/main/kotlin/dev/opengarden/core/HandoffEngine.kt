@@ -102,6 +102,9 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
     private var yieldedAt = 0L
     private var explained = false
     private var ticked = 0L
+    private var takeForSound = false
+    private var takeInterrupting = false
+    private var settlingUntil = 0L
     // When a take last ended without the earbuds coming.
     private var failedAt = Long.MIN_VALUE / 2
 
@@ -154,6 +157,7 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
         }
         last = if (success) "Connected" else "Couldn't connect"
         if (!success) failedAt = ticked
+        if (success && takeForSound) settlingUntil = ticked + SETTLE_FOR
         hands.note("take ended: $last")
     }
 
@@ -170,7 +174,10 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
         }
         if (seen.playing && before?.playing != true) {
             playingSince = now
-            armed = true
+            // Just after the earbuds left, a sound here is their aftermath, not the person: Chrome
+            // opens its paused output again on the speakers, which looks like playing, a fraction
+            // of a second later. Touching the device proves nothing (the person may be typing on it).
+            armed = now - leftAt >= AFTERMATH
             explained = false
         }
         if (!seen.playing) {
@@ -190,11 +197,15 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
         val someoneTaking = said.values.any { it.state == Beacon.State.TAKING }
 
         // Give way to a device that says it is taking them, so its connection is quick and nothing
-        // plays on here meanwhile. Between two Macs macOS does this itself.
-        if (seen.here && someoneTaking && now >= releasingUntil && now - yieldedAt > YIELD_EVERY &&
+        // plays on here meanwhile. Between two Macs macOS does this itself. Not in the middle of a
+        // take of its own: two devices each giving way to the other leaves the earbuds with neither.
+        if (seen.here && someoneTaking && !taking && now >= releasingUntil && now - yieldedAt > YIELD_EVERY &&
             !(self == DeviceKind.MAC && said.values.any { it.state == Beacon.State.TAKING && it.kind == DeviceKind.MAC })
         ) {
             yieldedAt = now
+            // The song here was the reason this device took them; it isn't a reason to take them
+            // back (a pause takes a moment to land, and it would look like it is still playing).
+            armed = false
             if (seen.playing) hands.pause()
             releasingUntil = now + RELEASING_FOR
             hands.note("giving way to a device that is taking them; ${situation(now)}")
@@ -203,6 +214,11 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
 
         say(
             when {
+                // For the whole of a take from a playing device: until it ends they are on their
+                // way here, not free. (A take from an idle device isn't announced.)
+                taking && takeInterrupting -> Beacon.State.TAKING
+                // Taken for a sound, which is held until they arrive: busy while it starts again.
+                seen.here && now < settlingUntil -> Beacon.State.BUSY
                 seen.here -> Handoff.beacon(seen.playing || seen.callHere, seen.sinceTouched, now - silentSince)
                 now < takingSaidUntil -> Beacon.State.TAKING
                 else -> null
@@ -222,6 +238,9 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
             // They didn't come a moment ago. Trying again at once would only pause the song again
             // (a take holds what is playing until they arrive); the person can still ask for them.
             now - failedAt < RETRY_AFTER -> Handoff.Decision.Leave(Handoff.Why.DID_NOT_COME)
+            // Another device is in the middle of taking them: let it finish (two takes at once
+            // pull them back and forth). A call here still goes ahead.
+            someoneTaking && !seen.callHere -> Handoff.Decision.Leave(Handoff.Why.ANOTHER_TAKING)
             else -> decide(seen, holder, someoneTaking, now)
         }
 
@@ -307,6 +326,8 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
     private fun startTake(now: Long, interrupting: Boolean, why: String) {
         armed = false
         taking = true
+        takeForSound = why != Handoff.Why.IN_USE_HERE.name
+        takeInterrupting = interrupting
         takeStarted = now
         if (interrupting) {
             overrule.tookFromBusy(now)
@@ -339,8 +360,8 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
         leftAt = now
         hands.note("they left this device${if (now < releasingUntil) " (let go)" else ""}; ${situation(now)}")
         if (overrule.lost(now, seen.playing)) hands.note("taken straight back: not taking from a playing device for a while")
-        if (now < releasingUntil) return
         armed = false
+        if (now < releasingUntil) return
         if (seen.playing) {
             lostAt = now
             hands.pause()
@@ -376,5 +397,9 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
         private const val RELEASING_FOR = 3_000L
         private const val YIELD_EVERY = 5_000L
         private const val UNQUIET_AFTER = 600L
+        /** After the earbuds leave, a sound starting here doesn't count for this long. */
+        const val AFTERMATH = 5_000L
+        /** After a take for a sound, the device says it is busy for this long while the sound starts again. */
+        private const val SETTLE_FOR = 3_000L
     }
 }

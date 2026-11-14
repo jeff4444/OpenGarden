@@ -217,7 +217,12 @@ class PhoneHandoff(private val context: Context, private val garden: GardenHost,
         val now = System.currentTimeMillis()
         val inUse = phone.inUse()
         if (inUse) lastInUse = now
-        val playing = MediaController.mediaPlaying
+        // While hand-off has muted the phone (waiting to take the AirPods, so the song doesn't play on
+        // the speaker meanwhile), Android leaves the muted player out of the list MediaController
+        // watches: "playing" went off, the engine unmuted, it came back on, and so on every tick, so
+        // the wait restarted forever, the volume pumped and the AirPods never came. Android's own
+        // "music active" stays true through the mute.
+        val playing = MediaController.mediaPlaying || (quieted && audio.isMusicActive)
         val onCall = phone.onCall()
         val known = phone.airPods()
 
@@ -268,7 +273,7 @@ class PhoneHandoff(private val context: Context, private val garden: GardenHost,
     }
 
     // Whether the phone's own sound is off because the engine asked, and not because the person muted it.
-    private var quieted = false
+    @Volatile private var quieted = false
 
     /** Keeps what plays here from sounding on the phone's speaker while the AirPods are on their way. */
     @Synchronized

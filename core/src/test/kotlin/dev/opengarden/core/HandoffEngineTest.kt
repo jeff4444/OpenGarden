@@ -294,4 +294,92 @@ class HandoffEngineTest {
         pass(1_000, during = { engine.heard("mac a", DeviceKind.MAC, Beacon.State.AWAY, now); engine.heard("mac b", DeviceKind.MAC, Beacon.State.AWAY, now); touch() })
         assertTrue(took())
     }
+
+    @Test
+    fun `a device that gave way doesn't take them straight back while its song winds down`() = with(Device()) {
+        // Seen between the 6a and a Mac: the Mac gave way to the phone, then took them back a tenth
+        // of a second later, because its own song (paused, but not yet stopped) still counted as a
+        // fresh reason to take.
+        here = true; touch(); play()
+        pass(1_000, during = { touch() })
+        did.clear()
+        pass(300, during = { engine.heard("phone", DeviceKind.PHONE, Beacon.State.TAKING, now); playing = true })
+        assertTrue("release" in did)
+        pass(2_000, during = { engine.heard("phone", DeviceKind.PHONE, Beacon.State.BUSY, now); playing = true })
+        assertFalse(took())
+        // Played again by the person, once the moment has passed, it is a new reason.
+        playing = false
+        pass(5_000, during = { engine.heard("phone", DeviceKind.PHONE, Beacon.State.BUSY, now) })
+        touch(); play()
+        pass(2_000, during = { engine.heard("phone", DeviceKind.PHONE, Beacon.State.BUSY, now) })
+        assertTrue(took())
+    }
+
+    @Test
+    fun `a device in the middle of taking them doesn't give way`() = with(Device(DeviceKind.PHONE)) {
+        host = PLAYING
+        pass(1_000, during = { holderSays(Beacon.State.BUSY, DeviceKind.MAC) })
+        touch(); play()
+        pass(2_000, during = { holderSays(Beacon.State.BUSY, DeviceKind.MAC) })
+        assertTrue(took())
+        did.clear()
+        here = true // their link is up before the take has finished
+        pass(500, during = { holderSays(Beacon.State.TAKING, DeviceKind.MAC) })
+        assertFalse("release" in did)
+    }
+
+    @Test
+    fun `a sound just after they left isn't a reason to take them back, even with the person at this device`() {
+        // Seen on the Mac: after giving way, Chrome opened its (paused) output again on the
+        // speakers, which looks like playing; after 1.5 s that "sound" took the earbuds back.
+        with(Device()) {
+            here = true; play()
+            pass(30_000)
+            did.clear()
+            pass(300, during = { engine.heard("phone", DeviceKind.PHONE, Beacon.State.TAKING, now) })
+            assertTrue("release" in did)
+            play()
+            pass(3_000, during = { engine.heard("phone", DeviceKind.PHONE, Beacon.State.IDLE, now) })
+            assertFalse(took())
+        }
+        // The person typing on this Mac all along (seen too): touching it proves nothing about the sound.
+        with(Device()) {
+            here = true; play()
+            pass(30_000, during = { touch() })
+            pass(300, during = { touch(); engine.heard("phone", DeviceKind.PHONE, Beacon.State.TAKING, now) })
+            pass(500, during = { touch(); engine.heard("phone", DeviceKind.PHONE, Beacon.State.TAKING, now) })
+            play()
+            pass(3_000, during = { touch(); engine.heard("phone", DeviceKind.PHONE, Beacon.State.BUSY, now) })
+            assertFalse(took())
+            // Played again later, it is a reason again.
+            playing = false
+            pass(3_000, during = { engine.heard("phone", DeviceKind.PHONE, Beacon.State.BUSY, now) })
+            touch(); play()
+            pass(2_000, during = { engine.heard("phone", DeviceKind.PHONE, Beacon.State.BUSY, now) })
+            assertTrue(took())
+        }
+    }
+
+    @Test
+    fun `taking them from a playing device, it says so until it has, then busy while its song comes back`() = with(Device(DeviceKind.PHONE)) {
+        host = PLAYING
+        pass(1_000, during = { holderSays(Beacon.State.BUSY, DeviceKind.MAC) })
+        touch(); play()
+        pass(2_000, during = { holderSays(Beacon.State.BUSY, DeviceKind.MAC) })
+        assertTrue(took())
+        pass(5_000, during = { playing = false }) // the song is held for the take, which is slow
+        assertEquals("say TAKING", did.last { it.startsWith("say") })
+        connected()
+        pass(500) // here, the song not yet going again
+        assertEquals("say BUSY", did.last { it.startsWith("say") })
+    }
+
+    @Test
+    fun `nobody starts a take while another device is in the middle of one`() = with(Device(DeviceKind.PHONE)) {
+        host = PLAYING
+        pass(1_000, during = { holderSays(Beacon.State.BUSY, DeviceKind.MAC) })
+        touch(); play()
+        pass(3_000, during = { touch(); engine.heard("mac b", DeviceKind.MAC, Beacon.State.TAKING, now) })
+        assertFalse(took())
+    }
 }
