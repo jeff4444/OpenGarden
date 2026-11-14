@@ -111,6 +111,14 @@ object Samples {
         },
         Sample("mac-this-mac", 1080, 700) { MacGardenScreen(garden, Place.Device(MAC), {}, noAdd, {}) },
         Sample("mac-add", 1080, 700) { MacGardenScreen(garden, Place.Add, {}, MacAdd(code, null, "Pixel 10 Pro"), {}) },
+        Sample("mac-menu", 380, 560) {
+            MenuPanel(
+                garden,
+                MacEarbudsView("AA:BB:CC:DD:EE:01", "AirPods Pro", PictureOf(DeviceKind.EARBUDS, "AirPods Pro 3"), "On Pixel 10 Pro · Playing", live = true, here = false, choices = listOf(true, true, true)),
+                MacClipboardView(true, "Shared with Pixel 10 Pro", "An image, 2 minutes ago, from this Mac"),
+                {}, {}, {}, {},
+            )
+        },
         Sample("phone-welcome", 390, 844) { WelcomeScreen({}, {}) },
         Sample("phone-clipboard-setup", 390, 844) { ClipboardSetupScreen(Step(3, 3), HelperStep.ToDo, {}, {}, {}, {}) },
         Sample("phone-clipboard-waiting", 390, 844, dark = true) { ClipboardSetupScreen(Step(3, 3), HelperStep.Problem("That code wasn’t accepted. Open “Pair device with pairing code” again and type the new code."), {}, {}, {}, {}) },

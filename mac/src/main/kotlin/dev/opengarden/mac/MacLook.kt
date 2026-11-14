@@ -24,11 +24,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.painter.BitmapPainter
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.toComposeImageBitmap
@@ -59,21 +54,6 @@ private val inter = FontFamily(
 @Composable
 fun MacLook(dark: Boolean, ownPicture: Painter? = null, ownModel: String = "", content: @Composable () -> Unit) {
     GardenLook(font = inter, dark = dark, pictures = MacPictures(ownPicture, ownModel), content = content)
-}
-
-/** OpenGarden's mark for the menu bar: black, which macOS turns white on a dark menu bar. */
-object MenuBarMark : Painter() {
-    override val intrinsicSize = Size(22f, 22f)
-
-    override fun DrawScope.onDraw() {
-        val unit = size.width / 20f
-        fun at(x: Float, y: Float) = Offset(x * unit, y * unit)
-        val pen = 1.7f * unit
-        drawLine(Color.Black, at(10f, 5.2f), at(5.4f, 13.4f), pen, StrokeCap.Round)
-        drawLine(Color.Black, at(10f, 5.2f), at(14.6f, 13.4f), pen, StrokeCap.Round)
-        drawLine(Color.Black, at(5.4f, 13.4f), at(14.6f, 13.4f), pen, StrokeCap.Round)
-        for ((x, y) in listOf(10f to 5f, 5f to 14f, 15f to 14f)) drawCircle(Color.Black, 2.4f * unit, at(x, y))
-    }
 }
 
 /**

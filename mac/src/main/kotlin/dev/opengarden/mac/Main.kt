@@ -38,7 +38,6 @@ import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Tray
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.WindowPosition
 import androidx.compose.ui.window.application
@@ -92,19 +91,112 @@ fun main(args: Array<String>) {
         var shown by remember { mutableStateOf("--hidden" !in args) }
         var atLogin by remember { mutableStateOf(settings.openAtLogin) }
 
-        // Closing the window leaves OpenGarden in the menu bar, still linked to the garden.
-        Tray(
-            icon = MenuBarMark,
-            tooltip = "OpenGarden",
-            onAction = { shown = true },
-            menu = {
-                Item("Open OpenGarden", onClick = { shown = true })
-                Item("Quit OpenGarden", onClick = {
-                    thread { runCatching { member.close() } }
-                    exitApplication()
-                })
-            },
-        )
+        // "2 minutes ago" has to keep up with the clock.
+        val now by produceState(System.currentTimeMillis()) {
+            while (true) {
+                delay(20_000)
+                value = System.currentTimeMillis()
+            }
+        }
+        fun name(id: String) = state.devices.firstOrNull { it.id == id }?.name
+        val clipboardView = clipboard?.let {
+            MacClipboardView(
+                on = sharing,
+                with = Wording.sharedWith(state.linked.mapNotNull(::name).sorted()),
+                last = lastShared?.let { shared -> Wording.lastShared(shared.clip, shared.from?.let { from -> name(from) ?: "another device" }, shared.at, here = "this Mac", now = now) },
+            )
+        }
+        val airPodsView = airPods?.let { seen ->
+            val record = state.devices.firstOrNull { it.id == seen.address }
+            MacEarbudsView(
+                id = seen.address,
+                name = record?.name ?: seen.name,
+                picture = record?.let { PictureOf(it) } ?: PictureOf(DeviceKind.EARBUDS),
+                line = when {
+                    seen.here -> "On this Mac" + if (seen.playing) " · Playing" else ""
+                    seen.holder != null -> "On ${name(seen.holder) ?: "another device"}" + if (seen.holderPlaying) " · Playing" else ""
+                    seen.nearby -> "Nearby"
+                    else -> "Not nearby"
+                },
+                live = seen.here || seen.holder != null,
+                here = seen.here,
+                choices = choices,
+            )
+        }
+        val onClipboard: (Boolean) -> Unit = { on ->
+            sharing = on
+            settings.clipboard = on
+            clipboard?.sync?.enabled = on
+        }
+        val onBring: (Boolean) -> Unit = { here -> if (here) handoff?.bringHere() else handoff?.letGo() }
+        val quit = {
+            thread { runCatching { member.close() } }
+            exitApplication()
+        }
+        val dark = isSystemInDarkTheme()
+
+        // Closing the window leaves OpenGarden in the menu bar, still linked to the garden. A click
+        // on its mark there drops the panel down.
+        var panelAt by remember { mutableStateOf<java.awt.Point?>(null) }
+        DisposableEffect(Unit) {
+            // A click on the app in the Dock (or opening it again) brings the window back.
+            runCatching {
+                java.awt.Desktop.getDesktop().addAppEventListener(java.awt.desktop.AppReopenedListener { shown = true })
+            }
+            val icon = runCatching {
+                java.awt.TrayIcon(menuBarMark(), "OpenGarden").apply {
+                    isImageAutoSize = true
+                    addActionListener { shown = true }
+                    addMouseListener(object : java.awt.event.MouseAdapter() {
+                        override fun mousePressed(event: java.awt.event.MouseEvent) {
+                            panelAt = if (panelAt == null) java.awt.Point(event.xOnScreen, event.yOnScreen) else null
+                        }
+                    })
+                }.also { java.awt.SystemTray.getSystemTray().add(it) }
+            }.getOrNull()
+            onDispose { icon?.let { java.awt.SystemTray.getSystemTray().remove(it) } }
+        }
+        panelAt?.let { at ->
+            val screen = java.awt.GraphicsEnvironment.getLocalGraphicsEnvironment().screenDevices
+                .map { it.defaultConfiguration }.firstOrNull { it.bounds.contains(at) } ?: java.awt.GraphicsEnvironment.getLocalGraphicsEnvironment().defaultScreenDevice.defaultConfiguration
+            val top = screen.bounds.y + java.awt.Toolkit.getDefaultToolkit().getScreenInsets(screen).top
+            val left = (at.x - 190).coerceIn(screen.bounds.x + 8, screen.bounds.x + screen.bounds.width - 388)
+            Window(
+                onCloseRequest = { panelAt = null },
+                title = "OpenGarden",
+                undecorated = true,
+                transparent = true,
+                resizable = false,
+                alwaysOnTop = true,
+                state = rememberWindowState(size = DpSize(380.dp, 560.dp), position = WindowPosition(left.dp, (top + 6).dp)),
+            ) {
+                // It goes away when the person clicks anywhere else.
+                DisposableEffect(Unit) {
+                    val watch = object : java.awt.event.WindowFocusListener {
+                        override fun windowGainedFocus(event: java.awt.event.WindowEvent) {}
+                        override fun windowLostFocus(event: java.awt.event.WindowEvent) { panelAt = null }
+                    }
+                    window.addWindowFocusListener(watch)
+                    window.toFront()
+                    window.requestFocus()
+                    onDispose { window.removeWindowFocusListener(watch) }
+                }
+                MacLook(dark = dark, ownPicture = ownPicture, ownModel = platform.model) {
+                    MenuPanel(
+                        state = state,
+                        airPods = airPodsView,
+                        clipboard = clipboardView,
+                        onBring = onBring,
+                        onClipboard = onClipboard,
+                        onOpen = {
+                            shown = true
+                            panelAt = null
+                        },
+                        onQuit = quit,
+                    )
+                }
+            }
+        }
 
         if (shown) {
             Window(
@@ -136,27 +228,17 @@ fun main(args: Array<String>) {
                         }
                     }
                 }
-                MacLook(dark = isSystemInDarkTheme(), ownPicture = ownPicture, ownModel = platform.model) {
+                MacLook(dark = dark, ownPicture = ownPicture, ownModel = platform.model) {
                     when (state.inGarden) {
                         null -> Box(Modifier.fillMaxSize().background(LocalLook.current.colors.ground))
                         false -> Joining(member)
                         true -> InGarden(
                             member,
                             state,
-                            clipboard = clipboard?.let { ClipboardNow(sharing, lastShared) },
-                            onClipboard = { on ->
-                                sharing = on
-                                settings.clipboard = on
-                                clipboard?.sync?.enabled = on
-                            },
-                            airPods = airPods,
-                            atLogin = atLogin.takeIf { settings.app != null },
-                            onAtLogin = { on ->
-                                settings.openAtLogin = on
-                                atLogin = settings.openAtLogin
-                            },
-                            choices = choices,
-                            onBring = { here -> if (here) handoff?.bringHere() else handoff?.letGo() },
+                            clipboard = clipboardView,
+                            onClipboard = onClipboard,
+                            airPods = airPodsView,
+                            onBring = onBring,
                             onChoice = { which, on ->
                                 when (which) {
                                     0 -> settings.handoff = on
@@ -165,6 +247,11 @@ fun main(args: Array<String>) {
                                 }
                                 choices = listOf(settings.handoff, settings.takeFromBusy, settings.follow)
                                 handoff?.settingsChanged()
+                            },
+                            atLogin = atLogin.takeIf { settings.app != null },
+                            onAtLogin = { on ->
+                                settings.openAtLogin = on
+                                atLogin = settings.openAtLogin
                             },
                         )
                     }
@@ -191,6 +278,22 @@ private fun trimmed(file: java.io.File): Painter {
     }
     val shown = if (right < left) image else image.getSubimage(left, top, right - left + 1, bottom - top + 1)
     return BitmapPainter(shown.toComposeImageBitmap())
+}
+
+/** OpenGarden's mark for the menu bar: black on clear, which macOS turns white on a dark menu bar. */
+private fun menuBarMark(): java.awt.image.BufferedImage {
+    val side = 44
+    val image = java.awt.image.BufferedImage(side, side, java.awt.image.BufferedImage.TYPE_INT_ARGB)
+    val g = image.createGraphics()
+    g.setRenderingHint(java.awt.RenderingHints.KEY_ANTIALIASING, java.awt.RenderingHints.VALUE_ANTIALIAS_ON)
+    g.color = java.awt.Color.BLACK
+    val unit = side / 20f
+    g.stroke = java.awt.BasicStroke(1.7f * unit, java.awt.BasicStroke.CAP_ROUND, java.awt.BasicStroke.JOIN_ROUND)
+    fun line(x1: Float, y1: Float, x2: Float, y2: Float) = g.draw(java.awt.geom.Line2D.Float(x1 * unit, y1 * unit, x2 * unit, y2 * unit))
+    line(10f, 5.2f, 5.4f, 13.4f); line(10f, 5.2f, 14.6f, 13.4f); line(5.4f, 13.4f, 14.6f, 13.4f)
+    for ((x, y) in listOf(10f to 5f, 5f to 14f, 15f to 14f)) g.fill(java.awt.geom.Ellipse2D.Float((x - 2.4f) * unit, (y - 2.4f) * unit, 4.8f * unit, 4.8f * unit))
+    g.dispose()
+    return image
 }
 
 /** Not in a garden yet: show a code and wait for a phone to scan it. */
@@ -224,31 +327,19 @@ private fun Joining(member: Member) {
     )
 }
 
-/** What the app knows of the shared clipboard at this moment. */
-private class ClipboardNow(val on: Boolean, val last: ClipboardSync.Shared?)
-
 @Composable
 private fun InGarden(
     member: Member,
     state: Member.State,
-    clipboard: ClipboardNow?,
+    clipboard: MacClipboardView?,
     onClipboard: (Boolean) -> Unit,
-    airPods: MacHandoff.Status?,
-    atLogin: Boolean?,
-    onAtLogin: (Boolean) -> Unit,
-    choices: List<Boolean>,
+    airPods: MacEarbudsView?,
     onBring: (Boolean) -> Unit,
     onChoice: (Int, Boolean) -> Unit,
+    atLogin: Boolean?,
+    onAtLogin: (Boolean) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
-    // "2 minutes ago" has to keep up with the clock.
-    val now by produceState(System.currentTimeMillis()) {
-        while (true) {
-            delay(20_000)
-            value = System.currentTimeMillis()
-        }
-    }
-    fun name(id: String) = state.devices.firstOrNull { it.id == id }?.name
     var place by remember { mutableStateOf<Place>(Place.Garden) }
     var removing by remember { mutableStateOf<String?>(null) }
 
@@ -281,32 +372,9 @@ private fun InGarden(
             joined = joined,
         ),
         onRemove = { removing = it },
-        clipboard = clipboard?.let { board ->
-            MacClipboardView(
-                on = board.on,
-                with = Wording.sharedWith(state.linked.mapNotNull(::name).sorted()),
-                last = board.last?.let { Wording.lastShared(it.clip, it.from?.let(::name) ?: it.from?.let { "another device" }, it.at, here = "this Mac", now = now) },
-            )
-        },
+        clipboard = clipboard,
         onClipboard = onClipboard,
-        airPods = airPods?.let { now ->
-            val record = state.devices.firstOrNull { it.id == now.address }
-            val line = when {
-                now.here -> "On this Mac" + if (now.playing) " · Playing" else ""
-                now.holder != null -> "On ${name(now.holder) ?: "another device"}" + if (now.holderPlaying) " · Playing" else ""
-                now.nearby -> "Nearby"
-                else -> "Not nearby"
-            }
-            MacEarbudsView(
-                id = now.address,
-                name = record?.name ?: now.name,
-                picture = record?.let { PictureOf(it) } ?: PictureOf(DeviceKind.EARBUDS),
-                line = line,
-                live = now.here || now.holder != null,
-                here = now.here,
-                choices = choices,
-            )
-        },
+        airPods = airPods,
         onBring = onBring,
         onChoice = onChoice,
         atLogin = atLogin,
