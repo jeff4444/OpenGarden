@@ -4,8 +4,8 @@
 #   windows\package.ps1           build it (the shared core's tests first)
 #   windows\package.ps1 upload    add that installer to the GitHub release of this version, and its
 #                                 checksum to the release's SHA256SUMS.txt. The release is made on the
-#                                 Mac by ./release.sh publish, which builds the phone and Mac apps;
-#                                 upload after it, since publishing again replaces every file. Needs
+#                                 Mac by ./release.sh publish, which builds the phone and Mac apps
+#                                 and, publishing again, leaves this installer where it is. Needs
 #                                 the gh tool signed in.
 #
 # The installer puts OpenGarden in the person's own %LOCALAPPDATA%\Programs\OpenGarden, with no

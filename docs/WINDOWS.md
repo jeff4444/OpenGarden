@@ -34,8 +34,9 @@ Windows asks two things the first time, once each:
 Then, on a phone in the garden: **Add a device**, **A Mac or PC**, and scan the code on the PC.
 The phone needs a phone app built with Windows support (commit 0f5b687 or later): an older one
 says the code isn't an OpenGarden code. Every device in the garden should have it, the Mac too
-(an older one leaves a PC out of its list). 0.1.0-beta.1's phone and Mac apps were built before
-it; its Windows installer was added afterwards, from 0f5b687. To start a garden on the PC instead, *Start one on this PC*.
+(an older one leaves a PC out of its list). 0.1.0-beta.1's phone and Mac apps were first built
+before it and were rebuilt with it later on 14 Nov 2026: a phone or Mac app downloaded before
+then has to be downloaded again. To start a garden on the PC instead, *Start one on this PC*.
 
 With its window closed, OpenGarden stays in the notification area; a click on its mark opens the
 panel. **Open at login** is on This PC's page (it puts OpenGarden in your own Startup list, as

@@ -9,8 +9,9 @@
 #   ./release.sh upload     make that release from what build/release/ already holds, without
 #                           building again: for when those very files have just been tried out.
 #
-# Publishing a version that was published before replaces that release's files and notes and
-# moves its tag to the commit that is checked out.
+# Publishing a version that was published before replaces that release's phone and Mac files and
+# its notes, and moves its tag to the commit that is checked out. Files this script doesn't build
+# stay: the Windows installer, with its line in SHA256SUMS.txt.
 #
 # The phone app: with a release key (RELEASE_STORE_FILE, RELEASE_STORE_PASSWORD, RELEASE_KEY_ALIAS
 # and RELEASE_KEY_PASSWORD in local.properties, which is never committed) it is the release build.
@@ -22,9 +23,8 @@
 # an Apple Developer ID), so on another Mac, macOS has to be told once that it may open. See the
 # release notes.
 #
-# The Windows app is built on a Windows PC, by windows/package.ps1, which can then add it to the
-# release this script published (publishing again here replaces every file, the Windows app's too,
-# so add it after). See docs/WINDOWS.md.
+# The Windows app is built on a Windows PC, by windows/package.ps1, which adds it to the release
+# this script published. See docs/WINDOWS.md.
 set -e
 cd "$(dirname "$0")"
 
@@ -83,16 +83,33 @@ notes="docs/releases/$version.md"
 [ -f "$notes" ] || { echo "Write $notes first: what is in this release and how to install it." >&2; exit 1; }
 
 if gh release view "v$version" >/dev/null 2>&1; then
-    # Published before under this version: the same release gets these files and notes, and its
-    # tag moves to this commit, so that the source behind the tag is the source of the files.
-    echo "==> Replacing the files of v$version"
+    # Published before under this version: the same release gets these files in place of its
+    # own earlier ones, and these notes, and its tag moves to this commit, so that the source
+    # behind the tag is the source of the files. Files this script doesn't build (the Windows
+    # installer, added from a PC) stay as they are, and so do their lines in SHA256SUMS.txt.
+    echo "==> Replacing the phone and Mac files of v$version"
     git tag -f "v$version" HEAD >/dev/null
     git push -q -f origin "refs/tags/v$version"
-    for old in $(gh release view "v$version" --json assets -q '.assets[].name'); do
-        gh release delete-asset "v$version" "$old" -y >/dev/null
+    sums="$(mktemp -d)"
+    gh release download "v$version" --pattern SHA256SUMS.txt --dir "$sums" 2>/dev/null || true
+    touch "$sums/SHA256SUMS.txt"
+    for built in "$out"/OpenGarden-*; do
+        name="$(basename "$built")"
+        grep -v "  $name\$" "$sums/SHA256SUMS.txt" > "$sums/kept.txt" || true
+        mv "$sums/kept.txt" "$sums/SHA256SUMS.txt"
     done
-    gh release upload "v$version" "$out"/OpenGarden-* "$out/SHA256SUMS.txt"
+    # An earlier file of ours under another name (a zip before there was a disk image) goes too.
+    for old in $(gh release view "v$version" --json assets -q '.assets[].name' | grep -E -- '-(android|mac-[a-z0-9_]+)\.[a-z]+$' || true); do
+        [ -e "$out/$old" ] && continue
+        gh release delete-asset "v$version" "$old" -y >/dev/null
+        grep -v "  $old\$" "$sums/SHA256SUMS.txt" > "$sums/kept.txt" || true
+        mv "$sums/kept.txt" "$sums/SHA256SUMS.txt"
+    done
+    cat "$out/SHA256SUMS.txt" >> "$sums/SHA256SUMS.txt"
+    sort -k2 -o "$sums/SHA256SUMS.txt" "$sums/SHA256SUMS.txt"
+    gh release upload "v$version" "$out"/OpenGarden-* "$sums/SHA256SUMS.txt" --clobber
     gh release edit "v$version" --notes-file "$notes" >/dev/null
+    rm -rf "$sums"
 else
     echo "==> Publishing v$version"
     if [ "$stage" = "stable" ]; then pre=""; else pre="--prerelease"; fi
