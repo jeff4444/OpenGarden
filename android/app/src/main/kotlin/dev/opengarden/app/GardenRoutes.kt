@@ -50,6 +50,7 @@ import dev.opengarden.core.DeviceKind
 import dev.opengarden.core.DeviceRecord
 import dev.opengarden.core.Invite
 import dev.opengarden.core.JoinRequest
+import dev.opengarden.core.Member
 import dev.opengarden.core.Qr
 import dev.opengarden.ui.AddDeviceScreen
 import dev.opengarden.ui.AddView
@@ -63,6 +64,7 @@ import dev.opengarden.ui.DevicePageView
 import dev.opengarden.ui.GardenLook
 import dev.opengarden.ui.GardenScreen
 import dev.opengarden.ui.GardenView
+import dev.opengarden.ui.Lines
 import dev.opengarden.ui.PictureOf
 import dev.opengarden.ui.ScanScreen
 import dev.opengarden.ui.Scanning
@@ -323,7 +325,7 @@ private fun rememberAllowances(): Pair<List<Allowance>, Boolean> {
 }
 
 /** Earbuds paired with this phone, as the garden screen needs them: what they are and what they're doing. */
-private class LocalEarbuds(val info: GardenHost.Earbuds, val connection: ConnectionState, val live: String?, val detail: String?)
+private class LocalEarbuds(val info: Member.Earbuds, val connection: ConnectionState, val live: String?, val detail: String?)
 
 @Composable
 private fun localEarbuds(device: Device<*, *, *>): LocalEarbuds {
@@ -358,23 +360,16 @@ private fun localEarbuds(device: Device<*, *, *>): LocalEarbuds {
         else -> null
     }
     val detail = listOfNotNull(where, levels).joinToString(" · ").ifEmpty { if (live == null) "Not connected" else null }
-    return LocalEarbuds(GardenHost.Earbuds(device.macAddress.value, metadata.name, model, details), connection, live, detail)
+    return LocalEarbuds(Member.Earbuds(device.macAddress.value, metadata.name, model, details), connection, live, detail)
 }
 
 @Composable
 private fun allLocalEarbuds(devices: Map<MacAddress, Device<*, *, *>>): Map<String, LocalEarbuds> =
     devices.values.associate { device -> key(device.macAddress.value) { device.macAddress.value to localEarbuds(device) } }
 
-private fun earbudsLine(record: DeviceRecord?, mine: LocalEarbuds?, state: GardenHost.State): DeviceLine = when {
-    mine != null -> DeviceLine(mine.info.address, PictureOf(DeviceKind.EARBUDS, mine.info.model, mine.info.details), mine.info.name, mine.live, mine.detail)
-    else -> DeviceLine(record!!.id, PictureOf(record), record.name, null, "Paired with ${state.devices.firstOrNull { it.id == record.updatedBy }?.name ?: "another device"}")
-}
-
-private fun memberLine(record: DeviceRecord, state: GardenHost.State): DeviceLine = when {
-    record.id == state.selfId -> DeviceLine(record.id, PictureOf(record), record.name, detail = "This phone")
-    record.id in state.linked -> DeviceLine(record.id, PictureOf(record), record.name, live = "Nearby · Wi-Fi")
-    else -> DeviceLine(record.id, PictureOf(record), record.name, detail = Wording.lastHere(state.lastHere[record.id]))
-}
+private fun earbudsLine(record: DeviceRecord?, mine: LocalEarbuds?, state: Member.State): DeviceLine =
+    if (mine != null) DeviceLine(mine.info.address, PictureOf(DeviceKind.EARBUDS, mine.info.model, mine.info.details), mine.info.name, mine.live, mine.detail)
+    else Lines.earbudsElsewhere(record!!, state)
 
 /** Home. [devices] are the earbuds this phone is paired with, from the earbuds service. */
 @Composable
@@ -395,12 +390,11 @@ fun GardenRoute(
 
     val records = state.devices.filter { it.kind == DeviceKind.EARBUDS }.associateBy { it.id }
     val earbuds = (records.keys + local.keys).map { id -> earbudsLine(records[id], local[id], state) }.sortedBy { it.name.lowercase() }
-    val members = state.devices.filter { it.kind != DeviceKind.EARBUDS }.sortedWith(compareBy({ it.id != state.selfId }, { it.name.lowercase() }))
-    val away = members.filter { it.id != state.selfId && it.id !in state.linked }.map { it.name }
+    val members = Lines.members(state)
 
     GardenSurface {
         GardenScreen(
-            view = GardenView(Wording.summary(earbuds.size + members.size, away), earbuds, members.map { memberLine(it, state) }),
+            view = GardenView(Wording.summary(earbuds.size + members.size, Lines.away(state)), earbuds, members.map { Lines.member(it, state) }),
             onSettings = onSettings,
             onDevice = { id ->
                 if (local[id]?.connection == ConnectionState.CONNECTED) onEarbudsPage(MacAddress(id)) else onDevice(id)
@@ -455,18 +449,7 @@ fun DevicePageRoute(
                 note = "To use them with this phone, pair them in this phone’s Bluetooth settings.".takeIf { local == null },
             )
         }
-        else -> {
-            val line = memberLine(record!!, state)
-            DevicePageView(
-                kind = Wording.kind(record.kind),
-                picture = line.picture,
-                name = line.name,
-                live = if (record.id in state.linked) "Nearby · Connected over Wi-Fi" else null,
-                detail = line.detail,
-                facts = listOfNotNull(record.system.takeIf { it.isNotEmpty() }, Wording.joined(record)),
-                remove = if (own) "Leave your garden" else "Remove from your garden",
-            )
-        }
+        else -> Lines.memberPage(record!!, state)
     }
 
     GardenSurface {

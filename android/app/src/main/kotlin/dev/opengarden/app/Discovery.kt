@@ -23,6 +23,7 @@ import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
 import android.os.Build
 import android.util.Log
+import dev.opengarden.core.Member
 import java.net.Inet4Address
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
@@ -38,7 +39,7 @@ class Discovery(
     private val selfId: String,
     private val port: Int,
     private val onFound: (deviceId: String, hosts: List<String>, port: Int) -> Unit,
-) {
+) : Member.Discovery {
     private val nsd = context.getSystemService(NsdManager::class.java)
     private val executor = Executors.newSingleThreadExecutor()
     private val name = NAME_PREFIX + selfId.take(12)
@@ -46,7 +47,7 @@ class Discovery(
     @Volatile private var running = false
 
     /** Members heard so far and where they were, for trying again after a link drops. */
-    fun known(): Map<String, Pair<List<String>, Int>> = known.toMap()
+    override fun known(): Map<String, Pair<List<String>, Int>> = known.toMap()
 
     private val registration = object : NsdManager.RegistrationListener {
         override fun onServiceRegistered(info: NsdServiceInfo) {}
@@ -83,7 +84,7 @@ class Discovery(
             .onFailure { Log.w(TAG, "couldn't look for members", it) }
     }
 
-    fun stop() {
+    override fun close() {
         if (!running) return
         running = false
         runCatching { nsd.unregisterService(registration) }

@@ -1,0 +1,121 @@
+package dev.opengarden.core
+
+import java.io.File
+import java.nio.file.Files
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+class MemberTest {
+    private val members = ArrayList<Member>()
+    private val folders = ArrayList<File>()
+
+    @AfterTest
+    fun stop() {
+        members.forEach { runCatching { it.close() } }
+        folders.forEach { it.deleteRecursively() }
+    }
+
+    /** A device with a folder of its own and no way to find others: tests tell it where they are. */
+    private inner class Device(val name: String, val kind: DeviceKind, override val folder: File = Files.createTempDirectory("garden").toFile().also { folders += it }) : Member.Platform {
+        override fun describe(id: String, joined: Long) = DeviceRecord(id = id, kind = kind, name = name, details = mapOf("joined" to joined.toString()))
+        override fun addresses() = listOf("127.0.0.1")
+        override fun discover(gardenId: String, selfId: String, port: Int, found: (String, List<String>, Int) -> Unit): Member.Discovery? = null
+        fun open() = Member(this).also { members += it }
+    }
+
+    private fun eventually(what: String, check: () -> Boolean) {
+        val until = System.currentTimeMillis() + 5_000
+        while (System.currentTimeMillis() < until) {
+            if (check()) return
+            Thread.sleep(20)
+        }
+        throw AssertionError("never happened: $what")
+    }
+
+    @Test
+    fun `a phone starts a garden, another joins by its code, and each sees the other`() {
+        val first = Device("Pixel 10 Pro", DeviceKind.PHONE).open()
+        eventually("the first knows it has no garden") { first.state.inGarden == false }
+        first.start()
+        assertEquals(true, first.state.inGarden)
+        first.earbuds(listOf(Member.Earbuds("AA:BB:CC:DD:EE:FF", "AirPods Pro", "AirPods Pro 3")))
+
+        val second = Device("Pixel 6a", DeviceKind.PHONE).open()
+        second.join(assertNotNull(Invite.decode(assertNotNull(first.invite()))))
+
+        eventually("both list three devices and are linked") {
+            first.state.devices.size == 3 && second.state.devices.size == 3 && first.state.linked.size == 1 && second.state.linked.size == 1
+        }
+        assertEquals("AirPods Pro 3", second.state.devices.single { it.kind == DeviceKind.EARBUDS }.model)
+        assertTrue(second.state.lastHere.containsKey(first.state.selfId))
+    }
+
+    @Test
+    fun `a Mac shows a code, a phone lets it in, and they link`() {
+        val phone = Device("Pixel 10 Pro", DeviceKind.PHONE).open()
+        phone.start()
+        val mac = Device("Jeff's MacBook Pro", DeviceKind.MAC).open()
+        eventually("the Mac knows it has no garden") { mac.state.inGarden == false }
+
+        val code = mac.request()
+        val admitted = phone.admit(assertNotNull(JoinRequest.decode(code)))
+        assertEquals(DeviceKind.MAC, admitted.kind)
+
+        eventually("the Mac is in, and both are linked") { mac.state.inGarden == true && mac.state.linked.size == 1 && phone.state.linked.size == 1 }
+        assertEquals(setOf("Pixel 10 Pro", "Jeff's MacBook Pro"), mac.state.devices.map { it.name }.toSet())
+        assertEquals(admitted.id, mac.state.selfId)
+    }
+
+    @Test
+    fun `asking for a new code stops the old one working`() {
+        val phone = Device("Pixel 10 Pro", DeviceKind.PHONE).open()
+        phone.start()
+        val mac = Device("Mac", DeviceKind.MAC).open()
+        val old = mac.request()
+        val fresh = mac.request()
+        assertTrue(runCatching { phone.admit(JoinRequest.decode(old)!!) }.isFailure)
+        phone.admit(JoinRequest.decode(fresh)!!)
+        eventually("the Mac is in") { mac.state.inGarden == true }
+    }
+
+    @Test
+    fun `the garden is still there after the app is closed and opened`() {
+        val device = Device("Pixel 10 Pro", DeviceKind.PHONE)
+        val before = device.open()
+        before.start()
+        before.earbuds(listOf(Member.Earbuds("AA:BB:CC:DD:EE:FF", "AirPods Pro", "AirPods Pro 3")))
+        eventually("the earbuds are in") { before.state.devices.size == 2 }
+        val id = before.state.selfId
+        before.close()
+
+        val after = device.open()
+        eventually("the saved garden is read") { after.state.inGarden == true }
+        assertEquals(id, after.state.selfId)
+        assertEquals(2, after.state.devices.size)
+    }
+
+    @Test
+    fun `a device taken out by another forgets the garden, and so does one that leaves`() {
+        val first = Device("Pixel 10 Pro", DeviceKind.PHONE)
+        val a = first.open()
+        a.start()
+        val second = Device("Pixel 6a", DeviceKind.PHONE)
+        val b = second.open()
+        b.join(Invite.decode(a.invite()!!)!!)
+        eventually("linked") { a.state.linked.size == 1 && b.state.linked.size == 1 }
+
+        a.remove(b.state.selfId)
+        eventually("the removed phone forgets the garden") { b.state.inGarden == false }
+        assertEquals(1, a.state.devices.size)
+        assertTrue(second.folder.listFiles().orEmpty().none { it.name.startsWith("garden") })
+
+        a.leave()
+        assertEquals(false, a.state.inGarden)
+        assertNull(a.invite())
+        assertTrue(first.folder.listFiles().orEmpty().none { it.name.startsWith("garden") })
+    }
+}
