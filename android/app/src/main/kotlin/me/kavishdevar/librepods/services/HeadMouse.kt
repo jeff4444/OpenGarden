@@ -418,7 +418,7 @@ class HeadMouseController(
         // Cover the whole screen, status bar included, so view and tap coordinates match.
         fitInsetsTypes = 0
         layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
-        title = "LibrePods head mouse"
+        title = "OpenGarden head mouse"
     }
 
     @SuppressLint("ViewConstructor")

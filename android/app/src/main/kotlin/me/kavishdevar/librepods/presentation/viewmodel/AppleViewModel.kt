@@ -28,7 +28,6 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.transformLatest
 import kotlinx.coroutines.launch
-import me.kavishdevar.librepods.billing.BillingManager
 import me.kavishdevar.librepods.core.bluetooth.aacp.types.ControlCommandIdentifier
 import me.kavishdevar.librepods.core.bluetooth.att.ATTHandle
 import me.kavishdevar.librepods.core.data.StemAction
@@ -40,7 +39,6 @@ import me.kavishdevar.librepods.core.devices.AppleDevice
 import me.kavishdevar.librepods.core.devices.AppleMetadata
 import me.kavishdevar.librepods.core.devices.AppleSettings
 import me.kavishdevar.librepods.core.devices.AppleState
-import me.kavishdevar.librepods.data.xposed.XposedRemotePrefProvider
 import me.kavishdevar.librepods.database.app.AppSettingsEntity
 import me.kavishdevar.librepods.database.app.AppStateEntity
 import me.kavishdevar.librepods.repository.AppDataRepository
@@ -72,7 +70,8 @@ class AppleViewModel(
     private val recordingRepository: RecordingRepository,
     private val heartRateRepository: HeartRateRepository
 ) : ViewModel(), DeviceViewModel {
-    val billingManager = BillingManager
+    // Everything is unlocked in OpenGarden; a field until the screens that read it are redrawn.
+    private val everythingUnlocked = MutableStateFlow(true)
 
     val events = device.events
 
@@ -110,7 +109,7 @@ class AppleViewModel(
     val uiState = combine(
         deviceDetails,
         appData,
-        billingManager.provider.isPremium,
+        everythingUnlocked,
         _heartRateRange,
         heartRateSamples
     ) { (state, settings, metadata), (appState, appSettings), isPremium, heartRateRange, heartRateSamples ->
@@ -119,10 +118,7 @@ class AppleViewModel(
             settings = settings,
             metadata = metadata,
             isPremium = isPremium,
-            vendorIdHook = XposedRemotePrefProvider.create().getBoolean(
-                "vendor_id_hook",
-                false
-            ), // TODO: make this a Flow (even if it means polling every few seconds?)
+            vendorIdHook = false,
             heartRateRange = heartRateRange,
             heartRateSamples = heartRateSamples,
             appState = appState,
@@ -135,9 +131,8 @@ class AppleViewModel(
             state = device.state.value,
             settings = device.settings.value,
             metadata = device.metadata.value,
-            isPremium = billingManager.provider.isPremium.value,
-            vendorIdHook = XposedRemotePrefProvider.create()
-                .getBoolean("vendor_id_hook", false)
+            isPremium = true,
+            vendorIdHook = false
         )
     )
 

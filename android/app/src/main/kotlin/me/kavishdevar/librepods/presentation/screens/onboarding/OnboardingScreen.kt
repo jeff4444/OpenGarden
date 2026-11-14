@@ -44,7 +44,6 @@ import me.kavishdevar.librepods.R
 import me.kavishdevar.librepods.data.app.Design
 import me.kavishdevar.librepods.data.app.DesignSystem
 import me.kavishdevar.librepods.presentation.design.LibrePodsTheme
-import me.kavishdevar.librepods.utils.XposedState
 import me.kavishdevar.librepods.utils.bypassDeviceCheck
 import me.kavishdevar.librepods.utils.isSupported
 
@@ -53,7 +52,7 @@ fun OnboardingScreen(
     onOnboardingComplete: () -> Unit,
 ) {
     val sharedPreferences = LocalContext.current.getSharedPreferences("settings", Context.MODE_PRIVATE)
-    val isSupported = isSupported(sharedPreferences) || XposedState.bluetoothScopeEnabled
+    val isSupported = isSupported(sharedPreferences)
 
     val state = rememberCarouselState(
         initialItem = 0,

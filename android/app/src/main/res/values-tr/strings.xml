@@ -179,7 +179,7 @@
     <string name="custom_camera_package">Özel Kamera uygulama kimliği</string>
     <string name="custom_camera_package_set_success">Özel kamera uygulama kimliği başarıyla ayarlandı</string>
     <string name="app_listener_service_label">Kamera dinleyicisi</string>
-    <string name="app_listener_service_description">Kamera aktif olduğunda algılamak ve AirPods\'ta kamera kontrolünü etkinleştirmek için LibrePods dinleyici servisi.</string>
+    <string name="app_listener_service_description">Kamera aktif olduğunda algılamak ve AirPods\'ta kamera kontrolünü etkinleştirmek için OpenGarden dinleyici servisi.</string>
     <string name="open_source_licenses">Açık Kaynak Lisansları</string>
     <string name="hearing_test">İşitme Testini Güncelle</string>
     <string name="update_hearing_test">İşitme Testi Sonucunu Güncelle</string>

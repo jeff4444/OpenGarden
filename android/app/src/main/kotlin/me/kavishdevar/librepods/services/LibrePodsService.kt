@@ -1744,7 +1744,7 @@ class LibrePodsService: Service() {
                 observeAppleEvents(device)
 
                 if (connectIfUp && isConnectedMethod.invoke(bluetoothDevice) as Boolean) {
-                    if (device.heldDisconnected) turnAway(device, "it was connected when LibrePods started")
+                    if (device.heldDisconnected) turnAway(device, "it was connected when OpenGarden started")
                     else {
                         Log.i(TAG, "${device.macAddress.toRedactedString()} was connected when LibrePods started, connecting")
                         device.connect()
@@ -1754,7 +1754,7 @@ class LibrePodsService: Service() {
             is PixelBudsDevice -> {
                 observePixelBuds(device)
                 if (connectIfUp && isConnectedMethod.invoke(bluetoothDevice) as Boolean) {
-                    if (device.heldDisconnected) turnAway(device, "it was connected when LibrePods started")
+                    if (device.heldDisconnected) turnAway(device, "it was connected when OpenGarden started")
                     else connectPixelBuds(device)
                 }
             }

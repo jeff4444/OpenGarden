@@ -6,8 +6,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
-import me.kavishdevar.librepods.billing.BillingManager
-import me.kavishdevar.librepods.data.xposed.XposedRemotePrefProvider
 import me.kavishdevar.librepods.database.app.AppSettingsEntity
 import me.kavishdevar.librepods.database.app.AppStateEntity
 import me.kavishdevar.librepods.repository.AppDataRepository
@@ -28,11 +26,10 @@ class AppSettingsViewModel(
     private val appDataRepository: AppDataRepository,
 ) : ViewModel() {
 
-    private val xposedRemotePref = XposedRemotePrefProvider.create()
-
-    private val vendorIdHook = MutableStateFlow(
-        xposedRemotePref.getBoolean("vendor_id_hook", false)
-    )
+    // Everything is unlocked in OpenGarden, and nothing pretends to be an Apple device.
+    // Both stay as fields until the screens that read them are redrawn.
+    private val everythingUnlocked = MutableStateFlow(true)
+    private val vendorIdHook = MutableStateFlow(false)
 
     private var _showResetDialog = MutableStateFlow(false)
 
@@ -52,7 +49,7 @@ class AppSettingsViewModel(
 
     val uiState = combine(
         appData,
-        BillingManager.provider.isPremium,
+        everythingUnlocked,
         extras,
         _showResetDialog
     ) { (state, settings), isPremium, (vendorIdHook, accessibilityService), _showResetDialog ->
@@ -70,7 +67,7 @@ class AppSettingsViewModel(
         AppUiState(
             state = appDataRepository.state.value,
             settings = appDataRepository.settings.value,
-            isPremium = BillingManager.provider.isPremium.value,
+            isPremium = true,
             vendorIdHook = vendorIdHook.value,
             accessibilityServiceAvailable = LibrePodsAccessibilityService.instance.value != null,
             showResetDialog = _showResetDialog.value
@@ -84,11 +81,6 @@ class AppSettingsViewModel(
     fun updateState(
         transform: (AppStateEntity) -> AppStateEntity
     ) = appDataRepository.updateState(transform)
-
-    fun setVendorIdHook(enabled: Boolean) {
-        xposedRemotePref.putBoolean("vendor_id_hook", enabled)
-        vendorIdHook.value = enabled
-    }
 
     fun showResetDialog() {
         _showResetDialog.value = true

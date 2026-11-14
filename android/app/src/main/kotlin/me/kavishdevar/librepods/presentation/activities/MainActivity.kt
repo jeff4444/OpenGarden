@@ -45,7 +45,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
-import com.google.android.play.core.review.ReviewManagerFactory
 import kotlinx.coroutines.flow.MutableStateFlow
 import me.kavishdevar.librepods.BuildConfig
 import me.kavishdevar.librepods.LibrePodsApplication
@@ -56,22 +55,12 @@ import me.kavishdevar.librepods.presentation.navigation.NavigationRoot
 import me.kavishdevar.librepods.presentation.utils.LocalDebugMode
 import me.kavishdevar.librepods.repository.AppDataRepository
 import me.kavishdevar.librepods.services.LibrePodsService
-import me.kavishdevar.librepods.utils.XposedState
-import kotlin.time.Duration.Companion.hours
 
 private lateinit var serviceConnection: ServiceConnection
 private lateinit var connectionStatusReceiver: BroadcastReceiver
 //lateinit var testReviewReceiver: BroadcastReceiver
 
 class MainActivity: ComponentActivity() {
-    companion object {
-        init {
-            if (XposedState.isAvailable && XposedState.bluetoothScopeEnabled) {
-                System.loadLibrary("fluoride_hooks")
-            }
-        }
-    }
-
     val appDataRepository by lazy { (application as LibrePodsApplication).appDataRepository }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -169,29 +158,6 @@ fun Main() {
     val appDataRepository: AppDataRepository = (LocalContext.current.applicationContext as LibrePodsApplication).appDataRepository
     val appState by appDataRepository.state.collectAsState()
 
-    LaunchedEffect(Unit) {
-        if (BuildConfig.PLAY_BUILD) {
-            val now = System.currentTimeMillis()
-            val firstConn = appState.firstSuccessfulConnectionTime?: 0L
-
-            val alreadyPrompted = appState.reviewPrompted
-
-            val oneDay = 24.hours.inWholeMilliseconds
-
-            if (
-                firstConn != 0L &&
-                !alreadyPrompted &&
-                (now - firstConn) > oneDay
-            ) {
-                triggerReviewFlow(context as? Activity ?: return@LaunchedEffect)
-
-                appDataRepository.updateState {
-                    it.copy(reviewPrompted = true)
-                }
-            }
-        }
-    }
-
     val onboardingComplete = appState.hasCompletedOnboarding
 
     val currentVersion = BuildConfig.VERSION_NAME.removeSuffix("-debug").removeSuffix("-play")
@@ -273,15 +239,4 @@ fun Main() {
         },
         devicesState = devicesState
     )
-}
-
-private fun triggerReviewFlow(activity: Activity) {
-    val manager = ReviewManagerFactory.create(activity)
-    val request = manager.requestReviewFlow()
-    request.addOnCompleteListener { task ->
-        if (task.isSuccessful) {
-            val reviewInfo = task.result
-            manager.launchReviewFlow(activity, reviewInfo)
-        }
-    }
 }

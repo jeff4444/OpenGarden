@@ -79,7 +79,6 @@ import me.kavishdevar.librepods.presentation.components.primitives.styledListIte
 import me.kavishdevar.librepods.presentation.components.primitives.styledToggle
 import me.kavishdevar.librepods.presentation.icons.LocalIcons
 import me.kavishdevar.librepods.presentation.viewmodel.AppSettingsViewModel
-import me.kavishdevar.librepods.utils.XposedState
 import java.util.concurrent.TimeUnit
 import kotlin.system.exitProcess
 
@@ -103,12 +102,6 @@ fun AppSettingsScreen(
 
     val backdrop = rememberLayerBackdrop()
 
-    val contactBottomSheet = remember { mutableStateOf(false) }
-    val subjectState = remember { TextFieldState() }
-    val descriptionState = remember { TextFieldState() }
-    val subjectFocusRequester = remember { FocusRequester() }
-    val descriptionFocusRequester = remember { FocusRequester() }
-
     StyledScaffold(
         title = stringResource(R.string.settings),
         navigateBack = navigateBack
@@ -123,53 +116,6 @@ fun AppSettingsScreen(
             Spacer(modifier = Modifier.height(topPadding))
 
             Spacer(modifier = Modifier.height(20.dp))
-
-            if (!state.isPremium && state.state.hasConnectedToAACP) {
-                StyledButton(
-                    onClick = navigateToPurchase,
-                    backdrop = rememberLayerBackdrop(),
-                    modifier = Modifier.fillMaxWidth(),
-                    maxScale = 0.05f,
-                    surfaceColor = MaterialTheme.colorScheme.primary
-                ) {
-                    Text(
-                        stringResource(R.string.unlock_advanced_features),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onPrimary
-                    )
-                }
-                Spacer(modifier = Modifier.height(16.dp))
-            }
-
-            if (state.state.timeUntilFOSSPremiumExpiry > 0L) {
-                Box(
-                    modifier = Modifier
-                        .background(Color(0xFF32829B), RoundedCornerShape(28.dp))
-                        .clip(RoundedCornerShape(28.dp))
-                        .clickable {
-                            val emailIntent = Intent(Intent.ACTION_SENDTO).apply {
-                                data = "mailto:".toUri()
-                                putExtra(Intent.EXTRA_EMAIL, arrayOf("billing@kavish.xyz"))
-                                putExtra(Intent.EXTRA_SUBJECT, "LibrePods Play billing error")
-                                putExtra(
-                                    Intent.EXTRA_TEXT,
-                                    "Please enter your GitHub username to restore your premium access:\n\nGitHub username: "
-                                )
-                            }
-                            context.startActivity(emailIntent)
-                        }
-                ) {
-                    Text(
-                        text = stringResource(
-                            R.string.play_foss_premium_banner, maxOf(1, TimeUnit.MILLISECONDS.toDays(state.state.timeUntilFOSSPremiumExpiry).toInt())
-                        ),
-                        modifier = Modifier
-                            .padding(16.dp),
-                        style = MaterialTheme.typography.bodyMediumEmphasized,
-                        color = Color.White
-                    )
-                }
-            }
 
             if (state.state.hasConnectedToAACP) {
                 StyledListItem(
@@ -240,24 +186,6 @@ fun AppSettingsScreen(
                 title = stringResource(R.string.advanced_options),
                 description = stringResource(R.string.do_not_change)
             ) {
-                if (XposedState.isAvailable && XposedState.bluetoothScopeEnabled) {
-                    val restartBluetoothText =
-                        stringResource(R.string.found_offset_restart_bluetooth)
-                    styledToggle(
-                        label = stringResource(R.string.act_as_an_apple_device) + " (${
-                            stringResource(
-                                R.string.requires_xposed
-                            )
-                        })",
-                        description = stringResource(R.string.act_as_an_apple_device_description),
-                        checked = state.vendorIdHook,
-                        onCheckedChange = { checked ->
-                            Toast.makeText(context, restartBluetoothText, Toast.LENGTH_SHORT).show()
-                            viewModel.setVendorIdHook(checked)
-                        }
-                    )
-                }
-
                 styledToggle(
                     label = stringResource(R.string.enable_debug_mode),
                     description = stringResource(R.string.debug_mode_description),
@@ -273,77 +201,6 @@ fun AppSettingsScreen(
                     contentText = stringResource(R.string.ble_settings),
                     orientation = StyledListItemOrientation.Vertical,
                     onClick = navigateToBleSettingsScreen
-                )
-            }
-
-            Spacer(modifier = Modifier.height(16.dp))
-
-            StyledList(title = stringResource(R.string.contact)) {
-                styledListItem(
-                    contentText =  stringResource(R.string.email),
-                    supportingText = stringResource(R.string.contact_email_supporting_text),
-                    orientation = StyledListItemOrientation.Vertical,
-                    onClick = { contactBottomSheet.value = true },
-                )
-
-                val errorOpeningDiscordInviteText = stringResource(R.string.error_opening_discord_invite)
-
-                styledListItem(
-                    contentText =  stringResource(R.string.discord),
-                    supportingText = stringResource(R.string.contact_discord_supporting_text),
-                    orientation = StyledListItemOrientation.Vertical,
-                    onClick = {
-                        try {
-                            val intent =
-                                Intent(Intent.ACTION_VIEW, "https://discord.gg/Ts4wupXcmc".toUri())
-                            context.startActivity(intent)
-                        } catch (e: Exception) {
-                            e.printStackTrace()
-                            Toast.makeText(
-                                context,
-                                errorOpeningDiscordInviteText,
-                                Toast.LENGTH_SHORT
-                            ).show()
-                        }
-                    },
-                )
-
-                val errorOpeningGitHubLink = stringResource(R.string.error_opening_github_link)
-
-                styledListItem(
-                    contentText =  stringResource(R.string.github_issues),
-                    supportingText = stringResource(R.string.contact_github_supporting_text),
-                    orientation = StyledListItemOrientation.Vertical,
-                    onClick = {
-                        try {
-                            val appVersion =
-                                Uri.encode("v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
-                            val device = Uri.encode("${Build.MANUFACTURER} ${Build.MODEL}")
-                            val androidVersion = Uri.encode("${Build.ID} (${Build.DISPLAY})")
-                            val appSource = Uri.encode(
-                                when {
-                                    BuildConfig.PLAY_BUILD -> "Play"
-                                    else -> "GitHub"
-                                }
-                            )
-                            val url = "https://github.com/kavishdevar/librepods/issues/new" +
-                                "?template=01-bug-report-android.yml" +
-                                "&app-source=$appSource" +
-                                "&app-version=$appVersion" +
-                                "&device=$device" +
-                                "&android-version=$androidVersion"
-
-                            val intent = Intent(Intent.ACTION_VIEW, url.toUri())
-                            context.startActivity(intent)
-                        } catch (e: Exception) {
-                            e.printStackTrace()
-                            Toast.makeText(
-                                context,
-                                errorOpeningGitHubLink,
-                                Toast.LENGTH_SHORT
-                            ).show()
-                        }
-                    },
                 )
             }
 
@@ -456,100 +313,4 @@ fun AppSettingsScreen(
         onDismiss = viewModel::resetDialogDismissed,
         backdrop = backdrop
     )
-
-    StyledBottomSheet(
-        visible = contactBottomSheet.value,
-        onDismiss = { contactBottomSheet.value = false },
-        backdrop = backdrop
-    ) { innerBackdrop, progress ->
-        val animatedPadding = lerp(16.dp, 2.dp, progress)
-
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = animatedPadding)
-                .padding(bottom = 16.dp),
-        ) {
-           Row(
-               modifier = Modifier
-                   .fillMaxWidth()
-                   .padding(bottom = 16.dp),
-               horizontalArrangement = Arrangement.SpaceBetween,
-               verticalAlignment = Alignment.CenterVertically
-           ) {
-               StyledIconButton(
-                   hazeInput = HazeInput.Content, // TODO: migrate to haze
-                   onClick = { contactBottomSheet.value = false }
-               ) {
-                   Icon(
-                       imageVector = LocalIcons.current.Close,
-                       contentDescription = "Close",
-                       tint = MaterialTheme.colorScheme.onBackground
-                   )
-               }
-               Text (
-                   text = stringResource(R.string.describe_your_issue),
-                   style = MaterialTheme.typography.labelLargeEmphasized,
-                   textAlign = TextAlign.Center,
-                   color = MaterialTheme.colorScheme.onBackground
-               )
-               StyledIconButton(
-                   hazeInput = HazeInput.Content, // TODO: migrate to haze
-                   surfaceColor = MaterialTheme.colorScheme.primary,
-                   enabled = subjectState.text.isNotEmpty() && descriptionState.text.isNotEmpty(),
-                   onClick = {
-                       contactBottomSheet.value = false
-                       val intent = Intent(Intent.ACTION_SENDTO).apply {
-                           data = "mailto:".toUri()
-                           putExtra(Intent.EXTRA_EMAIL, arrayOf("contact@kavish.xyz"))
-                           putExtra(Intent.EXTRA_SUBJECT, "LibrePods: ${subjectState.text}")
-                           putExtra(
-                               Intent.EXTRA_TEXT,
-                               "${descriptionState.text}" +
-                                   "\n\n----------" +
-                                   "\nPhone details:" +
-                                   "\nMANUFACTURER: ${Build.MANUFACTURER}" +
-                                   "\nMODEL: ${Build.MODEL} (${Build.PRODUCT})" +
-                                   "\nDISPLAY_VERSION: ${Build.DISPLAY}" +
-                                   "\nID: ${Build.ID} (SDK ${Build.VERSION.SDK_INT_FULL})" +
-                                   "\nXposed enabled/active: ${XposedState.isAvailable}/${XposedState.bluetoothScopeEnabled}" +
-                                   "\n\nApp details:" +
-                                   "\nVERSION: ${BuildConfig.VERSION_NAME}" +
-                                   "\nVERSION_CODE: ${BuildConfig.VERSION_CODE}" +
-                                   "\nBUILD_TYPE: ${BuildConfig.BUILD_TYPE}"
-                           )
-                       }
-                       context.startActivity(intent)
-                       subjectState.clearText()
-                       descriptionState.clearText()
-                   }
-               ) {
-                   Icon(
-                       imageVector = LocalIcons.current.Send,
-                       contentDescription = "Send",
-                       tint = if (subjectState.text.isNotEmpty() && descriptionState.text.isNotEmpty()) Color.White else Color.Gray
-                   )
-               }
-           }
-
-           Spacer(modifier = Modifier.height(8.dp))
-
-           StyledInputField(
-               inputState = subjectState,
-               focusRequester = subjectFocusRequester,
-               placeholder = stringResource(R.string.subject),
-               forceApple = true
-           )
-
-           Spacer(modifier = Modifier.height(12.dp))
-
-           StyledInputField(
-               inputState = descriptionState,
-               focusRequester = descriptionFocusRequester,
-               placeholder = stringResource(R.string.describe_your_issue),
-               singleLine = false,
-               forceApple = true
-           )
-        }
-    }
 }

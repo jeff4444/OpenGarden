@@ -14,16 +14,23 @@ Still to add as the steps below need them: the messages for the device list, cli
 hand-off channels; the join-request exchange; a `Link` that keeps one connection per pair of
 devices alive over whichever of Wi-Fi and Bluetooth is available.
 
-### 2. Design the screens
+### 2. Design the screens. Done (light mode)
 
-Before any app code: the garden screen, a device page for each kind of device, and the whole
-setup path, on phone and Mac, drawn and agreed (see DESIGN.md). Done when Jeff has seen them
-and said yes.
+The garden screen, a device page for each kind of device, and the whole setup path, on phone
+and Mac, drawn and agreed on 14 Nov 2026 (see DESIGN.md). Dark mode and the in-between states
+are still to draw, each before the screen that needs it is built.
 
-### 3. The phone app
+### 3. The phone app. In progress
 
-Bring LibrePods' app in as `android/`, distilled (see below), renamed OpenGarden, building in
-this repo's one Gradle build and using `core`. Then:
+Done: LibrePods' app is in `android/`, distilled (see below), named OpenGarden, building in this
+repo's one Gradle build with `core` on its classpath. It installs and starts as
+`dev.opengarden.dev` beside LibrePods. Its screens are still LibrePods' screens.
+
+Left for when each screen is redrawn: the `isPremium` and `navigateToPurchase` parameters that
+screens still pass around (always unlocked, and a no-op), the `vendorIdHook` field (always
+off), the billing fields in the saved app state, and strings nothing uses any more.
+
+Then:
 
 - the garden screen replaces the earbuds-only device list;
 - start or join a garden by scanning;
@@ -73,7 +80,9 @@ phone side of hand-off.
 
 **Left behind:** the old, commented-out v1 service; the `privileged` scratch module; the Xposed
 module and its native hook (they need root); the Play Store flavour, billing and the purchase
-screen (everything is unlocked); the Linux app; upstream's funding and store material.
+screen (everything is unlocked); the Play review prompt; the links that sent email, Discord
+invites and bug reports to LibrePods' developer, and that developer's privacy text; the Linux
+app; upstream's funding and store material.
 
 **From ClipBridge, kept:** the shell-user helper and how the app starts it by itself; clipboard
 reading and writing on both platforms, including images, files, and passwords staying marked as

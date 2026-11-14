@@ -6,7 +6,6 @@ import androidx.compose.ui.res.stringResource
 import me.kavishdevar.librepods.R
 import me.kavishdevar.librepods.presentation.components.primitives.StyledList
 import me.kavishdevar.librepods.presentation.components.primitives.styledListItem
-import me.kavishdevar.librepods.utils.XposedState
 
 @Composable
 fun DeviceInfoCard() {
@@ -32,26 +31,6 @@ fun DeviceInfoCard() {
         styledListItem(
             contentText = stringResource(R.string.version),
             supportingText = "${Build.ID} (${Build.VERSION.SDK_INT_FULL})",
-            enabled = false
-        )
-
-        styledListItem(
-            contentText = stringResource(R.string.xposed_available),
-            supportingText = if (XposedState.isAvailable) {
-                stringResource(R.string.yes)
-            } else {
-                stringResource(R.string.no)
-            },
-            enabled = false
-        )
-
-        styledListItem(
-            contentText = stringResource(R.string.app_enabled_in_xposed),
-            supportingText = if (XposedState.bluetoothScopeEnabled) {
-                stringResource(R.string.yes)
-            } else {
-                stringResource(R.string.no)
-            },
             enabled = false
         )
     }

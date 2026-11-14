@@ -54,7 +54,7 @@ fun SystemSpatialAudioSettings(modifier: Modifier = Modifier) {
                 !s.enabled -> "Off"
                 s.shizuku == ShizukuStatus.NOT_INSTALLED -> "Install Shizuku first"
                 s.shizuku == ShizukuStatus.NOT_RUNNING -> "Start Shizuku (open it and tap Start)"
-                s.shizuku == ShizukuStatus.NOT_ALLOWED -> "Allow LibrePods in Shizuku (below)"
+                s.shizuku == ShizukuStatus.NOT_ALLOWED -> "Allow OpenGarden in Shizuku (below)"
                 !s.airPods -> "Waiting for your AirPods to connect"
                 !s.created -> if (s.failed) "Couldn't create the head tracker; retrying" else "Creating the head tracker…"
                 !s.androidSees -> "Created; waiting for Android to pick it up"
@@ -69,7 +69,7 @@ fun SystemSpatialAudioSettings(modifier: Modifier = Modifier) {
         if (s.enabled && s.shizuku == ShizukuStatus.NOT_ALLOWED) {
             styledListItem(
                 contentText = "Allow in Shizuku",
-                supportingText = "Shizuku asks whether LibrePods may use it",
+                supportingText = "Shizuku asks whether OpenGarden may use it",
                 onClick = { SystemHeadTracker.requestPermission() },
             )
         }

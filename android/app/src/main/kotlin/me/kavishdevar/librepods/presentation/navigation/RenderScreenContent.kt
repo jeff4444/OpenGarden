@@ -17,7 +17,6 @@ import me.kavishdevar.librepods.core.devices.Device
 import me.kavishdevar.librepods.data.updates.updates
 import me.kavishdevar.librepods.presentation.screens.DeviceListScreen
 import me.kavishdevar.librepods.presentation.screens.OpenSourceLicensesScreen
-import me.kavishdevar.librepods.presentation.screens.PurchaseScreen
 import me.kavishdevar.librepods.presentation.screens.ReleaseNotesScreen
 import me.kavishdevar.librepods.presentation.screens.apple.AccessibilitySettingsScreen
 import me.kavishdevar.librepods.presentation.screens.apple.AppleSettingsRoute
@@ -56,7 +55,6 @@ import me.kavishdevar.librepods.presentation.screens.settings.proxcard.Proximity
 import me.kavishdevar.librepods.presentation.screens.settings.proxcard.ProximityCardSizeAndPositionRoute
 import me.kavishdevar.librepods.presentation.viewmodel.AppSettingsViewModel
 import me.kavishdevar.librepods.presentation.viewmodel.AppleViewModel
-import me.kavishdevar.librepods.presentation.viewmodel.PurchaseViewModel
 import me.kavishdevar.librepods.repository.AppDataRepository
 import me.kavishdevar.librepods.repository.HeartRateRepository
 import me.kavishdevar.librepods.repository.RecordingRepository
@@ -92,7 +90,8 @@ fun RenderScreenContent(
     onboardingComplete: () -> Unit
 ) {
     val navigate: (Screen) -> Unit = { target -> if (target !in backStack) backStack.add(target) } // prevents multiple clicks while transitioning
-    fun navigateToPurchase() = navigate(Screen.Purchase)
+    // Nothing to buy in OpenGarden. Screens still take this until they are redrawn.
+    fun navigateToPurchase() {}
 
     val navigateBack: (() -> Unit)? = if (backStack.size > 1) {
         {
@@ -321,14 +320,6 @@ fun RenderScreenContent(
                 viewModel = appleViewModel,
                 navigateBack = navigateBack,
                 navigateToPurchase = ::navigateToPurchase
-            )
-        }
-
-        is Screen.Purchase -> {
-            val viewModel: PurchaseViewModel = viewModel()
-            PurchaseScreen(
-                viewModel = viewModel,
-                navigateBack = navigateBack
             )
         }
 

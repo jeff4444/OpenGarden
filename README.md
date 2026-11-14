@@ -21,7 +21,7 @@ Early. The shared core exists and is tested; the apps are being moved onto it.
 | Part | State |
 |---|---|
 | `core`: garden key, device list, encrypted link, pairing codes, beacons, hand-off rules, clipboard rules | Written, 37 tests |
-| Phone app (from LibrePods) | Brought in and building as OpenGarden; still looks like LibrePods |
+| Phone app (from LibrePods) | In, trimmed and named OpenGarden; its screens are still LibrePods' until redrawn |
 | Mac app | Not started |
 | Clipboard (from ClipBridge) | Rules in `core`; the rest not moved yet |
 | Hand-off | Rules in `core`; phone and Mac sides still live in the LibrePods fork |
