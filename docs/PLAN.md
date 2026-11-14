@@ -43,8 +43,8 @@ garden surviving a reinstall, and the member leaving.
 Also on the 6a: AirPods connected to the phone show "On this phone" and their battery in the
 garden, and their row opens their full page.
 
-Not yet checked: two real phones together; scanning with a real phone's camera; what the
-earbuds' page says when a connection fails (written after the one failure seen, not seen since).
+Not yet checked: two real phones together; what the earbuds' page says when a connection fails
+(written after the one failure seen, not seen since).
 
 Still LibrePods' screens: an earbuds' own page and everything under it, and settings.
 
@@ -56,8 +56,8 @@ Then:
 
 - two real phones in one garden, each showing the other and the other's earbuds (the test this
   step is done by);
-- earbuds' live state (where they are, battery) shared between members, not only shown on the
-  phone that has them;
+- earbuds' live state (battery) shared between members, not only shown on the phone that has
+  them (who holds them and whether they are playing already is, through hand-off);
 - the earbuds page redrawn to the agreed design.
 
 ### 4. The Mac app. In progress
@@ -82,39 +82,53 @@ given to the garden, which members pass on (channel 5), so a phone shows a Mac a
 
 Still to do: a slim, properly packaged app (see Open questions).
 
-### 5. Hand-off on the core. In progress
+### 5. Hand-off on the core. Written; to be checked with real AirPods
 
-Done: the rules and their timing are one class in `core`, `HandoffEngine`, with 13 tests: it
-waits out short sounds, keeps the speakers quiet meanwhile, says "taking" before interrupting,
-gives way to a device that says so, backs off after being overruled, and follows the device in
-use. What a device says about the earbuds goes over the garden link (channel 3) and as a beacon
-made from the garden's key. With more than two devices nothing changes: whoever holds the
-earbuds says how busy it is and each of the others decides for itself; between two Macs macOS
-moves AirPods itself, so a Mac leaves another Mac's AirPods alone.
+The rules and their timing are one class in `core`, `HandoffEngine`, with 14 tests: it waits out
+short sounds, keeps the speakers quiet meanwhile, says "taking" before interrupting, gives way
+to a device that says so, backs off after being overruled or after a take that didn't bring
+them, and follows the device in use. What a device says about the earbuds goes over the garden
+link (channel 3) and as a beacon made from the garden's key. With more than two devices nothing
+changes: whoever holds the earbuds says how busy it is and each of the others decides for
+itself; between two Macs macOS moves AirPods itself, so a Mac leaves another Mac's AirPods alone.
 
-Done on the Mac: the native layer sees and does (connect, release, read the AirPods'
-broadcasts, mute, pause), `MacHandoff` feeds the engine. Not yet run against real AirPods from
-the installed app: that needs the person to allow Bluetooth once.
+On the Mac the native layer sees and does (connect, release, read the AirPods' broadcasts, mute,
+pause) and `MacHandoff` feeds the engine. On the phone `PhoneHandoff` feeds the same engine and
+the earbuds service keeps only the doing; its own rules, the old beacon and the six-way
+connection settings are gone, and the phone's choices are the Mac's three.
 
-To do on the phone: feed the same engine from the earbuds service and take out the service's own
-rules. Then measure against 14 Nov 2026 (Mac takes in about 1.3 s, phone in about 2.1 s).
+Not yet done, because it needs a person: running it with AirPods in someone's ears, on a Mac
+where OpenGarden has been allowed Bluetooth, and measuring against 14 Nov 2026 (the Mac took
+them in about 1.3 s, the phone in about 2.1 s). See SWITCHING.md.
 
-### 6. The helper, and the clipboard. In progress
+### 6. The helper, and the clipboard. Done on the emulator; to be set up on the real phones
 
-Done: the clipboard's messages and rules in `core` (`ClipboardSync`, channel 2, tested with three
-members: the device that copies sends to every member that is awake, a sleeping phone catches up
-when it wakes, the newest copy wins everywhere). Done on the Mac and checked with the real app and
-two test members: text both ways, an image onto the Mac's pasteboard, a file copied in Finder
-arriving byte for byte, and catching up after a restart. Two Macs: what the garden puts on a
-Mac's pasteboard is kept from Apple's own clipboard sharing, and what Apple's sharing brought
-from another Mac is left alone, so nothing is sent twice.
+The clipboard's messages and rules are in `core` (`ClipboardSync`, channel 2). On the Mac the
+native layer reads and writes the pasteboard. On the phone ClipBridge's shell-user helper is
+OpenGarden's helper (`dev.opengarden.helper`), started through the phone's own Wireless
+debugging from the designed setup step, and spoken to over an encrypted local link.
 
-In progress on the phone: ClipBridge's shell-user helper and on-device debugging setup, as
-OpenGarden's helper, inside the designed setup path. Done when ClipBridge's 15 end-to-end checks
-(`tools/clipboard-e2e.sh`) pass against OpenGarden.
+Checked on 14 Nov 2026 with the Mac app and the phone app on an emulator (Android 17):
 
-Then move the virtual head tracker (system-wide spatial audio) from Shizuku to the helper, and
-remove Shizuku.
+- ClipBridge's 15 end-to-end checks (`tools/clipboard-e2e.sh`) all pass: text, rich text, images
+  small and large, a TIFF arriving as PNG, one file and two, a password staying marked
+  sensitive, a transient copy not shared, each way, and nothing echoing.
+- Three devices in one garden: a copy on any one reaches the other two, once each, including a
+  device the copying one isn't linked to.
+- The setup step itself: Wireless debugging on, the pairing code typed into OpenGarden's
+  notification, and the helper started and connected about four seconds later. After an app
+  update the helper restarted itself from the new app file.
+- With sharing switched off, a copy is not read at all.
+
+Two Macs: what the garden puts on a Mac's pasteboard is kept from Apple's own clipboard sharing,
+and what Apple's sharing brought from another Mac is left alone, so nothing is sent twice.
+
+The virtual head tracker (system-wide spatial audio) is held by the helper now, and Shizuku is
+gone from the app. Checked on the emulator that the helper makes and removes it and takes poses;
+not yet with AirPods on a real phone.
+
+Not yet done, because it needs a person: the setup step on the real phones (Wireless debugging
+is theirs to switch on), and the release build's shrunk helper running on a phone.
 
 ### 7. Bluetooth when there's no Wi-Fi
 

@@ -184,6 +184,29 @@ UUID = first 16 bytes of HMAC-SHA256(beacon key, device id + "/" + earbuds id + 
 States: `BUSY`, `IDLE`, `AWAY`, said by the device that has the earbuds, and `TAKING`, said by a
 device about to take them from one that is playing.
 
+## The phone and its helper
+
+Not between devices: between the phone app and the small program that runs beside it as the
+shell user, because only the shell may read the clipboard in the background and make a head
+tracker. The helper listens on 127.0.0.1:47826 and every connection is a `SecureChannel` keyed
+by a 32-byte token only the app and the helper hold (the app writes it into the helper's
+private folder when it starts it); anything else that connects is dropped at the handshake.
+
+| Channel | Carries |
+|---|---|
+| 1 | JSON messages, each with a type `t` |
+| 2 | The bytes of a copy's items, in order, between its header and its `end` |
+| 3 | Head poses: seven 32-bit numbers |
+
+From the helper: `hello {version, apk, pid, awake}` once; `awake {on}` when the screen turns on
+or off; `copied {id, sensitive, items}`, the bytes, `end {id}` (or `cancel {id}` when a newer
+copy overtakes it); `wrote {id, ok}`; `head.started {ok}`; `head.host {state}`.
+From the app: `share {on}` (until it says yes, the helper reads nothing that is copied);
+`write {id, sensitive, items}`, the bytes, `end {id}`; `head.start {mac}`; `head.stop`.
+
+A helper started from an older copy of the app notices the app file has moved and starts again
+from the new one. The head tracker goes when the app's connection does.
+
 ## Finding each other
 
 - Wi-Fi (written, on the phone): each member listens on a TCP port (47830 if it is free) and

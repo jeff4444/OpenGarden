@@ -74,3 +74,25 @@ ClipBridge (`~/Documents/projects/clipbridge`) and the hand-off work in the Libr
 - When the Mac yields to a phone's "taking", it then treats the loss as unexpected and mutes.
 - The Mac never says "taking" and the phone never listens for it; with several devices both must.
 - An idle host: the Mac waits 0.15 or 1.5 s before taking; the phone takes at once.
+
+## Found while moving the phone side over (14 Nov 2026)
+
+- **macOS ends a process that touches Bluetooth without the words that ask for it.** Run outside
+  the app bundle (as tests do), the Mac's native layer was stopped the moment hand-off asked
+  about the AirPods, and the clipboard and Bonjour went with it, silently. Bluetooth has a native
+  process to itself now (`radio` in `mac/.../Main.kt`); whatever happens to it, the rest carries on.
+- **Android allows no network on the main thread, not even to 127.0.0.1.** A switch flipped on a
+  screen that sends one line to the helper fails without a sound if it sends from there.
+- **Developer options are off on every new phone.** "Open Developer options" opened nothing on
+  one. The setup step now says so first and opens About phone.
+- **The earbuds scanner compared two clocks** (wall time when a broadcast was heard, time since
+  boot when asking how old it was), so a broadcast heard once counted as fresh for ever. Hand-off
+  decides on that freshness; fixed in `BLEManager`.
+- **A take that fails must not be retried at once.** A phone holds the song while it takes the
+  earbuds; trying again every time the song resumes would pause it over and over. The engine
+  waits a minute unless the person asks.
+- **A device that has just joined is offered things before it knows who is in the garden.**
+  Pictures offered in that moment were dropped as "for a device I don't know"; a feature now
+  hears when the device list changes and asks again.
+- **Shizuku is not needed.** The helper is the shell already, so it holds the virtual head
+  tracker; one one-time step covers the clipboard and spatial audio.

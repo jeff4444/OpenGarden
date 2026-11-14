@@ -16,16 +16,20 @@ your devices hold.
 
 ## Status
 
-Early. The shared core exists and is tested, and the phone app starts, joins and shows a garden. The features (hand-off, the shared clipboard) are being moved onto it.
+The features of both older projects are in, on one shared core, and checked as far as they can
+be without a person's hands: on the Mac itself and on a phone emulator. What is left is
+switching the real devices over, which has steps only their owner can do
+([docs/SWITCHING.md](docs/SWITCHING.md)), and checking hand-off with AirPods in someone's ears.
 
 | Part | State |
 |---|---|
-| `core`: garden key, device list, encrypted link, pairing codes and joining, the Wi-Fi node, beacons, hand-off rules, clipboard rules | Written, 56 tests |
-| `ui`: the screens both apps share (garden, device page, add a device, setup) | Written to the agreed design; used by the phone app |
+| `core`: garden key, device list, encrypted link, pairing codes and joining, the Wi-Fi node, beacons, the hand-off engine, the shared clipboard, pictures of devices | Written, 84 tests |
+| `ui`: the screens both apps share (garden, device page, add a device, setup) | Written to the agreed design; used by both apps |
 | Phone app (from LibrePods) | Starts or joins a garden, shows every device, links over Wi-Fi. Earbuds pages and settings are still LibrePods' screens |
-| Mac app | Runs: joins by showing a code, shows the garden, links over Wi-Fi. No hand-off or clipboard yet |
-| Clipboard (from ClipBridge) | Rules in `core`; the rest not moved yet |
-| Hand-off | Rules in `core`; phone and Mac sides still live in the LibrePods fork |
+| Mac app | Joins by showing a code, shows the garden, menu-bar panel, start at login |
+| Clipboard (from ClipBridge) | On both. ClipBridge's 15 end-to-end checks pass between the Mac app and the phone app (emulator); three devices checked too |
+| Hand-off | One engine in `core`, run by both apps. Not yet run with real AirPods on the new code |
+| System-wide spatial audio | The head tracker is held by OpenGarden's own helper; Shizuku is no longer needed |
 
 The order of work is in [docs/PLAN.md](docs/PLAN.md).
 
@@ -43,10 +47,13 @@ ui/        The screens both apps share, in Compose, with no platform code either
 android/   The phone app: app/ and the earbuds code it is built on, earbuds/ (from LibrePods).
 mac/       The Mac app: Kotlin and Compose, sharing core and the screens in ui/.
 tools/     peer/: a garden member in a terminal, for testing the apps against.
+           clipboard-e2e.sh: the end-to-end clipboard checks.
 docs/      ARCHITECTURE.md  how the pieces fit
            PROTOCOL.md      what devices say to each other
            DESIGN.md        how it should look and feel
            PLAN.md          the order of work, and what comes from where
+           SWITCHING.md     moving a device over from ClipBridge and LibrePods
+           PORTING.md       what was learned bringing the two projects in
 ```
 
 ## Build and test
