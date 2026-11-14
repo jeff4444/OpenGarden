@@ -21,7 +21,14 @@ package dev.opengarden.mac
 import dev.opengarden.core.DeviceKind
 import dev.opengarden.core.DeviceRecord
 import dev.opengarden.core.Member
+import kotlinx.serialization.json.int
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonObject
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
 /**
@@ -30,6 +37,7 @@ import java.util.concurrent.TimeUnit
  * tools; the native layer (Swift) takes these over as it grows.
  */
 class MacPlatform(
+    private val native: Native?,
     override val folder: File = File(System.getProperty("opengarden.folder") ?: (System.getProperty("user.home") + "/Library/Application Support/OpenGarden")),
 ) : Member.Platform {
 
@@ -55,13 +63,45 @@ class MacPlatform(
     )
 
     /**
-     * Announces this Mac as a member with the system's own Bonjour tool, which phones in the
-     * garden hear and connect to. Listening for other members (other Macs) comes with the native
-     * layer; a phone finds a Mac, so a phone and a Mac always link.
+     * Announces this Mac on the network and listens for the garden's other members, through the
+     * native layer's Bonjour. Without the native layer it can only announce (with the system's
+     * own tool), which is enough for phones to find it but not for two Macs to find each other.
      */
     override fun discover(gardenId: String, selfId: String, port: Int, found: (String, List<String>, Int) -> Unit): Member.Discovery {
+        val name = "OpenGarden-" + selfId.take(12)
+        val native = native ?: return announceOnly(name, gardenId, selfId, port)
+        val known = ConcurrentHashMap<String, Pair<List<String>, Int>>()
+        native.on("bonjour.found") { message ->
+            val txt = message["txt"]?.jsonObject ?: return@on
+            val device = txt["d"]?.jsonPrimitive?.content ?: return@on
+            // Other gardens on the same network announce themselves the same way.
+            if (txt["g"]?.jsonPrimitive?.content != gardenId || device == selfId) return@on
+            val hosts = message["hosts"]!!.jsonArray.map { it.jsonPrimitive.content }
+            val at = message["port"]!!.jsonPrimitive.int
+            known[device] = hosts to at
+            found(device, hosts, at)
+        }
+        native.ask("bonjour.announce") {
+            put("name", name)
+            put("type", SERVICE)
+            put("port", port)
+            putJsonObject("txt") {
+                put("g", gardenId)
+                put("d", selfId)
+            }
+        }
+        native.ask("bonjour.browse") { put("type", SERVICE) }
+        return object : Member.Discovery {
+            override fun known(): Map<String, Pair<List<String>, Int>> = known.toMap()
+            override fun close() {
+                native.tell("bonjour.stop")
+            }
+        }
+    }
+
+    private fun announceOnly(name: String, gardenId: String, selfId: String, port: Int): Member.Discovery {
         val announcing = runCatching {
-            ProcessBuilder("dns-sd", "-R", "OpenGarden-" + selfId.take(12), "_opengarden._tcp", "local", port.toString(), "g=$gardenId", "d=$selfId")
+            ProcessBuilder("dns-sd", "-R", name, SERVICE, "local", port.toString(), "g=$gardenId", "d=$selfId")
                 .redirectErrorStream(true)
                 .redirectOutput(ProcessBuilder.Redirect.DISCARD)
                 .start()
@@ -102,6 +142,8 @@ class MacPlatform(
     }
 
     private companion object {
+        const val SERVICE = "_opengarden._tcp"
+
         /** Runs one of macOS's own tools and returns what it printed, or null if it failed. */
         fun ask(vararg command: String): String? = runCatching {
             val process = ProcessBuilder(*command).redirectErrorStream(true).start()

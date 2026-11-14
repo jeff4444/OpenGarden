@@ -22,42 +22,46 @@ import com.google.zxing.BinaryBitmap
 import com.google.zxing.LuminanceSource
 import com.google.zxing.common.HybridBinarizer
 import com.google.zxing.qrcode.QRCodeReader
+import dev.opengarden.core.Clipboard
+import dev.opengarden.core.ClipboardSync
 import dev.opengarden.core.DeviceKind
 import dev.opengarden.core.DeviceRecord
-import dev.opengarden.core.Garden
 import dev.opengarden.core.Invite
-import dev.opengarden.core.Join
 import dev.opengarden.core.JoinRequest
-import dev.opengarden.core.Node
+import dev.opengarden.core.Member
 import dev.opengarden.core.Qr
-import dev.opengarden.core.Registry
 import java.awt.image.BufferedImage
 import java.io.File
-import java.net.Inet4Address
-import java.net.NetworkInterface
+import java.nio.file.Files
+import java.security.MessageDigest
 import javax.imageio.ImageIO
 import kotlin.system.exitProcess
 
-private const val USAGE = """A garden member in a terminal, for testing.
+private const val USAGE = """A garden member in a terminal, for testing. It is the same Member the apps run.
 
-  start   --qr FILE                         Start a garden and show the code a phone scans to
-                                            join it (written to FILE as a picture).
+  start   [--qr FILE]                       Start a garden and show the code a phone scans to join
+                                            it (also written to FILE as a picture).
   join    --code TEXT | --screenshot FILE   Join the garden whose code this is, as a new device.
-  request --qr FILE                         Show a code as a new Mac would (written to FILE as a
-                                            picture) and wait for a member to scan it.
-  resume                                    Open the garden saved by an earlier run.
+  request [--qr FILE]                       Show a code as a new Mac would and wait to be let in.
+  resume                                    Open the garden kept in --folder by an earlier run.
 
 Options:
-  --state FILE     Where to keep this member's garden between runs (default: none, start fresh).
+  --folder DIR     Where this member keeps its garden (default: a new folder, deleted at the end).
   --name NAME      What to call this device (default "Test Mac").
   --kind MAC|PHONE What kind of device to say it is (default MAC).
-  --to HOST:PORT   Connect here instead of to the address in the code (for an emulator behind
-                   'adb forward').
-  --for SECONDS    How long to stay linked before stopping (default 30).
-  --admit CODE     Let in the device that shows this code (a Mac waiting to join), as a phone
-                   that scanned it would.
+  --to HOST:PORT   Where to reach a member, instead of the address in a code or finding it (for an
+                   emulator behind 'adb forward').
+  --for SECONDS    How long to stay before stopping (default 30).
+  --admit CODE     Let in the device that shows this code, as a phone that scanned it would.
   --remove NAME    Once linked, take the device with this name out of the garden.
   --leave          Before stopping, take this device out of the garden.
+  --copy TEXT      Once linked, copy this text, as if on this device's clipboard.
+  --copy-file FILE Once linked, copy this file (a .png or .jpg counts as an image).
+  --invite         Print a code another device can join with.
+  --asleep         Say this device is asleep (a phone with its screen off) until --wake-after.
+  --wake-after S   Wake after this many seconds.
+
+Whatever other members copy is printed as it arrives: its kind, size and a short hash.
 """
 
 fun main(args: Array<String>) {
@@ -67,102 +71,155 @@ fun main(args: Array<String>) {
     while (i < args.size) {
         val name = args[i]
         if (!name.startsWith("--")) fail("didn't expect '$name'\n\n$USAGE")
-        if (name == "--leave") { options[name] = "yes"; i += 1 } else { options[name] = args.getOrNull(i + 1) ?: fail("$name needs a value"); i += 2 }
+        if (name == "--leave" || name == "--asleep" || name == "--invite") { options[name] = "yes"; i += 1 } else { options[name] = args.getOrNull(i + 1) ?: fail("$name needs a value"); i += 2 }
     }
-    val state = options["--state"]?.let(::File)
-    val self = DeviceRecord(
-        id = Registry.newDeviceId(),
-        kind = DeviceKind.valueOf(options["--kind"] ?: "MAC"),
-        name = options["--name"] ?: "Test Mac",
-        model = "Test",
-        system = System.getProperty("os.name") + " " + System.getProperty("os.version"),
-        details = mapOf("joined" to System.currentTimeMillis().toString()),
-    )
+    val temporary = options["--folder"] == null
+    val folder = options["--folder"]?.let(::File) ?: Files.createTempDirectory("peer").toFile()
     val to = options["--to"]?.let { listOf(it.substringBeforeLast(':')) to it.substringAfterLast(':').toInt() }
 
-    var member: Pair<List<String>, Int>? = null
-    val garden: Garden = when (args[0]) {
-        "start" -> Garden.start(self)
+    val platform = object : Member.Platform, ClipboardSync.Local {
+        override val folder = folder
+        override val clips = File(folder, "clips")
+
+        override fun describe(id: String, joined: Long) = DeviceRecord(
+            id = id,
+            kind = DeviceKind.valueOf(options["--kind"] ?: "MAC"),
+            name = options["--name"] ?: "Test Mac",
+            model = "Test",
+            system = "test",
+            details = mapOf("joined" to joined.toString()),
+        )
+
+        // It announces itself the way the apps do (with macOS's own tool), so they find it; it
+        // doesn't look for them. With --to it reaches a member at that address instead.
+        override fun discover(gardenId: String, selfId: String, port: Int, found: (String, List<String>, Int) -> Unit): Member.Discovery? {
+            val where = to ?: run {
+                val announcing = runCatching {
+                    ProcessBuilder("dns-sd", "-R", "OpenGarden-" + selfId.take(12), "_opengarden._tcp", "local", port.toString(), "g=$gardenId", "d=$selfId")
+                        .redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD).start()
+                }.getOrNull()
+                Runtime.getRuntime().addShutdownHook(Thread { announcing?.destroy() })
+                return object : Member.Discovery {
+                    override fun known() = emptyMap<String, Pair<List<String>, Int>>()
+                    override fun close() { announcing?.destroy() }
+                }
+            }
+            found("somewhere", where.first, where.second)
+            return object : Member.Discovery {
+                override fun known() = mapOf("somewhere" to where)
+                override fun close() {}
+            }
+        }
+
+        override fun write(clip: Clipboard.Clip, files: List<File>): Boolean {
+            clip.items.forEachIndexed { index, item ->
+                val hash = MessageDigest.getInstance("SHA-256").digest(files[index].readBytes()).joinToString("") { "%02x".format(it) }.take(16)
+                val shown = if (item.kind == Clipboard.Kind.TEXT && !clip.sensitive) " \"" + files[index].readText().take(60) + "\"" else ""
+                println("Clipboard: ${item.kind} ${item.mime} ${item.name} ${files[index].length()} bytes sha16=$hash${if (clip.sensitive) " SENSITIVE" else ""}$shown")
+            }
+            return true
+        }
+    }
+
+    var member: Member? = null
+    fun list(state: Member.State) = state.devices.joinToString("\n") { "    ${it.kind.name.padEnd(8)} ${it.name}${if (it.id == state.selfId) "  (this device)" else ""}" }
+    var before = Member.State()
+    member = Member(platform) { state ->
+        val names = { id: String -> state.devices.firstOrNull { it.id == id }?.name ?: id.take(8) }
+        if (state.linked != before.linked) println("Linked to: ${state.linked.map(names).ifEmpty { listOf("nobody") }.joinToString()}")
+        if (state.devices.map { it.id to it.name } != before.devices.map { it.id to it.name }) println("Devices:\n${list(state)}")
+        if (before.inGarden == true && state.inGarden == false) println("This device is no longer in the garden.")
+        before = state
+    }
+    val clipboard = ClipboardSync(member, platform).also(member::add)
+    clipboard.onShared = { if (it.from == null) println("Copied here and shared.") }
+    if (options["--asleep"] != null) clipboard.awake = false
+
+    fun waitFor(what: String, seconds: Int = 10, check: () -> Boolean) {
+        val until = System.currentTimeMillis() + seconds * 1000
+        while (!check()) {
+            if (System.currentTimeMillis() > until) fail("gave up waiting for $what")
+            Thread.sleep(50)
+        }
+    }
+    waitFor("the saved garden to be read") { member.state.inGarden != null }
+
+    when (args[0]) {
+        "start" -> {
+            member.start()
+            val code = member.invite() ?: fail("this device has no address to put in a code")
+            options["--qr"]?.let { draw(Qr.encode(code), File(it)) }
+            println("Invite (${code.length} characters)${options["--qr"]?.let { ", drawn in $it" } ?: ""}:\n$code")
+        }
         "join" -> {
             val text = options["--code"] ?: options["--screenshot"]?.let { readCode(File(it)) } ?: fail("join needs --code or --screenshot")
             val invite = Invite.decode(text) ?: fail("that isn't an invite: $text")
             println("Read an invite from ${invite.fromName} at ${invite.hosts}:${invite.port} (${text.length} characters).")
-            member = invite.hosts to invite.port
-            Garden.join(invite, self)
+            member.join(if (to != null) invite.copy(hosts = to.first, port = to.second) else invite)
         }
         "request" -> {
-            val waiting = Join.wait(self, addresses())
-            val code = waiting.request.encode()
+            val code = member.request()
             options["--qr"]?.let { draw(Qr.encode(code), File(it)) }
             println("Waiting to be let in. Code (${code.length} characters)${options["--qr"]?.let { ", drawn in $it" } ?: ""}:\n$code")
-            val joined = waiting.await()
-            println("Let in by a member at ${joined.memberHost}:${joined.memberPort}.")
-            member = listOf(joined.memberHost) to joined.memberPort
-            joined.garden
+            waitFor("a member to scan the code", seconds = 600) { member.state.inGarden == true }
+            println("Let in.")
         }
-        "resume" -> Garden.load(state?.takeIf { it.exists() }?.readText() ?: fail("resume needs --state with a saved garden")) ?: fail("couldn't read the saved garden")
+        "resume" -> if (member.state.inGarden != true) fail("there is no garden in $folder")
         else -> fail(USAGE)
     }
-    state?.writeText(garden.save())
+    println("In the garden as ${member.state.self?.name}.")
 
-    val names = { id: String -> garden.registry.find(id)?.name ?: id.take(8) }
-    fun list() = garden.registry.devices().joinToString("\n") { "    ${it.kind.name.padEnd(8)} ${it.name}${if (it.id == garden.selfId) "  (this device)" else ""}" }
-    val node = Node(garden, object : Node.Events {
-        override fun linksChanged(linked: Set<String>) = println("Linked to: ${linked.map(names).ifEmpty { listOf("nobody") }.joinToString()}")
-        override fun devicesChanged(changed: List<DeviceRecord>) {
-            state?.writeText(garden.save())
-            println("The device list changed (${changed.joinToString { it.name + if (it.removed) " removed" else "" }}):\n${list()}")
-            if (garden.registry.removed(garden.selfId)) {
-                println("This device was removed from the garden.")
-                state?.delete()
-                exitProcess(0)
-            }
-        }
-    })
-    node.start()
-    println("In garden ${garden.key.id} as ${self.name.takeIf { args[0] != "resume" } ?: garden.self?.name}, listening on port ${node.port}.\n${list()}")
-
-    if (args[0] == "start") {
-        val code = Invite.create(garden.key, garden.self!!, addresses(), node.port).encode()
-        options["--qr"]?.let { draw(Qr.encode(code), File(it)) }
-        println("Invite (${code.length} characters)${options["--qr"]?.let { ", drawn in $it" } ?: ""}:\n$code")
-    }
-
-    (to ?: member)?.let { (hosts, port) ->
-        println(if (node.connect(hosts, port)) "Connected." else "Couldn't connect to $hosts:$port.")
-    }
+    if (options["--invite"] != null) println("Invite: " + (member.invite() ?: "none: no address"))
 
     options["--admit"]?.let { code ->
         val request = JoinRequest.decode(code) ?: fail("that isn't a join request: $code")
-        val record = Join.admit(request, garden, node.port)
-        node.announce(listOf(record))
-        state?.writeText(garden.save())
-        println("Let ${record.name} in.")
+        println("Let ${member.admit(request).name} in.")
     }
 
-    val seconds = options["--for"]?.toLong() ?: 30
-    val until = System.currentTimeMillis() + seconds * 1000
+    val started = System.currentTimeMillis()
+    val until = started + (options["--for"]?.toLong() ?: 30) * 1000
     var removed = options["--remove"] == null
-    while (System.currentTimeMillis() < until) {
-        Thread.sleep(500)
-        if (!removed) {
-            val target = garden.registry.devices().firstOrNull { it.name == options["--remove"] }
-            if (target != null && node.linked().isNotEmpty()) {
-                node.announce(listOf(garden.registry.remove(target.id)!!))
-                println("Removed ${target.name}.")
+    var copied = options["--copy"] == null && options["--copy-file"] == null
+    var woken = options["--wake-after"] == null
+    while (System.currentTimeMillis() < until && member.state.inGarden == true) {
+        Thread.sleep(200)
+        val linked = member.state.linked.isNotEmpty()
+        if (!woken && System.currentTimeMillis() - started > options["--wake-after"]!!.toLong() * 1000) {
+            clipboard.awake = true
+            println("Woke.")
+            woken = true
+        }
+        if (!removed && linked) {
+            member.state.devices.firstOrNull { it.name == options["--remove"] }?.let {
+                member.remove(it.id)
+                println("Removed ${it.name}.")
                 removed = true
             }
         }
+        if (!copied && linked && System.currentTimeMillis() - started > 2_000) {
+            copied = true
+            File(platform.clips, "copied").let { out ->
+                platform.clips.mkdirs()
+                val file = options["--copy-file"]?.let(::File)
+                val item = if (file != null) {
+                    file.copyTo(out, overwrite = true)
+                    val mime = when (file.extension.lowercase()) { "png" -> "image/png"; "jpg", "jpeg" -> "image/jpeg"; "txt" -> "text/plain"; else -> "application/octet-stream" }
+                    Clipboard.Item(Clipboard.Kind.FILE, mime, file.name)
+                } else {
+                    out.writeText(options["--copy"]!!)
+                    Clipboard.Item(Clipboard.Kind.TEXT, "text/plain")
+                }
+                clipboard.copied(listOf(item), listOf(out), sensitive = false)
+            }
+        }
     }
-    if (options["--leave"] != null) {
-        garden.registry.remove(garden.selfId)?.let { node.announce(listOf(it)) }
-        Thread.sleep(500)
-        state?.delete()
+    if (options["--leave"] != null && member.state.inGarden == true) {
+        member.leave()
         println("Left the garden.")
-    } else {
-        state?.writeText(garden.save())
     }
-    node.close()
+    member.close()
+    if (temporary) folder.deleteRecursively()
+    exitProcess(0)
 }
 
 private fun fail(message: String): Nothing {
@@ -201,9 +258,3 @@ private fun draw(qr: Qr, file: File) {
     }
     ImageIO.write(image, "png", file)
 }
-
-private fun addresses(): List<String> = NetworkInterface.getNetworkInterfaces().toList()
-    .filter { it.isUp && !it.isLoopback }
-    .flatMap { it.inetAddresses.toList() }
-    .filter { it is Inet4Address && it.isSiteLocalAddress }
-    .mapNotNull { it.hostAddress }

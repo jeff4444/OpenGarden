@@ -12,6 +12,7 @@ export JAVA_HOME
 [ -x "$JAVA_HOME/bin/java" ] || { echo "No Java runtime at $JAVA_HOME. Set JAVA_HOME to one." >&2; exit 1; }
 
 ./gradlew -q :mac:bundleJars :mac:snapshots 2>&1 | grep -v "^WARNING\|^drew " || true
+sh mac/native/build.sh
 value() { sed -n "s/^$1=//p" version.properties; }
 version="$(value major).$(value minor).$(value patch)"
 
@@ -23,6 +24,7 @@ app="$work/OpenGarden.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$app/Contents/app"
 cp mac/build/bundle/app/*.jar "$app/Contents/app/"
 cp -R "$JAVA_HOME" "$app/Contents/runtime"
+cp mac/build/native/opengarden-native "$app/Contents/MacOS/opengarden-native"
 
 # The icon in every size macOS asks for, from the one the app draws of itself.
 set="$work/OpenGarden.iconset"
@@ -62,6 +64,7 @@ exec "$here/runtime/bin/java" \
     -Xdock:name=OpenGarden "-Xdock:icon=$here/Resources/OpenGarden.icns" \
     -Dapple.awt.application.appearance=system \
     --enable-native-access=ALL-UNNAMED \
+    "-Dopengarden.native=$here/MacOS/opengarden-native" \
     $OPENGARDEN_JVM_ARGS \
     -cp "$here/app/*" dev.opengarden.mac.MainKt "$@"
 LAUNCH

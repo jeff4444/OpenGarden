@@ -27,6 +27,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -42,11 +43,13 @@ import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.WindowPosition
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
+import dev.opengarden.core.ClipboardSync
 import dev.opengarden.core.DeviceKind
 import dev.opengarden.core.Member
 import dev.opengarden.core.Qr
 import dev.opengarden.ui.ConfirmSheet
 import dev.opengarden.ui.LocalLook
+import dev.opengarden.ui.Wording
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -61,12 +64,24 @@ private val debug = System.getProperty("opengarden.debug") == "true"
 fun main() {
     // Lets the black mark in the menu bar turn white on a dark menu bar, like the system's own.
     System.setProperty("apple.awt.enableTemplateImages", "true")
-    val platform = MacPlatform()
+    // What only Apple's frameworks can do. Without it the garden still works; the features that need it don't.
+    val native = Native.start()
+    val platform = MacPlatform(native)
     val ownPicture: Painter? = runCatching { platform.picture()?.let(::trimmed) }.getOrNull()
+
+    val settings = MacSettings(platform.folder)
 
     application {
         var state by remember { mutableStateOf(Member.State()) }
         val member = remember { Member(platform) { state = it } }
+        var lastShared by remember { mutableStateOf<ClipboardSync.Shared?>(null) }
+        var sharing by remember { mutableStateOf(settings.clipboard) }
+        val clipboard = remember {
+            native?.let { MacClipboard(it, member, platform.folder) }?.also { board ->
+                board.sync.enabled = settings.clipboard
+                board.sync.onShared = { lastShared = it }
+            }
+        }
         var shown by remember { mutableStateOf(true) }
 
         // Closing the window leaves OpenGarden in the menu bar, still linked to the garden.
@@ -117,7 +132,16 @@ fun main() {
                     when (state.inGarden) {
                         null -> Box(Modifier.fillMaxSize().background(LocalLook.current.colors.ground))
                         false -> Joining(member)
-                        true -> InGarden(member, state)
+                        true -> InGarden(
+                            member,
+                            state,
+                            clipboard = clipboard?.let { ClipboardNow(sharing, lastShared) },
+                            onClipboard = { on ->
+                                sharing = on
+                                settings.clipboard = on
+                                clipboard?.sync?.enabled = on
+                            },
+                        )
                     }
                 }
             }
@@ -175,9 +199,20 @@ private fun Joining(member: Member) {
     )
 }
 
+/** What the app knows of the shared clipboard at this moment. */
+private class ClipboardNow(val on: Boolean, val last: ClipboardSync.Shared?)
+
 @Composable
-private fun InGarden(member: Member, state: Member.State) {
+private fun InGarden(member: Member, state: Member.State, clipboard: ClipboardNow?, onClipboard: (Boolean) -> Unit) {
     val scope = rememberCoroutineScope()
+    // "2 minutes ago" has to keep up with the clock.
+    val now by produceState(System.currentTimeMillis()) {
+        while (true) {
+            delay(20_000)
+            value = System.currentTimeMillis()
+        }
+    }
+    fun name(id: String) = state.devices.firstOrNull { it.id == id }?.name
     var place by remember { mutableStateOf<Place>(Place.Garden) }
     var removing by remember { mutableStateOf<String?>(null) }
 
@@ -210,6 +245,14 @@ private fun InGarden(member: Member, state: Member.State) {
             joined = joined,
         ),
         onRemove = { removing = it },
+        clipboard = clipboard?.let { board ->
+            MacClipboardView(
+                on = board.on,
+                with = Wording.sharedWith(state.linked.mapNotNull(::name).sorted()),
+                last = board.last?.let { Wording.lastShared(it.clip, it.from?.let(::name) ?: it.from?.let { "another device" }, it.at, here = "this Mac", now = now) },
+            )
+        },
+        onClipboard = onClipboard,
     )
 
     val id = removing

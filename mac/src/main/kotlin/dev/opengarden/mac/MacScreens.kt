@@ -69,6 +69,7 @@ import dev.opengarden.ui.PlainButton
 import dev.opengarden.ui.Pressable
 import dev.opengarden.ui.QrPicture
 import dev.opengarden.ui.Say
+import dev.opengarden.ui.Toggle
 import dev.opengarden.ui.Wording
 
 private val look @Composable get() = LocalLook.current
@@ -162,12 +163,23 @@ sealed interface Place {
     data object Add : Place
 }
 
+/** The shared clipboard as the garden window shows it: on or off, with whom, and the last thing shared. */
+class MacClipboardView(val on: Boolean, val with: String, val last: String?)
+
 /** What the add-a-device pane shows besides its fixed words. */
 class MacAdd(val code: Qr?, val problem: String?, val joined: String?)
 
 /** The garden window: every device down the side, and one place at a time beside it. */
 @Composable
-fun MacGardenScreen(state: Member.State, place: Place, onPlace: (Place) -> Unit, add: MacAdd, onRemove: (String) -> Unit) {
+fun MacGardenScreen(
+    state: Member.State,
+    place: Place,
+    onPlace: (Place) -> Unit,
+    add: MacAdd,
+    onRemove: (String) -> Unit,
+    clipboard: MacClipboardView? = null,
+    onClipboard: (Boolean) -> Unit = {},
+) {
     val members = Lines.members(state)
     val earbuds = state.devices.filter { it.kind == DeviceKind.EARBUDS }.sortedBy { it.name.lowercase() }.map { Lines.earbudsElsewhere(it, state) }
     val others = members.map { Lines.member(it, state) }
@@ -203,7 +215,7 @@ fun MacGardenScreen(state: Member.State, place: Place, onPlace: (Place) -> Unit,
             verticalArrangement = Arrangement.spacedBy(24.dp),
         ) {
             when (place) {
-                Place.Garden -> GardenPane(state, earbuds, others, onPlace)
+                Place.Garden -> GardenPane(state, earbuds, others, onPlace, clipboard, onClipboard)
                 is Place.Device -> DevicePane(place.id, state, earbuds, onRemove)
                 Place.Add -> AddPane(add)
             }
@@ -251,10 +263,53 @@ private fun PaneTitle(title: String, under: String) {
 }
 
 @Composable
-private fun ColumnScope.GardenPane(state: Member.State, earbuds: List<DeviceLine>, others: List<DeviceLine>, onPlace: (Place) -> Unit) {
+private fun ColumnScope.GardenPane(
+    state: Member.State,
+    earbuds: List<DeviceLine>,
+    others: List<DeviceLine>,
+    onPlace: (Place) -> Unit,
+    clipboard: MacClipboardView?,
+    onClipboard: (Boolean) -> Unit,
+) {
     PaneTitle("Your garden", Wording.summary(earbuds.size + others.size, Lines.away(state), DeviceKind.MAC))
+    if (clipboard != null) {
+        Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            ClipboardCard(clipboard, onClipboard, Modifier.weight(1f))
+            // The earbuds card ("Bring them to this Mac") sits here once hand-off is in the app.
+            Spacer(Modifier.weight(1f))
+        }
+    }
     if (earbuds.isNotEmpty()) Tiles("Earbuds", earbuds, onPlace)
     Tiles("Phones and computers", others, onPlace)
+}
+
+@Composable
+private fun ClipboardCard(view: MacClipboardView, onChange: (Boolean) -> Unit, modifier: Modifier) {
+    Card(modifier) {
+        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                Box(Modifier.size(52.dp).clip(RoundedCornerShape(16.dp)).background(look.colors.tint), contentAlignment = Alignment.Center) {
+                    Icon(Icons.Clipboard, look.colors.accent, 26.dp)
+                }
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Say("Clipboard", look.type.cardTitle)
+                    if (view.on) Say(view.with, look.type.smallStrong, color = look.colors.accent, lines = 1)
+                    else Say("Not shared", look.type.small, color = look.colors.quiet)
+                }
+                Toggle(view.on, "Share the clipboard", onChange)
+            }
+            if (view.last != null) {
+                Column(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(look.colors.well).padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Say("Last shared", look.type.tiny, color = look.colors.quiet)
+                    Say(view.last, look.type.item)
+                }
+            }
+            Say("Text, images and files. Passwords stay hidden on both.", look.type.small, color = look.colors.quiet)
+        }
+    }
 }
 
 /** A group of devices as tiles, three to a row. */

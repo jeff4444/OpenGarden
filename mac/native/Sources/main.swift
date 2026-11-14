@@ -78,6 +78,9 @@ Bridge.on("hello") { _, answer in
     answer(["version": 1, "pid": ProcessInfo.processInfo.processIdentifier])
 }
 
+Pasteboard.register()
+Bonjour.register()
+
 Bridge.listen()
 // Frameworks such as the pasteboard and Bluetooth deliver on the main run loop.
 RunLoop.main.run()

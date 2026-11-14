@@ -18,6 +18,7 @@
 
 package dev.opengarden.ui
 
+import dev.opengarden.core.Clipboard
 import dev.opengarden.core.DeviceKind
 import dev.opengarden.core.DeviceRecord
 import java.time.Instant
@@ -73,6 +74,37 @@ object Wording {
         listOfNotNull(whole?.let { "$it%" }, left?.let { "L $it%" }, right?.let { "R $it%" }, case?.let { "Case $it%" })
             .takeIf { it.isNotEmpty() }
             ?.joinToString("  ·  ")
+
+    /** Who the clipboard is shared with right now: "Shared with Pixel 10 Pro". */
+    fun sharedWith(names: List<String>): String = when (names.size) {
+        0 -> "Nobody nearby to share with"
+        1 -> "Shared with ${names[0]}"
+        // Two names fit only when they are short.
+        2 -> if (names[0].length + names[1].length <= 26) "Shared with ${names[0]} and ${names[1]}" else "Shared with two devices"
+        else -> "Shared with ${counted(names.size).lowercase()} devices"
+    }
+
+    /** The last thing shared: "An image, 2 minutes ago, from this Mac". [from] is null when it was copied here. */
+    fun lastShared(clip: Clipboard.Clip, from: String?, at: Long, here: String, now: Long = System.currentTimeMillis()): String {
+        val files = clip.items.filter { it.kind == Clipboard.Kind.FILE }
+        val what = when {
+            clip.sensitive -> "A password"
+            files.size == 1 && files[0].mime.startsWith("image/") -> "An image"
+            files.size == 1 -> "A file"
+            files.size > 1 -> "${counted(files.size)} files"
+            else -> "Text"
+        }
+        val minutes = (now - at) / 60_000
+        val whenText = when {
+            minutes < 1 -> "just now"
+            minutes == 1L -> "a minute ago"
+            minutes < 60 -> "$minutes minutes ago"
+            minutes < 120 -> "an hour ago"
+            minutes < 24 * 60 -> "${minutes / 60} hours ago"
+            else -> "earlier"
+        }
+        return "$what, $whenText, from ${from ?: here}"
+    }
 
     fun kind(kind: DeviceKind): String = when (kind) {
         DeviceKind.PHONE -> "Phone"

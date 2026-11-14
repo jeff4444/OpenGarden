@@ -265,6 +265,24 @@ fun Note(icon: ImageVector, text: String, modifier: Modifier = Modifier) {
     }
 }
 
+/** A switch. [says] names what it turns on and off, for people who can't see it. */
+@Composable
+fun Toggle(on: Boolean, says: String, onChange: (Boolean) -> Unit, modifier: Modifier = Modifier) {
+    val track by animateColorAsState(if (on) look.colors.accent else look.colors.track, label = "track")
+    val knob by animateFloatAsState(if (on) 1f else 0f, spring(dampingRatio = 0.8f, stiffness = 500f), label = "knob")
+    Box(
+        modifier
+            .size(width = 52.dp, height = 32.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(track)
+            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, role = Role.Switch) { onChange(!on) }
+            .semantics { contentDescription = says }
+            .padding(4.dp),
+    ) {
+        Box(Modifier.graphicsLayer { translationX = knob * 20.dp.toPx() }.size(24.dp).clip(CircleShape).background(Color.White))
+    }
+}
+
 /** A fact about a device, in a small lozenge. */
 @Composable
 fun Chip(text: String) {
