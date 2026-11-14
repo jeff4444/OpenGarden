@@ -162,6 +162,10 @@ class HandoffEngineTest {
             pass(1_000)
             did.clear()
             pass(300, during = { engine.heard("phone", DeviceKind.PHONE, Beacon.State.TAKING, now) })
+            // Paused at once, but the connection kept until the taker has them: let go first, and
+            // the earbuds are free for a moment, when macOS's auto-connect grabs them.
+            assertEquals(listOf("pause"), did.filter { it == "pause" || it == "release" || it == "quiet" })
+            pass(300, during = { engine.heard("phone", DeviceKind.PHONE, Beacon.State.BUSY, now) })
             assertEquals(listOf("pause", "release"), did.filter { it == "pause" || it == "release" || it == "quiet" })
         }
         with(Device()) {
@@ -304,8 +308,8 @@ class HandoffEngineTest {
         pass(1_000, during = { touch() })
         did.clear()
         pass(300, during = { engine.heard("phone", DeviceKind.PHONE, Beacon.State.TAKING, now); playing = true })
-        assertTrue("release" in did)
         pass(2_000, during = { engine.heard("phone", DeviceKind.PHONE, Beacon.State.BUSY, now); playing = true })
+        assertTrue("release" in did)
         assertFalse(took())
         // Played again by the person, once the moment has passed, it is a new reason.
         playing = false
@@ -337,6 +341,7 @@ class HandoffEngineTest {
             pass(30_000)
             did.clear()
             pass(300, during = { engine.heard("phone", DeviceKind.PHONE, Beacon.State.TAKING, now) })
+            pass(300, during = { engine.heard("phone", DeviceKind.PHONE, Beacon.State.IDLE, now) })
             assertTrue("release" in did)
             play()
             pass(3_000, during = { engine.heard("phone", DeviceKind.PHONE, Beacon.State.IDLE, now) })
@@ -381,5 +386,19 @@ class HandoffEngineTest {
         touch(); play()
         pass(3_000, during = { touch(); engine.heard("mac b", DeviceKind.MAC, Beacon.State.TAKING, now) })
         assertFalse(took())
+    }
+
+    @Test
+    fun `giving way, it keeps them if the device taking them never gets them`() = with(Device()) {
+        here = true; playing = true
+        pass(1_000)
+        did.clear()
+        pass(11_000, during = { engine.heard("phone", DeviceKind.PHONE, Beacon.State.TAKING, now) })
+        assertTrue("pause" in did)
+        assertFalse("release" in did)
+        // The taker stops saying anything: still here, still not let go.
+        pass(2_000)
+        assertFalse("release" in did)
+        assertTrue(here)
     }
 }

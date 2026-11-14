@@ -30,6 +30,8 @@ import kotlinx.serialization.json.add
 import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.doubleOrNull
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import java.util.UUID
@@ -93,7 +95,13 @@ class DesktopHandoff(
     init {
         member.add(channel)
         native.on("earbuds.seen", ::seen)
-        native.on("earbuds.took") { engine.takeEnded(it["ok"]?.jsonPrimitive?.boolean == true) }
+        native.on("earbuds.took") { took ->
+            // Which stage of the take failed (or how long it took), for the hand-off log.
+            val why = took["why"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+            val seconds = took["seconds"]?.jsonPrimitive?.doubleOrNull
+            val detail = listOfNotNull(why, seconds?.let { "%.1f s".format(java.util.Locale.ROOT, it) }).joinToString(", ").ifEmpty { null }
+            engine.takeEnded(took["ok"]?.jsonPrimitive?.boolean == true, detail)
+        }
         native.on("beacon.heard") { message ->
             val uuid = runCatching { UUID.fromString(message["uuid"]!!.jsonPrimitive.content) }.getOrNull() ?: return@on
             val (device, state) = listeningFor[uuid] ?: return@on

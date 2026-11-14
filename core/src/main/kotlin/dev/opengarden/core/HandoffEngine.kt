@@ -102,6 +102,8 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
     private var yieldedAt = 0L
     private var explained = false
     private var ticked = 0L
+    /** The member this device is giving way to, until it has them. */
+    private var givingTo: String? = null
     private var takeForSound = false
     private var takeInterrupting = false
     private var settlingUntil = 0L
@@ -149,7 +151,7 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
 
     /** The take the engine asked for has ended. */
     @Synchronized
-    fun takeEnded(success: Boolean) {
+    fun takeEnded(success: Boolean, detail: String? = null) {
         taking = false
         if (quietWhileWaiting) {
             quietWhileWaiting = false
@@ -158,7 +160,7 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
         last = if (success) "Connected" else "Couldn't connect"
         if (!success) failedAt = ticked
         if (success && takeForSound) settlingUntil = ticked + SETTLE_FOR
-        hands.note("take ended: $last")
+        hands.note("take ended: $last${detail?.let { " ($it)" } ?: ""}")
     }
 
     @Synchronized
@@ -196,10 +198,14 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
         val holder = holder(now)
         val someoneTaking = said.values.any { it.state == Beacon.State.TAKING }
 
-        // Give way to a device that says it is taking them, so its connection is quick and nothing
-        // plays on here meanwhile. Between two Macs macOS does this itself. Not in the middle of a
-        // take of its own: two devices each giving way to the other leaves the earbuds with neither.
-        if (seen.here && someoneTaking && !taking && now >= releasingUntil && now - yieldedAt > YIELD_EVERY &&
+        // Give way to a device that says it is taking them: nothing plays on here meanwhile, and
+        // once it has them, this lets go of its own connection. Not before: let go first, and the
+        // earbuds are free for a moment, which macOS's own auto-connect takes as its cue to grab
+        // them (seen with a PC and a Mac). The taker doesn't need it: earbuds follow the newest
+        // connection (a PC too, as long as it brings its Bluetooth link up first: seen with a 10
+        // Pro, dropped within a second of the PC's link). Between two Macs macOS does all this itself. Not in the middle of a take of
+        // its own: two devices each giving way to the other leaves the earbuds with neither.
+        if (seen.here && someoneTaking && !taking && givingTo == null && now >= releasingUntil && now - yieldedAt > YIELD_EVERY &&
             !(self == DeviceKind.MAC && said.values.any { it.state == Beacon.State.TAKING && it.kind == DeviceKind.MAC })
         ) {
             yieldedAt = now
@@ -207,9 +213,33 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
             // back (a pause takes a moment to land, and it would look like it is still playing).
             armed = false
             if (seen.playing) hands.pause()
-            releasingUntil = now + RELEASING_FOR
+            givingTo = said.entries.firstOrNull { it.value.state == Beacon.State.TAKING }?.key
+            // Leaving while giving way is letting go, not being taken from.
+            releasingUntil = now + TAKE_TIMEOUT + RELEASING_FOR
             hands.note("giving way to a device that is taking them; ${situation(now)}")
-            hands.release()
+        }
+        givingTo?.let { taker ->
+            val says = said[taker]?.state
+            when {
+                // They went over by themselves.
+                !seen.here -> {
+                    givingTo = null
+                    releasingUntil = now + RELEASING_FOR
+                }
+                // It has them: let go of this device's connection now.
+                says != null && says != Beacon.State.TAKING -> {
+                    givingTo = null
+                    releasingUntil = now + RELEASING_FOR
+                    hands.note("the device taking them has them; letting go")
+                    hands.release()
+                }
+                // It never got them: they stay here.
+                now - yieldedAt > TAKE_TIMEOUT -> {
+                    givingTo = null
+                    releasingUntil = 0L
+                    hands.note("the device taking them didn't get them; keeping them; ${situation(now)}")
+                }
+            }
         }
 
         say(
@@ -226,7 +256,7 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
         )
 
         if (taking) {
-            if (now - takeStarted > TAKE_TIMEOUT) takeEnded(false)
+            if (now - takeStarted > TAKE_TIMEOUT) takeEnded(false, "no answer in ${TAKE_TIMEOUT / 1000} s")
             return
         }
 
