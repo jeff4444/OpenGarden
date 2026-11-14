@@ -46,12 +46,23 @@ kotlin {
 dependencies {
     implementation(project(":core"))
     implementation(compose.desktop.currentOs)
+    // The lines the app and its native layer say to each other.
+    implementation(libs.kotlinx.serialization.json)
 }
+
+// The native layer (Swift), built with the compiler from Apple's Command Line Tools.
+val buildNative by tasks.registering(Exec::class) {
+    inputs.dir("native/Sources")
+    outputs.file(layout.buildDirectory.file("native/opengarden-native"))
+    commandLine("sh", "native/build.sh")
+}
+tasks.matching { it.name == "run" }.configureEach { dependsOn(buildNative) }
 
 compose.desktop {
     application {
         mainClass = "dev.opengarden.mac.MainKt"
         jvmArgs += listOf("-Dapple.awt.application.appearance=system", "-Dopengarden.version=$appVersionName")
+        jvmArgs += "-Dopengarden.native=${layout.buildDirectory.file("native/opengarden-native").get().asFile.absolutePath}"
         // For trying things out: OPENGARDEN_JVM_ARGS="-Dopengarden.folder=/tmp/x -Dopengarden.debug=true" ./gradlew :mac:run
         jvmArgs += (System.getenv("OPENGARDEN_JVM_ARGS") ?: "").split(" ").filter { it.isNotBlank() }
     }

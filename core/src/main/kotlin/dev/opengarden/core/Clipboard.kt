@@ -46,7 +46,13 @@ object Clipboard {
      * is kept so the receiving device hides it from previews and clipboard history too.
      */
     @Serializable
-    data class Clip(val stamp: Stamp, val items: List<Item>, val sensitive: Boolean = false)
+    data class Clip(
+        val stamp: Stamp,
+        val items: List<Item>,
+        val sensitive: Boolean = false,
+        /** Names the copy by its contents (see [ClipboardSync.digest]), so the same thing copied or delivered twice is known. */
+        val digest: String = "",
+    )
 
     /** Stamps this device's copies with times later than any time it has seen from anyone. */
     class Clock {
