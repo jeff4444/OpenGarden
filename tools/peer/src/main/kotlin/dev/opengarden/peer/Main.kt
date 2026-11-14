@@ -132,6 +132,11 @@ fun main(args: Array<String>) {
         before = state
     }
     val clipboard = ClipboardSync(member, platform).also(member::add)
+    // Pictures of devices are passed on like any member would, and said as they arrive.
+    dev.opengarden.core.PictureShare(member, File(platform.folder, "pictures")).also { share ->
+        share.onPicture = { device -> println("PICTURE $device ${share.file(device)?.length()}") }
+        member.add(share)
+    }
     clipboard.onShared = { if (it.from == null) println("Copied here and shared.") }
     if (options["--asleep"] != null) clipboard.awake = false
 

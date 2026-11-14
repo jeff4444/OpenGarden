@@ -52,17 +52,17 @@ private val inter = FontFamily(
 
 /** OpenGarden's look on the Mac: the shared one, with the Mac's way of loading pictures. */
 @Composable
-fun MacLook(dark: Boolean, ownPicture: Painter? = null, ownModel: String = "", content: @Composable () -> Unit) {
-    GardenLook(font = inter, dark = dark, pictures = MacPictures(ownPicture, ownModel), content = content)
+fun MacLook(dark: Boolean, ownPicture: Painter? = null, ownModel: String = "", shared: Map<String, Painter> = emptyMap(), content: @Composable () -> Unit) {
+    GardenLook(font = inter, dark = dark, pictures = MacPictures(ownPicture, ownModel, shared), content = content)
 }
 
 /**
  * The pictures of devices as the Mac app loads them: the same files the phone app has, from the
- * app's resources. [own] is macOS's picture of this Mac's model, so it shows this Mac and any
- * other Mac of the same model; a Mac of another model is a plain laptop until Macs share their
- * pictures with the garden.
+ * app's resources. A Mac is shown by the picture it gave the garden of itself ([shared], by
+ * device). [own] is macOS's picture of this Mac's model, which also stands for a Mac of the
+ * same model that hasn't given one; any other Mac is a plain laptop until its picture arrives.
  */
-private class MacPictures(private val own: Painter?, private val ownModel: String) : DevicePictures {
+private class MacPictures(private val own: Painter?, private val ownModel: String, private val shared: Map<String, Painter>) : DevicePictures {
 
     @Composable
     override fun Draw(of: PictureOf, modifier: Modifier) {
@@ -74,7 +74,10 @@ private class MacPictures(private val own: Painter?, private val ownModel: Strin
                     val frame = front?.let { file(it.file + ".webp") }
                     if (front != null && frame != null) PhoneFront(front, frame) else PlainPhone()
                 }
-                DeviceKind.MAC -> if (own != null && of.model == ownModel) Image(own, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit) else PlainLaptop()
+                DeviceKind.MAC -> {
+                    val picture = shared[of.id] ?: own.takeIf { of.model == ownModel }
+                    if (picture != null) Image(picture, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit) else PlainLaptop()
+                }
             }
         }
     }

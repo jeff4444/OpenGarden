@@ -90,6 +90,9 @@ class Member(private val platform: Platform, private val changed: (State) -> Uni
 
         fun unlinked(member: String) {}
 
+        /** The list of devices in the garden changed. */
+        fun devicesChanged() {}
+
         /** [member] sent this on the feature's channel. */
         fun received(member: String, body: ByteArray)
     }
@@ -150,6 +153,7 @@ class Member(private val platform: Platform, private val changed: (State) -> Uni
                 if (garden.registry.removed(garden.selfId)) forget() else {
                     save()
                     publish()
+                    for (feature in features.values) featureTurn.execute { runCatching { feature.devicesChanged() } }
                 }
             }
         }

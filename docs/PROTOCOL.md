@@ -84,6 +84,7 @@ checks the other's. Only a holder of the garden key can produce it.
 | 2 | Clipboard | Written: see "The shared clipboard" |
 | 3 | Hand-off | Written: see "Hand-off" |
 | 4 | Joining | Written: used only on a link keyed by a join request's one-time key |
+| 5 | Pictures of devices | Written: see "Pictures of devices" |
 | 16 and up | Future features | |
 
 ## Device list
@@ -145,6 +146,27 @@ address). `s` is `BUSY`, `IDLE` or `AWAY` from the device that has them, `TAKING
 about to take them from one that is playing, and absent for "nothing to say any more". A
 member repeats what it is saying once a second; one not heard for three seconds is taken to
 have stopped. The same four words go out as beacons (below) for devices with no link.
+
+## Pictures of devices (channel 5)
+
+A Mac knows what it looks like (macOS has a picture of every model); a phone doesn't know what a
+Mac looks like. So every member passes on the pictures it holds: its own, and those it was
+given. One PNG per device, at most 512 KiB, kept by the device's id.
+
+The first byte says what a message is:
+
+| Byte | Message | Body |
+|---|---|---|
+| 1 | HAVE | JSON list of `{d: device id, h: first 16 hex digits of the PNG's SHA-256}` |
+| 2 | WANT | JSON `{d}` |
+| 3 | PIC | one byte, the length of the device id; the id; then the PNG |
+
+A member says HAVE to each member it links to, and to everyone linked when it gains a picture.
+One that lacks a picture it is offered, or holds a different one, says WANT and is sent PIC. A
+picture is kept only for a device in the garden, never for the receiving device itself (nobody
+draws a device better than it does), and it goes when the device is taken out. A device that has
+just joined is offered pictures a moment before it learns who is in the garden, so it remembers
+what each linked member offered and asks again when its device list changes.
 
 ## Beacons
 

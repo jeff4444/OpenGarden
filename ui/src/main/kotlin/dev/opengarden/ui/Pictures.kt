@@ -34,8 +34,10 @@ data class PictureOf(
     val model: String = "",
     /** Anything else that picks the picture, such as the colour ("colour" in the record's details). */
     val details: Map<String, String> = emptyMap(),
+    /** Which device exactly, when it is one in the garden: a Mac shares a picture of itself under its id. */
+    val id: String = "",
 ) {
-    constructor(record: DeviceRecord) : this(record.kind, record.model, record.details)
+    constructor(record: DeviceRecord) : this(record.kind, record.model, record.details, record.id)
 }
 
 interface DevicePictures {

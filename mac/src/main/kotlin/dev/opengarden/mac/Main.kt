@@ -26,6 +26,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -45,6 +46,7 @@ import androidx.compose.ui.window.rememberWindowState
 import dev.opengarden.core.ClipboardSync
 import dev.opengarden.core.DeviceKind
 import dev.opengarden.core.Member
+import dev.opengarden.core.PictureShare
 import dev.opengarden.core.Qr
 import dev.opengarden.ui.ConfirmSheet
 import dev.opengarden.ui.LocalLook
@@ -67,7 +69,9 @@ fun main(args: Array<String>) {
     // What only Apple's frameworks can do. Without it the garden still works; the features that need it don't.
     val native = Native.start()
     val platform = MacPlatform(native)
-    val ownPicture: Painter? = runCatching { platform.picture()?.let(::trimmed) }.getOrNull()
+    // macOS's picture of this Mac, cut close: what this Mac shows of itself and gives the garden.
+    val ownImage = runCatching { platform.picture()?.let(::trimmed) }.getOrNull()
+    val ownPicture: Painter? = ownImage?.let { BitmapPainter(it.toComposeImageBitmap()) }
 
     val settings = MacSettings(platform.folder)
 
@@ -86,6 +90,25 @@ fun main(args: Array<String>) {
                 board.sync.enabled = settings.clipboard
                 board.sync.onShared = { lastShared = it }
             }
+        }
+        // Pictures of the garden's devices, as their owners drew them: this Mac's, and those other Macs gave.
+        val shared = remember { mutableStateMapOf<String, Painter>() }
+        val pictures = remember {
+            val folder = java.io.File(platform.folder, "pictures")
+            fun show(device: String, file: java.io.File?) {
+                val painter = runCatching { file?.let { BitmapPainter(javax.imageio.ImageIO.read(it).toComposeImageBitmap()) } }.getOrNull()
+                if (painter != null) shared[device] = painter else shared.remove(device)
+            }
+            PictureShare(member, folder).also { share ->
+                for (file in folder.listFiles().orEmpty()) if (file.name.endsWith(".png")) show(file.name.removeSuffix(".png"), file)
+                share.onPicture = { device -> show(device, share.file(device)) }
+                member.add(share)
+            }
+        }
+        LaunchedEffect(state.selfId) {
+            if (state.selfId.isEmpty() || ownImage == null) return@LaunchedEffect
+            val png = java.io.ByteArrayOutputStream().also { javax.imageio.ImageIO.write(ownImage, "png", it) }.toByteArray()
+            thread { runCatching { pictures.own(png) } }
         }
         // Opened at login, it starts in the menu bar with no window.
         var shown by remember { mutableStateOf("--hidden" !in args) }
@@ -181,7 +204,7 @@ fun main(args: Array<String>) {
                     window.requestFocus()
                     onDispose { window.removeWindowFocusListener(watch) }
                 }
-                MacLook(dark = dark, ownPicture = ownPicture, ownModel = platform.model) {
+                MacLook(dark = dark, ownPicture = ownPicture, ownModel = platform.model, shared = shared) {
                     MenuPanel(
                         state = state,
                         airPods = airPodsView,
@@ -228,7 +251,7 @@ fun main(args: Array<String>) {
                         }
                     }
                 }
-                MacLook(dark = dark, ownPicture = ownPicture, ownModel = platform.model) {
+                MacLook(dark = dark, ownPicture = ownPicture, ownModel = platform.model, shared = shared) {
                     when (state.inGarden) {
                         null -> Box(Modifier.fillMaxSize().background(LocalLook.current.colors.ground))
                         false -> Joining(member)
@@ -265,7 +288,7 @@ fun main(args: Array<String>) {
  * A picture without the clear space around what it shows. macOS's picture of a Mac leaves a wide
  * margin, which would make the Mac look small beside devices whose pictures fill their frame.
  */
-private fun trimmed(file: java.io.File): Painter {
+private fun trimmed(file: java.io.File): java.awt.image.BufferedImage {
     val image = javax.imageio.ImageIO.read(file)
     var left = image.width; var top = image.height; var right = -1; var bottom = -1
     for (y in 0 until image.height) for (x in 0 until image.width) {
@@ -276,8 +299,7 @@ private fun trimmed(file: java.io.File): Painter {
             if (y > bottom) bottom = y
         }
     }
-    val shown = if (right < left) image else image.getSubimage(left, top, right - left + 1, bottom - top + 1)
-    return BitmapPainter(shown.toComposeImageBitmap())
+    return if (right < left) image else image.getSubimage(left, top, right - left + 1, bottom - top + 1)
 }
 
 /** OpenGarden's mark for the menu bar: black on clear, which macOS turns white on a dark menu bar. */

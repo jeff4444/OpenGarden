@@ -149,4 +149,33 @@ class MemberTest {
         eventually("and of its going") { late.heard.last() == "unlinked" }
         assertEquals(false, a.send(b.state.selfId, 16, "nobody".toByteArray()))
     }
+
+    @Test
+    fun `a Mac's picture of itself reaches the phones, and through them a device the Mac isn't linked to`() {
+        val png = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A) + ByteArray(2_000) { it.toByte() }
+        fun pictures(device: Device, member: Member) = PictureShare(member, File(device.folder, "pictures")).also(member::add)
+
+        val macDevice = Device("Mac", DeviceKind.MAC)
+        val mac = macDevice.open()
+        mac.start()
+        val macPictures = pictures(macDevice, mac)
+        macPictures.own(png)
+
+        val phoneDevice = Device("Pixel 10 Pro", DeviceKind.PHONE)
+        val phone = phoneDevice.open()
+        val phonePictures = pictures(phoneDevice, phone)
+        phone.join(Invite.decode(mac.invite()!!)!!)
+        eventually("the phone has the Mac's picture") { phonePictures.file(mac.state.selfId)?.readBytes()?.contentEquals(png) == true }
+
+        // A second phone that joins through the first, and is never linked to the Mac.
+        mac.close()
+        val lateDevice = Device("Pixel 6a", DeviceKind.PHONE)
+        val late = lateDevice.open()
+        val latePictures = pictures(lateDevice, late)
+        late.join(Invite.decode(phone.invite()!!)!!)
+        eventually("the late phone has it too") { latePictures.file(mac.state.selfId)?.readBytes()?.contentEquals(png) == true }
+
+        // Something that isn't a picture, or is for a device nobody knows, is not kept.
+        assertNull(latePictures.file("0000"))
+    }
 }
