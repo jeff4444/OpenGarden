@@ -13,7 +13,8 @@ working with each other as before.
 1. Quit **LibrePods Handoff** (its menu-bar item, Quit) and **ClipBridge** (its menu-bar item,
    Quit). To stop ClipBridge coming back at login:
    `launchctl bootout gui/$(id -u)/dev.clipbridge.agent`
-2. Install and open OpenGarden: `mac/bundle.sh install`, then open OpenGarden from Applications.
+2. Install and open OpenGarden: from a release (unzip, move to Applications; the release's
+   notes say how to get past macOS's first refusal), or from source with `mac/bundle.sh install`.
 3. macOS asks twice, once each: **Bluetooth** (to see and move the AirPods) and **devices on
    your local network** (to find the garden). Allow both. Each new build asks again until the
    app is signed with a real identity.
@@ -22,7 +23,8 @@ working with each other as before.
 
 ## A phone
 
-1. Install OpenGarden (`./gradlew :android:app:assembleDebug`, then `adb install -r` the APK).
+1. Install OpenGarden: download the APK from a release and open it, or from source
+   (`./gradlew :android:app:assembleDebug`, then `adb install -r` the APK).
 2. Open it. Join the garden by scanning the code another phone shows (Add a device), or start one.
 3. Allow what it asks for.
 4. **Share what you copy**: follow the three steps on that screen (Wireless debugging on, Pair

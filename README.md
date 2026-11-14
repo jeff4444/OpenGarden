@@ -66,6 +66,7 @@ Needs a JDK 17 or later (Android Studio's is fine).
 ./gradlew :tools:peer:installDist            # the terminal member (see docs/ARCHITECTURE.md)
 ./gradlew :mac:run                           # the Mac app, from source
 mac/bundle.sh install                        # OpenGarden.app, into ~/Applications
+./release.sh                                 # both apps, into build/release/ (see the script's first lines)
 ```
 
 ## Licence

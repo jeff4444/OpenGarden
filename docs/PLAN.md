@@ -135,10 +135,15 @@ is theirs to switch on), and the release build's shrunk helper running on a phon
 A Bluetooth LE channel between phone and Mac carrying the same link. Done when text copied on
 one arrives on the other with Wi-Fi off, and hand-off settings still sync.
 
-### 8. Shipping
+### 8. Shipping. Begun
 
-One version number, one script that builds the phone app and the Mac app, signing, and the
-licence notices for both. More than one Mac and more than one phone in a garden tested for real.
+One version number (`version.properties`) and one script (`release.sh`) build the phone app and
+the Mac app and can publish them as a GitHub release. 0.1.0-beta.1 went out that way on
+14 Nov 2026, to the private repository, for trying on every device.
+
+Still to do: a release key for the phone app (until then it is the debug build); an Apple
+Developer ID and notarization for the Mac app, and a slim, properly packaged one; more than one
+Mac and more than one phone in a garden tested for real.
 
 ## What comes from where
 

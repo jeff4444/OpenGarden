@@ -1,0 +1,70 @@
+#!/bin/sh
+# Builds what a release is made of, the phone app and the Mac app, into build/release/, named by
+# the version in version.properties.
+#
+#   ./release.sh            build both
+#   ./release.sh publish    build both, then make a GitHub release of them from the commit that is
+#                           checked out (a pre-release unless the stage is "stable"). Needs the gh
+#                           tool signed in, nothing uncommitted, and the commit already pushed.
+#   ./release.sh upload     make that release from what build/release/ already holds, without
+#                           building again: for when those very files have just been tried out.
+#
+# The phone app: with a release key (RELEASE_STORE_FILE, RELEASE_STORE_PASSWORD, RELEASE_KEY_ALIAS
+# and RELEASE_KEY_PASSWORD in local.properties, which is never committed) it is the release build.
+# Without one it is the debug build, signed with this computer's debug key: it installs and
+# updates like any app, but only builds from this computer can update it, and moving to a release
+# key later means removing it and installing again.
+#
+# The Mac app is signed for this Mac only and not notarized (that needs an Apple Developer ID),
+# so on another Mac, macOS has to be told once that it may open. See the release notes.
+set -e
+cd "$(dirname "$0")"
+
+JAVA_HOME="${JAVA_HOME:-/Applications/Android Studio.app/Contents/jbr/Contents/Home}"
+export JAVA_HOME
+
+value() { sed -n "s/^$1=//p" version.properties; }
+stage="$(value stage)"
+version="$(value major).$(value minor).$(value patch)"
+[ "$stage" = "stable" ] || version="$version-$stage.$(value build)"
+
+out="build/release"
+if [ "$1" != "upload" ]; then
+rm -rf "$out"
+mkdir -p "$out"
+
+echo "==> Tests"
+./gradlew -q :core:test :ui:testDebugUnitTest
+
+echo "==> Phone app"
+if grep -q "^RELEASE_STORE_FILE=." local.properties 2>/dev/null; then
+    ./gradlew -q :android:app:assembleRelease
+    cp android/app/build/outputs/apk/release/app-release.apk "$out/OpenGarden-$version-android.apk"
+else
+    echo "    No release key in local.properties: this is the debug build, signed with this computer's debug key."
+    ./gradlew -q :android:app:assembleDebug
+    cp android/app/build/outputs/apk/debug/app-debug.apk "$out/OpenGarden-$version-android.apk"
+fi
+
+echo "==> Mac app"
+sh mac/bundle.sh
+ditto -c -k --keepParent mac/build/OpenGarden.app "$out/OpenGarden-$version-mac-$(uname -m).zip"
+
+(cd "$out" && shasum -a 256 OpenGarden-* > SHA256SUMS.txt)
+echo "==> Built $version:"
+ls -lh "$out" | awk 'NR>1 {print "    " $5 "  " $9}'
+fi
+
+[ "$1" = "publish" ] || [ "$1" = "upload" ] || exit 0
+ls "$out"/OpenGarden-"$version"-android.apk "$out"/OpenGarden-"$version"-mac-*.zip >/dev/null 2>&1 || { echo "Nothing built for $version in $out." >&2; exit 1; }
+(cd "$out" && shasum -a 256 -c SHA256SUMS.txt >/dev/null) || { echo "The files in $out are not the ones that were built." >&2; exit 1; }
+
+[ -z "$(git status --porcelain)" ] || { echo "There are uncommitted changes: a release is made from a commit." >&2; exit 1; }
+[ "$(git rev-parse HEAD)" = "$(git rev-parse '@{u}' 2>/dev/null)" ] || { echo "This commit isn't pushed yet: push it first, so the release's tag has its source." >&2; exit 1; }
+notes="docs/releases/$version.md"
+[ -f "$notes" ] || { echo "Write $notes first: what is in this release and how to install it." >&2; exit 1; }
+
+echo "==> Publishing v$version"
+if [ "$stage" = "stable" ]; then pre=""; else pre="--prerelease"; fi
+gh release create "v$version" $pre --target "$(git rev-parse HEAD)" --title "OpenGarden $version" --notes-file "$notes" \
+    "$out"/OpenGarden-* "$out/SHA256SUMS.txt"
