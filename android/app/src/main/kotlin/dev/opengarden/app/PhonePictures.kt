@@ -30,7 +30,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import dev.opengarden.core.DeviceKind
@@ -78,9 +80,12 @@ object PhonePictures : DevicePictures {
     /** A phone's front: [image] is its frame with a clear screen, the rest says where the screen is. */
     private class Frame(@DrawableRes val image: Int, val shape: Float, val left: Float, val top: Float, val width: Float, val height: Float, val corner: Float)
 
-    /** A screen that is off: the design's dark, darker still after dark so it shows against a dark card. */
-    private val screen: Color
-        @Composable get() = LocalLook.current.colors.ink
+    /** A device's screen: the design's flat dark by day, lit a little from the top after dark. */
+    private val screen: List<Color>
+        @Composable get() = LocalLook.current.colors.let { listOf(it.screenTop, it.screenBottom) }
+
+    private fun DrawScope.screen(colors: List<Color>, at: Offset, size: Size, corner: Float) =
+        drawRoundRect(Brush.verticalGradient(colors, startY = at.y, endY = at.y + size.height), at, size, CornerRadius(corner))
 
     @Composable
     private fun Phone(frame: Frame) {
@@ -89,7 +94,7 @@ object PhonePictures : DevicePictures {
             Box(Modifier.aspectRatio(frame.shape, matchHeightConstraintsFirst = true)) {
                 Canvas(Modifier.fillMaxSize()) {
                     val w = size.width * frame.width
-                    drawRoundRect(screen, Offset(size.width * frame.left, size.height * frame.top), Size(w, size.height * frame.height), CornerRadius(w * frame.corner))
+                    screen(screen, Offset(size.width * frame.left, size.height * frame.top), Size(w, size.height * frame.height), w * frame.corner)
                 }
                 Image(painterResource(frame.image), null, Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds)
             }
@@ -106,7 +111,7 @@ object PhonePictures : DevicePictures {
             val x = (size.width - w) / 2
             drawRoundRect(Color(0xFF8E9096), Offset(x, 0f), Size(w, h), CornerRadius(w * 0.16f))
             val edge = w * 0.045f
-            drawRoundRect(screen, Offset(x + edge, edge), Size(w - 2 * edge, h - 2 * edge), CornerRadius(w * 0.13f))
+            screen(screen, Offset(x + edge, edge), Size(w - 2 * edge, h - 2 * edge), w * 0.13f)
             drawCircle(Color(0xFF3A3A3E), w * 0.035f, Offset(size.width / 2, edge + w * 0.09f))
         }
     }
@@ -127,7 +132,7 @@ object PhonePictures : DevicePictures {
             val lidX = (w - lidW) / 2
             drawRoundRect(Color(0xFFB9BCC2), Offset(lidX, top), Size(lidW, lidH), CornerRadius(lidW * 0.045f))
             val edge = lidW * 0.022f
-            drawRoundRect(screen, Offset(lidX + edge, top + edge), Size(lidW - 2 * edge, lidH - edge * 1.6f), CornerRadius(lidW * 0.03f))
+            screen(screen, Offset(lidX + edge, top + edge), Size(lidW - 2 * edge, lidH - edge * 1.6f), lidW * 0.03f)
             drawRoundRect(Color(0xFF0E0E10), Offset(w / 2 - lidW * 0.07f, top + edge), Size(lidW * 0.14f, lidH * 0.035f), CornerRadius(lidH * 0.02f))
             val baseW = w * 0.98f
             drawRoundRect(Color(0xFFCDD0D5), Offset((w - baseW) / 2, top + lidH), Size(baseW, baseH), CornerRadius(baseH * 0.5f))

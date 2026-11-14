@@ -125,7 +125,7 @@ device about to take them from one that is playing.
 
 ## Finding each other
 
-- Wi-Fi (written, on the phone): each member listens on a TCP port (47824 if it is free) and
+- Wi-Fi (written, on the phone): each member listens on a TCP port (47830 if it is free) and
   advertises `_opengarden._tcp` by Bonjour/mDNS, named `OpenGarden-` and the first 12 characters
   of its device id, with two text attributes: `g`, the garden id, and `d`, its device id. A
   member that hears another of its garden connects to it.

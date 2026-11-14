@@ -208,8 +208,11 @@ class Node(private val garden: Garden, private val events: Events = object : Eve
     private fun daemon(name: String, block: () -> Unit) = thread(name = name, isDaemon = true, block = block)
 
     companion object {
-        /** The port a node asks for first, so addresses in old pairing codes keep working. */
-        const val DEFAULT_PORT = 47824
+        /**
+         * The port a node asks for first, so it is usually where it was last time. Not 47823 or
+         * 47824: ClipBridge and its helper on the phone listen there.
+         */
+        const val DEFAULT_PORT = 47830
         private const val CONNECT_TIMEOUT_MS = 3_000
         private const val GREETING_TIMEOUT_MS = 10_000
         private const val PING_EVERY_MS = 15_000L

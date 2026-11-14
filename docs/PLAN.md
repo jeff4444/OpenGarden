@@ -34,8 +34,15 @@ members over Wi-Fi, finds them by mDNS, and keeps the device list the same.
 
 Checked on the Android emulator against `tools/peer` (a garden member in a terminal): starting,
 joining by scanning a code with the camera, letting in a device that shows a code, linking, the
-list staying the same, removing in both directions, leaving. Not yet checked: on a real phone;
-two real phones finding each other by mDNS; earbuds in the garden (the emulator has none).
+list staying the same, removing in both directions, leaving.
+
+Checked on a Pixel 6a (Android 17) on real Wi-Fi: starting a garden, the permissions step, both
+pairs of earbuds appearing in the garden with their pictures, a member on the Mac joining from
+the phone's code, the phone finding that member by mDNS and linking to it by itself, the
+garden surviving a reinstall, and the member leaving.
+
+Not yet checked: two real phones together; scanning with a real phone's camera; earbuds while
+they are connected (their live line and battery).
 
 Still LibrePods' screens: an earbuds' own page and everything under it, and settings.
 

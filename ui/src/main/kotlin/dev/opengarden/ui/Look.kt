@@ -53,9 +53,15 @@ class Palette(
     /** Chips and the quieter buttons inside a card. */
     val well: Color,
     val danger: Color,
-    /** The camera's surround and a phone's screen: dark in both modes. */
+    /** The camera's surround: dark in both modes. */
     val ink: Color,
     val onInk: Color,
+    /**
+     * The screen of a device in its picture, top and bottom. Flat and dark by day; after dark it
+     * is lit a little from the top, or a phone with its screen off would vanish into its card.
+     */
+    val screenTop: Color,
+    val screenBottom: Color,
 ) {
     companion object {
         val Light = Palette(
@@ -74,6 +80,8 @@ class Palette(
             danger = Color(0xFFB3261E),
             ink = Color(0xFF1C1C1E),
             onInk = Color(0xFFE4E4EA),
+            screenTop = Color(0xFF1C1C1E),
+            screenBottom = Color(0xFF1C1C1E),
         )
 
         /** The same design after dark. Derived from the light one; not yet drawn and agreed. */
@@ -93,6 +101,8 @@ class Palette(
             danger = Color(0xFFFF8A80),
             ink = Color(0xFF000000),
             onInk = Color(0xFFE4E4EA),
+            screenTop = Color(0xFF464A56),
+            screenBottom = Color(0xFF24262C),
         )
     }
 }
