@@ -1,0 +1,173 @@
+/*
+    OpenGarden: one garden for your Android phones, Macs and earbuds.
+    Copyright (C) 2026 OpenGarden contributors
+
+    This program is free software: you can redistribute it and/or modify
+    it under the terms of the GNU General Public License as published by
+    the Free Software Foundation, either version 3 of the License, or
+    any later version.
+
+    This program is distributed in the hope that it will be useful,
+    but WITHOUT ANY WARRANTY; without even the implied warranty of
+    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+    GNU General Public License for more details.
+
+    You should have received a copy of the GNU General Public License
+    along with this program.  If not, see <https://www.gnu.org/licenses/>.
+*/
+
+package dev.opengarden.core
+
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+
+/**
+ * A garden is one person's set of devices. What makes a device a member is holding the garden's
+ * key: 32 random bytes made by the first device and handed to each new one when it joins (see
+ * [Invite]). Everything the devices say to each other is encrypted with keys derived from it, so
+ * there are no accounts and no servers.
+ */
+class GardenKey(bytes: ByteArray) {
+    private val bytes = bytes.copyOf()
+
+    init {
+        require(bytes.size == SIZE) { "a garden key is $SIZE bytes" }
+    }
+
+    /** A copy of the key itself, for storing or handing to a joining device. */
+    fun export(): ByteArray = bytes.copyOf()
+
+    /** The key for one purpose (links, beacons, ...), so the garden key itself is never used directly. */
+    fun derive(purpose: String, length: Int = 32): ByteArray = Crypto.derive(bytes, "opengarden v1 $purpose", length)
+
+    /** Names the garden without revealing its key: devices use it to tell their garden from a stranger's. */
+    val id: String by lazy { derive("garden id", 8).toHex() }
+
+    override fun equals(other: Any?) = other is GardenKey && bytes.contentEquals(other.bytes)
+    override fun hashCode() = bytes.contentHashCode()
+    override fun toString() = "GardenKey($id)"
+
+    companion object {
+        const val SIZE = 32
+        fun create() = GardenKey(Crypto.randomBytes(SIZE))
+    }
+}
+
+@Serializable
+enum class DeviceKind {
+    /** An Android phone or tablet running OpenGarden. */
+    PHONE,
+    /** A Mac running OpenGarden. */
+    MAC,
+    /** Earbuds or headphones: they can't run anything, so a member that knows them adds them. */
+    EARBUDS,
+}
+
+/**
+ * One device in the garden, as every member knows it. Members describe themselves; earbuds are
+ * described by whichever member is paired with them.
+ *
+ * @param id for a member, 16 random bytes as hex, made once on that device; for earbuds, their
+ *   Bluetooth address.
+ * @param features what the device can take part in ("clipboard", "handoff", ...), so a new feature
+ *   only shows up between devices that both have it.
+ * @param details anything else members need to know about it, by name. For AirPods, the keys that
+ *   let a member recognise their broadcasts ("irk", "enc").
+ * @param updatedAt when this record was last changed, on the garden's own clock (see [Registry]).
+ * @param removed the device was taken out of the garden; kept so the removal reaches everyone.
+ */
+@Serializable
+data class DeviceRecord(
+    val id: String,
+    val kind: DeviceKind,
+    val name: String,
+    val model: String = "",
+    val system: String = "",
+    val bluetoothAddress: String? = null,
+    val features: Set<String> = emptySet(),
+    val details: Map<String, String> = emptyMap(),
+    val updatedAt: Long = 0,
+    val updatedBy: String = "",
+    val removed: Boolean = false,
+)
+
+/**
+ * The garden's list of devices, kept the same on every member without anyone being in charge.
+ *
+ * Each record carries when it was last changed and by whom; when two members compare lists, the
+ * later change to a record wins (ties go to the larger device id, so both pick the same one).
+ * "When" is not the wall clock but a counter that only moves forward and jumps past any time it
+ * sees, so a member whose clock is wrong can't make its changes lose, or win forever.
+ */
+class Registry(private val selfId: String) {
+    private val records = HashMap<String, DeviceRecord>()
+    private var clock = 0L
+
+    /** Everything, removals included: what members exchange. */
+    @Synchronized
+    fun snapshot(): List<DeviceRecord> = records.values.sortedBy { it.id }
+
+    /** The devices in the garden now. */
+    @Synchronized
+    fun devices(): List<DeviceRecord> = records.values.filter { !it.removed }.sortedBy { it.id }
+
+    @Synchronized
+    fun find(id: String): DeviceRecord? = records[id]?.takeIf { !it.removed }
+
+    /** Adds or changes a device, as this member. Returns the record as stored. */
+    @Synchronized
+    fun put(record: DeviceRecord): DeviceRecord {
+        val stamped = record.copy(updatedAt = tick(), updatedBy = selfId, removed = false)
+        records[record.id] = stamped
+        return stamped
+    }
+
+    /** Takes a device out of the garden, as this member. */
+    @Synchronized
+    fun remove(id: String): DeviceRecord? {
+        val old = records[id] ?: return null
+        // Keep only what identifies it: its details may hold keys.
+        val gone = DeviceRecord(id = old.id, kind = old.kind, name = old.name, updatedAt = tick(), updatedBy = selfId, removed = true)
+        records[id] = gone
+        return gone
+    }
+
+    /** Takes in another member's records. Returns the ones that changed here. */
+    @Synchronized
+    fun merge(theirs: Collection<DeviceRecord>): List<DeviceRecord> {
+        val changed = ArrayList<DeviceRecord>()
+        for (record in theirs) {
+            clock = maxOf(clock, record.updatedAt)
+            val mine = records[record.id]
+            if (mine == null || newer(record, mine)) {
+                records[record.id] = record
+                changed += record
+            }
+        }
+        return changed
+    }
+
+    /** The same on two members exactly when their lists are the same. */
+    @Synchronized
+    fun digest(): String = Crypto.sha256(encode().toByteArray(Charsets.UTF_8)).toHex()
+
+    @Synchronized
+    fun encode(): String = json.encodeToString(snapshot())
+
+    private fun newer(a: DeviceRecord, b: DeviceRecord): Boolean =
+        a.updatedAt > b.updatedAt || (a.updatedAt == b.updatedAt && a.updatedBy > b.updatedBy)
+
+    private fun tick(): Long {
+        clock = maxOf(clock + 1, System.currentTimeMillis())
+        return clock
+    }
+
+    companion object {
+        private val json = Json { ignoreUnknownKeys = true }
+
+        fun decode(text: String): List<DeviceRecord> = json.decodeFromString(text)
+
+        /** A new id for this device, made once and kept. */
+        fun newDeviceId(): String = Crypto.randomBytes(16).toHex()
+    }
+}

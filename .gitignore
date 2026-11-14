@@ -1,0 +1,24 @@
+# Gradle and Kotlin
+.gradle/
+.kotlin/
+build/
+local.properties
+
+# IDEs
+.idea/
+*.iml
+.vscode/
+
+# macOS
+.DS_Store
+
+# Swift
+.build/
+*.xcodeproj/
+
+# Secrets and release material never belong in the repo
+.env
+*.jks
+*.keystore
+keystore.properties
+dist/

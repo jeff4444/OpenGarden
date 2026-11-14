@@ -1,0 +1,185 @@
+/*
+    OpenGarden: one garden for your Android phones, Macs and earbuds.
+    Copyright (C) 2026 OpenGarden contributors
+
+    This program is free software: you can redistribute it and/or modify
+    it under the terms of the GNU General Public License as published by
+    the Free Software Foundation, either version 3 of the License, or
+    any later version.
+
+    This program is distributed in the hope that it will be useful,
+    but WITHOUT ANY WARRANTY; without even the implied warranty of
+    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+    GNU General Public License for more details.
+
+    You should have received a copy of the GNU General Public License
+    along with this program.  If not, see <https://www.gnu.org/licenses/>.
+*/
+
+package dev.opengarden.core
+
+/**
+ * Hand-off: which device should have the earbuds. The rules live here, once, and the phone and
+ * the Mac both run exactly this; each only supplies what it can observe and carries out the answer.
+ *
+ * Earbuds such as AirPods stay connected to one of our devices at a time and let the newest
+ * connection win, so "taking" them is connecting to them. The rules, by priority (a call beats
+ * media, media beats idle, short sounds count for nothing):
+ *
+ * - The device that has them is on a call: never take.
+ * - Sound starts here and that device is idle: take. At once if the person just touched this
+ *   device (they pressed play); otherwise only once the sound has lasted a moment, so a
+ *   notification never moves them.
+ * - Sound starts here and that device is really playing: the newest play wins, but only if the
+ *   person started it and it keeps going, and not for a while after that device took them
+ *   straight back.
+ * - Nothing is playing anywhere, that device isn't being used and this one is: bring them here
+ *   ahead of time, so pressing play is instant.
+ */
+object Handoff {
+    /** What the device that has the earbuds is doing, from the best information to hand. */
+    enum class Host { NONE, IDLE, PLAYING, ON_CALL }
+
+    /** The person's switches for this. */
+    data class Settings(
+        /** Take the earbuds when something starts playing here. */
+        val switchOnPlay: Boolean = true,
+        /** ...even while the other device is playing. */
+        val takeFromBusy: Boolean = true,
+        /** Bring them to the device in use while nothing plays. */
+        val follow: Boolean = true,
+    )
+
+    /** What one device can see at one moment. Times are in milliseconds. */
+    data class Situation(
+        /** The earbuds are connected to this device. */
+        val here: Boolean,
+        /** They are in someone's ears, as far as recent information says. */
+        val worn: Boolean,
+        val host: Host,
+        /** The device that has them says nobody is using it (its beacon is [Beacon.State.AWAY]). */
+        val hostAway: Boolean = false,
+        /** Media or a call is sounding on this device, and for how long it has been. */
+        val soundHere: Boolean = false,
+        val soundFor: Long = 0,
+        /** The person started that sound: they touched this device just before it began, or since. */
+        val startedByPerson: Boolean = false,
+        /** The person is using this device right now. */
+        val inUse: Boolean = false,
+        /** The other device took the earbuds straight back a few minutes ago ([Overrule]). */
+        val overruled: Boolean = false,
+        /** How long since this device last brought the earbuds over ahead of time. */
+        val sinceFollowed: Long = Long.MAX_VALUE,
+    )
+
+    enum class Why {
+        ALREADY_HERE, NOT_WORN, NOTHING_PLAYING, SWITCHED_OFF,
+        HOST_ON_CALL, HOST_PLAYING, NOT_STARTED_BY_PERSON, OVERRULED,
+        PLAY_STARTED, SOUND_LASTED, NEWEST_PLAY, IN_USE_HERE,
+    }
+
+    sealed interface Decision {
+        /** Leave the earbuds where they are. */
+        data class Leave(val why: Why) : Decision
+
+        /**
+         * On course to take them once the sound has lasted [more] ms longer. Keep this device's
+         * own speakers quiet meanwhile, so nothing plays out loud if the answer becomes [Take].
+         */
+        data class Wait(val more: Long, val why: Why) : Decision
+
+        /** Take them now. [interrupting]: the other device is playing, so tell it first. */
+        data class Take(val why: Why, val interrupting: Boolean = false) : Decision
+    }
+
+    /** A sound must last this long before it moves the earbuds when the person just started it... */
+    const val SUSTAIN_STARTED = 150L
+    /** ...and this long when they didn't, or when it would interrupt the other device. */
+    const val SUSTAIN_OTHERWISE = 1_500L
+    /** A touch this close before a sound began counts as starting it. */
+    const val STARTED_WITHIN = 5_000L
+    /** A device says it is in use for this long after the last touch... */
+    const val IN_USE_FOR = 10_000L
+    /** ...and offers the earbuds ("away") only once it has also been silent this long: a press on a stem may be about to resume what was paused there. */
+    const val AWAY_AFTER_SILENT = 60_000L
+    /** Bring the earbuds over ahead of time no more often than this. */
+    const val FOLLOW_EVERY = 20_000L
+
+    fun decide(now: Situation, settings: Settings = Settings()): Decision {
+        if (now.here) return Decision.Leave(Why.ALREADY_HERE)
+        if (!now.worn) return Decision.Leave(Why.NOT_WORN)
+        if (!now.soundHere) {
+            val free = now.host == Host.IDLE && now.hostAway
+            return if (settings.follow && now.inUse && free && now.sinceFollowed >= FOLLOW_EVERY) {
+                Decision.Take(Why.IN_USE_HERE)
+            } else {
+                Decision.Leave(Why.NOTHING_PLAYING)
+            }
+        }
+        if (!settings.switchOnPlay) return Decision.Leave(Why.SWITCHED_OFF)
+        return when (now.host) {
+            Host.ON_CALL -> Decision.Leave(Why.HOST_ON_CALL)
+            Host.PLAYING -> when {
+                !settings.takeFromBusy -> Decision.Leave(Why.HOST_PLAYING)
+                !now.startedByPerson -> Decision.Leave(Why.NOT_STARTED_BY_PERSON)
+                now.overruled -> Decision.Leave(Why.OVERRULED)
+                else -> after(SUSTAIN_OTHERWISE, now, Why.NEWEST_PLAY, interrupting = true)
+            }
+            Host.NONE, Host.IDLE ->
+                if (now.startedByPerson) after(SUSTAIN_STARTED, now, Why.PLAY_STARTED, interrupting = false)
+                else after(SUSTAIN_OTHERWISE, now, Why.SOUND_LASTED, interrupting = false)
+        }
+    }
+
+    private fun after(sustain: Long, now: Situation, why: Why, interrupting: Boolean): Decision =
+        if (now.soundFor >= sustain) Decision.Take(why, interrupting) else Decision.Wait(sustain - now.soundFor, why)
+
+    /** What a device that has the earbuds should say about itself (see [Beacon]). */
+    fun beacon(busy: Boolean, sinceTouched: Long, sinceSound: Long): Beacon.State = when {
+        busy -> Beacon.State.BUSY
+        sinceTouched < IN_USE_FOR || sinceSound < AWAY_AFTER_SILENT -> Beacon.State.IDLE
+        else -> Beacon.State.AWAY
+    }
+
+    /**
+     * What AirPods say their host is doing: one byte of flags in their Bluetooth LE broadcast.
+     * Seen on firmware 9B47: 00 no host; 04, 08 and 0C a host that is silent; 05, 09 and 0D the
+     * same with media playing (bit 0); 06 and 07 a call (bit 1).
+     */
+    fun hostFromAirPods(state: Int): Host = when {
+        state == 0 -> Host.NONE
+        state and 0x02 != 0 -> Host.ON_CALL
+        state and 0x01 != 0 -> Host.PLAYING
+        else -> Host.IDLE
+    }
+
+    /**
+     * Remembers being overruled: this device took the earbuds from one that was playing, and
+     * that device took them straight back mid-song. That take was wrong, so don't interrupt
+     * again for a while.
+     */
+    class Overrule {
+        private var tookFromBusyAt = Long.MIN_VALUE
+        private var until = Long.MIN_VALUE
+
+        /** This device just took the earbuds from a device that was playing. */
+        fun tookFromBusy(now: Long) {
+            tookFromBusyAt = now
+        }
+
+        /** The earbuds just left this device; [stillPlaying]: it was in the middle of playing. Returns whether that counts as being overruled. */
+        fun lost(now: Long, stillPlaying: Boolean): Boolean {
+            val overruled = stillPlaying && tookFromBusyAt != Long.MIN_VALUE && now - tookFromBusyAt < WITHIN
+            tookFromBusyAt = Long.MIN_VALUE
+            if (overruled) until = now + FOR
+            return overruled
+        }
+
+        fun active(now: Long): Boolean = now < until
+
+        companion object {
+            const val WITHIN = 20_000L
+            const val FOR = 300_000L
+        }
+    }
+}

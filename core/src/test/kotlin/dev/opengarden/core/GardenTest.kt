@@ -1,0 +1,86 @@
+package dev.opengarden.core
+
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+class GardenTest {
+    private fun phone(id: String, name: String = "Pixel") = DeviceRecord(id = id, kind = DeviceKind.PHONE, name = name)
+
+    @Test
+    fun gardenIdNamesTheGardenWithoutTheKey() {
+        val a = GardenKey.create()
+        val b = GardenKey.create()
+        assertEquals(a.id, GardenKey(a.export()).id)
+        assertNotEquals(a.id, b.id)
+        assertFalse(a.export().toHex().contains(a.id))
+    }
+
+    @Test
+    fun twoMembersEndUpWithTheSameList() {
+        val a = Registry("aa")
+        val b = Registry("bb")
+        a.put(phone("aa", "Pixel 10 Pro"))
+        b.put(DeviceRecord(id = "bb", kind = DeviceKind.MAC, name = "MacBook Pro"))
+        b.put(DeviceRecord(id = "54:2A:43:22:E8:78", kind = DeviceKind.EARBUDS, name = "AirPods Pro", details = mapOf("irk" to "00")))
+        assertNotEquals(a.digest(), b.digest())
+        a.merge(b.snapshot())
+        b.merge(a.snapshot())
+        assertEquals(a.digest(), b.digest())
+        assertEquals(3, a.devices().size)
+    }
+
+    @Test
+    fun theLaterChangeWinsWhicheverWayItArrives() {
+        val a = Registry("aa")
+        val b = Registry("bb")
+        a.put(phone("p1", "Old name"))
+        b.merge(a.snapshot())
+        b.put(phone("p1", "New name"))
+        // b's change is later; a takes it, and b ignores a's older copy.
+        assertEquals(1, a.merge(b.snapshot()).size)
+        assertTrue(b.merge(a.snapshot()).isEmpty())
+        assertEquals("New name", a.find("p1")?.name)
+        assertEquals("New name", b.find("p1")?.name)
+    }
+
+    @Test
+    fun aMemberWithASlowClockStillWins() {
+        val a = Registry("aa")
+        val b = Registry("bb")
+        // b's record is stamped far in the future, as if its clock were wrong.
+        b.merge(listOf(phone("p1", "From the future").copy(updatedAt = System.currentTimeMillis() + 86_400_000, updatedBy = "bb")))
+        a.merge(b.snapshot())
+        // a changes it afterwards; a's change must still be the later one.
+        a.put(phone("p1", "Changed after"))
+        b.merge(a.snapshot())
+        assertEquals("Changed after", b.find("p1")?.name)
+    }
+
+    @Test
+    fun aRemovalReachesEveryoneAndDropsTheDetails() {
+        val a = Registry("aa")
+        val b = Registry("bb")
+        a.put(DeviceRecord(id = "e1", kind = DeviceKind.EARBUDS, name = "AirPods", details = mapOf("enc" to "secret")))
+        b.merge(a.snapshot())
+        a.remove("e1")
+        b.merge(a.snapshot())
+        assertNull(b.find("e1"))
+        assertTrue(b.snapshot().single().removed)
+        assertTrue(b.snapshot().single().details.isEmpty())
+        assertEquals(a.digest(), b.digest())
+    }
+
+    @Test
+    fun theListSurvivesBeingWrittenDown() {
+        val a = Registry("aa")
+        a.put(phone("aa"))
+        a.put(DeviceRecord(id = "mm", kind = DeviceKind.MAC, name = "Mac", features = setOf("clipboard", "handoff")))
+        val b = Registry("bb")
+        b.merge(Registry.decode(a.encode()))
+        assertEquals(a.digest(), b.digest())
+    }
+}

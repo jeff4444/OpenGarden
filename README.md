@@ -1,0 +1,61 @@
+# OpenGarden
+
+One garden for your Android phones, Macs and earbuds. Every device knows every other device,
+so the things that only work inside one company's walls work across them: earbuds that move
+to the device you're using, a clipboard shared between phone and Mac, and whatever comes next.
+
+OpenGarden brings together two projects and replaces both:
+
+- **LibrePods** (Jeff's fork of it): AirPods and Pixel Buds on Android, with their settings,
+  the case card, stem remote, head tracking, spatial audio and hand-off to a Mac.
+- **ClipBridge**: clipboard sync between a Mac and an Android phone: text, images and files.
+
+No accounts and no servers. Devices talk to each other directly, over Wi-Fi when they share a
+network and over Bluetooth when they don't, and everything is encrypted with a key that only
+your devices hold.
+
+## Status
+
+Early. The shared core exists and is tested; the apps are being moved onto it.
+
+| Part | State |
+|---|---|
+| `core`: garden key, device list, encrypted link, pairing codes, beacons, hand-off rules, clipboard rules | Written, 37 tests |
+| Phone app (from LibrePods) | Not moved yet |
+| Mac app | Not started |
+| Clipboard (from ClipBridge) | Rules in `core`; the rest not moved yet |
+| Hand-off | Rules in `core`; phone and Mac sides still live in the LibrePods fork |
+
+The order of work is in [docs/PLAN.md](docs/PLAN.md).
+
+## How it is built
+
+One language. The phone app and the Mac app are both Kotlin, and everything they must agree on
+lives in `core`, written and tested once: who is in the garden, how devices prove it to each
+other, what a message looks like, when the earbuds should move, which copy of the clipboard
+wins. Each app adds only what its platform makes different: Bluetooth, sound, the clipboard
+itself, and the screen.
+
+```
+core/      Shared Kotlin, no Android or macOS code. Used unchanged by both apps.
+android/   The phone app (planned).
+mac/       The Mac app: Kotlin, with a thin Swift layer for what only macOS can do (planned).
+docs/      ARCHITECTURE.md  how the pieces fit
+           PROTOCOL.md      what devices say to each other
+           DESIGN.md        how it should look and feel
+           PLAN.md          the order of work, and what comes from where
+```
+
+## Build and test
+
+Needs a JDK 17 or later (Android Studio's is fine).
+
+```bash
+./gradlew :core:test
+```
+
+## Licence
+
+GPL-3.0-or-later; see [LICENSE](LICENSE). The phone app descends from
+[LibrePods](https://github.com/librepods-org/librepods) by Kavish Devar and contributors, which
+is under the same licence.
