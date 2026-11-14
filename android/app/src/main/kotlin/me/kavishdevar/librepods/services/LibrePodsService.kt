@@ -1521,6 +1521,8 @@ class LibrePodsService: Service() {
         val bondedDevices = bluetoothAdapter.bondedDevices
 
         bondedDevices.forEach { bluetoothDevice ->
+            // Already listed (Bluetooth came on again): a second object for it would orphan the first.
+            if (devices.value.containsKey(MacAddress(bluetoothDevice.address))) return@forEach
             val device = createDevice(bluetoothDevice)
             if (device != null) {
                 val notificationManager = getSystemService(NotificationManager::class.java)
@@ -1533,6 +1535,17 @@ class LibrePodsService: Service() {
 
                 _devices.update { it + (device.macAddress to device) }
             }
+        }
+    }
+
+    // Bluetooth came on. Started with it off (after an update or a restart), the service listed no
+    // paired devices, and nothing listed them later: the 10 Pro's hand-off knew no AirPods at all
+    // and never took them, whatever played.
+    private val adapterReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent) {
+            if (intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, -1) != BluetoothAdapter.STATE_ON) return
+            Log.i(TAG, "Bluetooth is on; listing paired devices again")
+            loadDevices()
         }
     }
 
@@ -1603,10 +1616,12 @@ class LibrePodsService: Service() {
         }
 
         registerReceiver(bluetoothReceiver, intentFilter, RECEIVER_EXPORTED)
+        registerReceiver(adapterReceiver, IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED), RECEIVER_EXPORTED)
     }
 
     fun unregisterBluetoothReceivers() {
         unregisterReceiver(bluetoothReceiver)
+        runCatching { unregisterReceiver(adapterReceiver) }
     }
 
     /**
