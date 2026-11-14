@@ -9,11 +9,10 @@ Decisions already made are at the end.
 
 `core/`: garden key, device list and how members keep it the same, encrypted link, pairing
 codes and the two ways to join, the saved garden, the node that links members over Wi-Fi,
-beacons, hand-off rules, clipboard rules. 56 tests, no devices needed (gardens link over
-localhost).
+beacons, hand-off and clipboard rules and their channels, pictures of devices. 83 tests, no
+devices needed (gardens link over localhost).
 
-Still to add as the steps below need them: the messages for the clipboard and hand-off
-channels; the same link over Bluetooth; a new key for the garden when a device is lost.
+Still to add: the same link over Bluetooth; a new key for the garden when a device is lost.
 
 ### 2. Design the screens. Done (light mode)
 
@@ -76,24 +75,43 @@ a Pixel 6a scanned this Mac's code with its camera, the Mac joined the phone's g
 pairs of earbuds in it, each shows the other as nearby, and after the Mac app restarted the
 phone found it again by itself. That is the test this step was to be done by.
 
-Still to do: the menu-bar panel as designed (today the menu-bar item only opens the window or quits); start at
-login; listening for other Macs (it announces, phones find it, but two Macs don't find each
-other yet); sharing a Mac's picture with the garden so phones show it; the Swift native layer;
-a slim, properly packaged app (see Open questions).
+Since then: the Swift native layer (`mac/native`: pasteboard, Bonjour, the AirPods, sound output,
+beacons, media keys); the menu-bar panel as designed; start at login; finding other members by
+Bonjour, so two Macs find each other and a restarted Mac is found again; and this Mac's picture
+given to the garden, which members pass on (channel 5), so a phone shows a Mac as it looks.
 
-### 5. Hand-off on the core
+Still to do: a slim, properly packaged app (see Open questions).
 
-Move the phone and Mac sides of hand-off (built in the LibrePods fork on 14 Nov 2026) onto
-`core`'s `Handoff` rules and garden beacons. The Mac's Swift code keeps only the doing: connect,
-release, read the AirPods' broadcasts, mute, pause. Done when the timings and behaviour match
-what was measured then, with the rules running from `core` on both sides.
+### 5. Hand-off on the core. In progress
 
-### 6. The helper, and the clipboard
+Done: the rules and their timing are one class in `core`, `HandoffEngine`, with 13 tests: it
+waits out short sounds, keeps the speakers quiet meanwhile, says "taking" before interrupting,
+gives way to a device that says so, backs off after being overruled, and follows the device in
+use. What a device says about the earbuds goes over the garden link (channel 3) and as a beacon
+made from the garden's key. With more than two devices nothing changes: whoever holds the
+earbuds says how busy it is and each of the others decides for itself; between two Macs macOS
+moves AirPods itself, so a Mac leaves another Mac's AirPods alone.
 
-Bring ClipBridge's shell-user helper and on-device debugging setup into the phone app as
-OpenGarden's helper, inside the designed setup path. Bring its clipboard reading and writing
-across on both platforms, speaking on the garden link instead of its own connection. Done when
-ClipBridge's 15 end-to-end checks pass against OpenGarden.
+Done on the Mac: the native layer sees and does (connect, release, read the AirPods'
+broadcasts, mute, pause), `MacHandoff` feeds the engine. Not yet run against real AirPods from
+the installed app: that needs the person to allow Bluetooth once.
+
+To do on the phone: feed the same engine from the earbuds service and take out the service's own
+rules. Then measure against 14 Nov 2026 (Mac takes in about 1.3 s, phone in about 2.1 s).
+
+### 6. The helper, and the clipboard. In progress
+
+Done: the clipboard's messages and rules in `core` (`ClipboardSync`, channel 2, tested with three
+members: the device that copies sends to every member that is awake, a sleeping phone catches up
+when it wakes, the newest copy wins everywhere). Done on the Mac and checked with the real app and
+two test members: text both ways, an image onto the Mac's pasteboard, a file copied in Finder
+arriving byte for byte, and catching up after a restart. Two Macs: what the garden puts on a
+Mac's pasteboard is kept from Apple's own clipboard sharing, and what Apple's sharing brought
+from another Mac is left alone, so nothing is sent twice.
+
+In progress on the phone: ClipBridge's shell-user helper and on-device debugging setup, as
+OpenGarden's helper, inside the designed setup path. Done when ClipBridge's 15 end-to-end checks
+(`tools/clipboard-e2e.sh`) pass against OpenGarden.
 
 Then move the virtual head tracker (system-wide spatial audio) from Shizuku to the helper, and
 remove Shizuku.

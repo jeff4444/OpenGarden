@@ -139,6 +139,11 @@ the items (kind, mime, name, bytes): a local copy whose digest equals what the d
 holds is not a new copy. A copy is at most 100 MB and 20 items; `kind` is TEXT, HTML (beside
 text) or FILE (an image is a file with an image type).
 
+On a Mac, a copy the garden delivers is written for this Mac only (`.currentHostOnly`), so
+Apple's own clipboard sharing doesn't pass it on to other Apple devices a second time, and a
+clipboard that Apple's sharing brought from another Mac (`com.apple.is-remote-clipboard`) is
+not treated as a copy made here: the Mac it was copied on shares it with the garden itself.
+
 ## Hand-off (channel 3)
 
 `{"e": earbuds, "s": state}`: what the sender is doing with those earbuds (their Bluetooth
