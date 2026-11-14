@@ -26,6 +26,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -58,6 +59,8 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -89,9 +92,19 @@ fun Say(
     )
 }
 
+/** How much something darkens while it is pressed, and while a pointer is over it. */
+private const val PRESSED_SHADE = 0.10f
+private const val HOVERED_SHADE = 0.07f
+/** A card that stands on the ground gets a line round it instead: darkened, it would sink into the ground. */
+private const val HOVERED_OUTLINE = 0.22f
+
 /**
  * Anything that can be pressed. It gives a little under the finger (and darkens a touch), which
- * is the whole of the design's press feedback; rows inside a card darken without moving.
+ * is the whole of the design's press feedback; rows inside a card darken without moving. Under a
+ * pointer (a Mac's, or a mouse on a phone) it says it can be pressed before it is: the pointer
+ * turns into a hand, and it darkens a little less than for a press. A card standing on the
+ * ground (a tile, a round button) gets a line round it instead, since darkened it would only
+ * sink into the ground.
  */
 @Composable
 internal fun Pressable(
@@ -107,15 +120,28 @@ internal fun Pressable(
 ) {
     val source = remember { MutableInteractionSource() }
     val pressed by source.collectIsPressedAsState()
+    val hovered by source.collectIsHoveredAsState()
     val scale by animateFloatAsState(if (pressed && gives) 0.97f else 1f, spring(dampingRatio = 0.7f, stiffness = 600f), label = "press")
-    val shade by animateColorAsState(if (pressed) look.colors.text.copy(alpha = 0.07f) else Color.Transparent, label = "shade")
+    // A card of its own, as against a row inside one (those don't give).
+    val standsAlone = gives && color == look.colors.card
+    val shade by animateColorAsState(
+        when {
+            pressed -> look.colors.text.copy(alpha = PRESSED_SHADE)
+            hovered && enabled && !standsAlone -> look.colors.text.copy(alpha = HOVERED_SHADE)
+            else -> Color.Transparent
+        },
+        label = "shade",
+    )
+    val outline by animateColorAsState(if (hovered && enabled && standsAlone) look.colors.text.copy(alpha = HOVERED_OUTLINE) else Color.Transparent, label = "outline")
     Box(
         modifier = modifier
             .graphicsLayer { scaleX = scale; scaleY = scale; alpha = if (enabled) 1f else 0.4f }
             .clip(shape)
             .background(color)
             .clickable(interactionSource = source, indication = null, enabled = enabled, role = Role.Button, onClick = onClick)
+            .then(if (enabled) Modifier.pointerHoverIcon(PointerIcon.Hand) else Modifier)
             .background(shade)
+            .border(1.5.dp, outline, shape)
             .then(if (says != null) Modifier.semantics { contentDescription = says } else Modifier),
         contentAlignment = align,
         content = content,
@@ -271,14 +297,19 @@ fun Note(icon: ImageVector, text: String, modifier: Modifier = Modifier) {
 /** A switch. [says] names what it turns on and off, for people who can't see it. */
 @Composable
 fun Toggle(on: Boolean, says: String, onChange: (Boolean) -> Unit, modifier: Modifier = Modifier) {
+    val source = remember { MutableInteractionSource() }
+    val hovered by source.collectIsHoveredAsState()
     val track by animateColorAsState(if (on) look.colors.accent else look.colors.track, label = "track")
+    val shade by animateColorAsState(if (hovered) look.colors.text.copy(alpha = HOVERED_SHADE * 2) else Color.Transparent, label = "shade")
     val knob by animateFloatAsState(if (on) 1f else 0f, spring(dampingRatio = 0.8f, stiffness = 500f), label = "knob")
     Box(
         modifier
             .size(width = 52.dp, height = 32.dp)
             .clip(RoundedCornerShape(16.dp))
             .background(track)
-            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, role = Role.Switch) { onChange(!on) }
+            .clickable(interactionSource = source, indication = null, role = Role.Switch) { onChange(!on) }
+            .pointerHoverIcon(PointerIcon.Hand)
+            .background(shade)
             .semantics { contentDescription = says }
             .padding(4.dp),
     ) {

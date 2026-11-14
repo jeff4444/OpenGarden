@@ -29,6 +29,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.ImageComposeScene
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.unit.Density
 import dev.opengarden.core.DeviceKind
 import dev.opengarden.core.DeviceRecord
@@ -51,21 +53,28 @@ import java.io.File
  */
 fun main(args: Array<String>) {
     val folder = File(args.firstOrNull() ?: "snapshots").apply { mkdirs() }
-    fun draw(name: String, width: Int, height: Int, dark: Boolean = false, content: @Composable () -> Unit) {
+    fun draw(name: String, width: Int, height: Int, dark: Boolean = false, pointer: Offset? = null, content: @Composable () -> Unit) {
         val scale = 2f
         val scene = ImageComposeScene((width * scale).toInt(), (height * scale).toInt(), Density(scale)) { MacLook(dark) { content() } }
         // Twice: pictures and fonts load on the first pass.
         scene.render()
+        // With the pointer resting somewhere, to see what being pointed at looks like.
+        if (pointer != null) {
+            // As a window does it: the pointer comes in, then moves to where it rests.
+            scene.sendPointerEvent(PointerEventType.Enter, pointer * scale)
+            scene.sendPointerEvent(PointerEventType.Move, pointer * scale)
+            for (frame in 1..30) scene.render(frame * 16_000_000L)
+        }
         val picture = scene.render(1_000_000_000L)
         File(folder, "$name.png").writeBytes(picture.encodeToData(EncodedImageFormat.PNG)!!.bytes)
         scene.close()
         println("drew $name")
     }
-    Samples.all().forEach { draw(it.name, it.width, it.height, it.dark, it.content) }
+    Samples.all().forEach { draw(it.name, it.width, it.height, it.dark, it.pointer, it.content) }
 }
 
 /** A screen to draw, with made-up contents. */
-class Sample(val name: String, val width: Int, val height: Int, val dark: Boolean = false, val content: @Composable () -> Unit)
+class Sample(val name: String, val width: Int, val height: Int, val dark: Boolean = false, val pointer: Offset? = null, val content: @Composable () -> Unit)
 
 object Samples {
     private const val MAC = "00000000000000000000000000000001"
@@ -106,6 +115,12 @@ object Samples {
                 MacClipboardView(true, "Not shared with anyone yet", null, waiting = "Pixel 6a isn’t sharing yet: set up Clipboard on its own page"), {},
             )
         },
+        // The pointer over a device's tile, and over a button: each says it can be pressed.
+        Sample("mac-garden-pointer-on-tile", 1080, 700, pointer = Offset(672f, 473f)) { MacGardenScreen(garden, Place.Garden, {}, noAdd, {}, MacClipboardView(true, "Shared with Pixel 10 Pro", null)) },
+        Sample("mac-garden-pointer-on-button", 1080, 700, dark = true, pointer = Offset(132f, 661f)) { MacGardenScreen(garden, Place.Garden, {}, noAdd, {}, MacClipboardView(true, "Shared with Pixel 10 Pro", null)) },
+        Sample("mac-garden-pointer-on-row", 1080, 700, pointer = Offset(132f, 385f)) { MacGardenScreen(garden, Place.Garden, {}, noAdd, {}, MacClipboardView(true, "Shared with Pixel 10 Pro", null)) },
+        Sample("mac-garden-pointer-on-switch", 1080, 700, pointer = Offset(618f, 164f)) { MacGardenScreen(garden, Place.Garden, {}, noAdd, {}, MacClipboardView(true, "Shared with Pixel 10 Pro", null)) },
+        Sample("mac-garden-pointer-on-tile-dark", 1080, 700, dark = true, pointer = Offset(672f, 473f)) { MacGardenScreen(garden, Place.Garden, {}, noAdd, {}, MacClipboardView(true, "Shared with Pixel 10 Pro", null)) },
         Sample("mac-garden-dark", 1080, 700, dark = true) {
             MacGardenScreen(garden, Place.Garden, {}, noAdd, {}, MacClipboardView(false, "", null))
         },

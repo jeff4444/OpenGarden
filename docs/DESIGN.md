@@ -76,6 +76,10 @@ Dark mode and the states in between (connecting, taking the earbuds, errors) are
   that really share; a device that is nearby but not sharing (a phone whose one-time step isn't
   done, a Mac with the switch off) is named under it, with what to do. A phone's own row on its
   garden screen says "Clipboard not set up" until the step is done.
+- **Under a pointer, everything that can be pressed says so.** The drawings showed no pointer.
+  The pointer turns into a hand; a tile or a button standing on the ground gets a line round it
+  (darkened, it would sink into the ground); a row, a filled button or a switch darkens a
+  little, less than it does for a press.
 - **Hand-off's choices on the phone are the Mac's three,** in the same words (on the AirPods'
   "Configure automatic connections" page, still in LibrePods' look).
 - **No "Adding a Mac instead?" on the join screen.** A phone that isn't in a garden can't let a
