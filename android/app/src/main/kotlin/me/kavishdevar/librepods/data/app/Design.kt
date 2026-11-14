@@ -7,8 +7,8 @@ import androidx.compose.ui.unit.dp
 import com.materialkolor.PaletteStyle
 
 data class Design(
-    val system: DesignSystem = DesignSystem.Apple,
-    val iconStyle: IconStyle = IconStyle.Apple,
+    val system: DesignSystem = DesignSystem.Material,
+    val iconStyle: IconStyle = IconStyle.Material,
 
     val blurTopBarInMaterial: Boolean = false,
     val progressiveBlurEnabled: Boolean = false,

@@ -114,8 +114,29 @@ fun AppAppearanceSettingsScreen(
                 )
             }
 
-            // (LibrePods let the look of its pages be chosen. OpenGarden has one look, the garden's,
-            // so that its pages and the garden's are one product; see docs/DESIGN.md.)
+            StyledList(
+                title = stringResource(R.string.design_system),
+            ) {
+                // Material 3 Expressive is OpenGarden's look (docs/DESIGN.md); Apple is the
+                // alternative. The font is chosen on its own below: both use the garden's Inter.
+                styledListItem(
+                    contentText = stringResource(R.string.material3e),
+                    selected = designSystem == DesignSystem.Material,
+                    onClick = {
+                        onDesignSystemChanged(DesignSystem.Material)
+                        onIconStyleChanged(IconStyle.Material)
+                    },
+                )
+
+                styledListItem(
+                    contentText = stringResource(R.string.apple),
+                    selected = designSystem == DesignSystem.Apple,
+                    onClick = {
+                        onDesignSystemChanged(DesignSystem.Apple)
+                        onIconStyleChanged(IconStyle.Apple)
+                    },
+                )
+            }
 
             StyledList(title = stringResource(R.string.icons)) {
                 styledListItem(

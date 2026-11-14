@@ -21,7 +21,7 @@ import me.kavishdevar.librepods.repository.WidgetConfigRepository
 import me.kavishdevar.librepods.services.LibrePodsAccessibilityService
 
 /** Saved settings have been moved to OpenGarden's look (see onCreate). */
-private const val GARDEN_LOOK = "garden_look_v2"
+private const val GARDEN_LOOK = "garden_look_v3"
 
 class LibrePodsApplication: Application() {
     lateinit var database: LibrePodsDatabase
@@ -67,16 +67,16 @@ class LibrePodsApplication: Application() {
             appDataRepository.awaitInitialized()
         }
 
-        // Once: settings saved before the pages from LibrePods took OpenGarden's look still carry
-        // LibrePods' own look (its segmented Material lists, Roboto Flex and blue). Move them to the
-        // garden's: cards with hairlines, Inter and green. A choice made after this is the
-        // person's own and stays.
+        // Once: move saved settings to OpenGarden's look: Material 3 Expressive with Material
+        // Symbols, Inter and the garden's green. (An earlier version of this moved every phone to
+        // the Apple look, which nobody had chosen.) A choice made after this is the person's own
+        // and stays.
         val looks = getSharedPreferences("opengarden", MODE_PRIVATE)
         if (!looks.getBoolean(GARDEN_LOOK, false)) {
             appDataRepository.updateSettings { saved ->
                 saved.copy(
-                    designSystem = me.kavishdevar.librepods.data.app.DesignSystem.Apple,
-                    iconStyle = me.kavishdevar.librepods.data.app.IconStyle.Apple,
+                    designSystem = me.kavishdevar.librepods.data.app.DesignSystem.Material,
+                    iconStyle = me.kavishdevar.librepods.data.app.IconStyle.Material,
                     fontSettings = saved.fontSettings.copy(fontFamilyOption = me.kavishdevar.librepods.data.app.FontFamilyOption.Inter),
                     overrideMaterialColor = if (saved.overrideMaterialColor == androidx.compose.ui.graphics.Color(0xFF007AFF)) androidx.compose.ui.graphics.Color(0xFF1A7F45) else saved.overrideMaterialColor,
                 )

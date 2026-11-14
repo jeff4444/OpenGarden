@@ -25,7 +25,7 @@ data class AppSettingsEntity(
     @ColumnInfo(defaultValue = "System")
     val nightMode: NightTheme = NightTheme.System,
     @ColumnInfo(defaultValue = "Material")
-    val designSystem: DesignSystem = DesignSystem.Apple,
+    val designSystem: DesignSystem = DesignSystem.Material,
 
     @ColumnInfo(defaultValue = "Default")
     val colorStyle: ColorStyle = ColorStyle.Default,
@@ -39,7 +39,7 @@ data class AppSettingsEntity(
     val fontSettings: FontSettings = FontSettings(),
 
     @ColumnInfo(defaultValue = "Material")
-    val iconStyle: IconStyle = IconStyle.Apple,
+    val iconStyle: IconStyle = IconStyle.Material,
 
     @ColumnInfo(defaultValue = "1")
     val blurTopBarInMaterial: Boolean = true,
