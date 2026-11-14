@@ -70,7 +70,12 @@ itself through the phone's own Wireless debugging (ClipBridge's technique, no co
 
 - reading the clipboard in the background, for the shared clipboard;
 - creating the virtual head tracker for system-wide spatial audio (today this needs Shizuku;
-  the helper replaces it).
+  the helper replaces it);
+- making the AirPods' own high-quality mic the phone's microphone for other apps. The AirPods
+  stream it over the control link the app already holds (AAC-ELD, 64 kHz mono) while the music
+  keeps playing; the app decodes it and the helper, which may change where recordings come from,
+  plays it into an audio-policy mix that takes the mic's place. Apps that pick a mic themselves
+  (Recorder) and calls are left alone.
 
 ## The Mac
 
