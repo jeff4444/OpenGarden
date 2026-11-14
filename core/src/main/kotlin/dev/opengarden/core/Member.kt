@@ -76,6 +76,24 @@ class Member(private val platform: Platform, private val changed: (State) -> Uni
         val self: DeviceRecord? get() = devices.firstOrNull { it.id == selfId }
     }
 
+    /**
+     * Something built on the garden: the shared clipboard, hand-off, whatever comes next. It has a
+     * channel of its own on every link, and hears when members come and go. All its calls arrive
+     * one at a time on one thread, in the order things happened.
+     */
+    interface Feature {
+        /** Its channel on the garden's links (see docs/PROTOCOL.md). */
+        val channel: Int
+
+        /** This device has just been linked to [member]: say whatever a new link needs to hear. */
+        fun linked(member: String) {}
+
+        fun unlinked(member: String) {}
+
+        /** [member] sent this on the feature's channel. */
+        fun received(member: String, body: ByteArray)
+    }
+
     /** Earbuds this device is paired with, as its earbuds code knows them. */
     data class Earbuds(val address: String, val name: String, val model: String, val details: Map<String, String> = emptyMap())
 
@@ -86,11 +104,15 @@ class Member(private val platform: Platform, private val changed: (State) -> Uni
     // One thing at a time: every change to the garden happens on this thread.
     private val turn = Executors.newSingleThreadScheduledExecutor { Thread(it, "garden").apply { isDaemon = true } }
 
+    // Features hear about the garden on a thread of their own, so a slow one can't hold it up.
+    private val featureTurn = Executors.newSingleThreadExecutor { Thread(it, "garden-features").apply { isDaemon = true } }
+    private val features = java.util.concurrent.ConcurrentHashMap<Int, Feature>()
+
     private val gardenFile = File(platform.folder, "garden.json")
     private val seenFile = File(platform.folder, "garden-seen.txt")
 
     private var garden: Garden? = null
-    private var node: Node? = null
+    @Volatile private var node: Node? = null
     private var discovery: Discovery? = null
     private val lastHere = HashMap<String, Long>()
     /** Where the member that let this device in is, until this device has linked to anyone once. */
@@ -101,13 +123,24 @@ class Member(private val platform: Platform, private val changed: (State) -> Uni
         override fun linksChanged(linked: Set<String>) {
             turn.execute {
                 val now = System.currentTimeMillis()
+                val before = state.linked
                 // Stamp both those here now and those that just left.
-                for (id in linked + state.linked) lastHere[id] = now
+                for (id in linked + before) lastHere[id] = now
+                for (feature in features.values) {
+                    for (id in linked - before) featureTurn.execute { runCatching { feature.linked(id) } }
+                    for (id in before - linked) featureTurn.execute { runCatching { feature.unlinked(id) } }
+                }
                 if (linked.isNotEmpty()) inviter = null
                 // One member a line: its id, a space, when it was last here.
                 runCatching { seenFile.writeText(lastHere.entries.joinToString("\n") { "${it.key} ${it.value}" }) }
                 publish()
             }
+        }
+
+        override fun received(from: String, channel: Int, body: ByteArray) {
+            val feature = features[channel] ?: return
+            // Waits for the feature, so a member sending faster than this device can take it in is slowed down.
+            runCatching { featureTurn.submit { feature.received(from, body) }.get() }
         }
 
         override fun devicesChanged(changed: List<DeviceRecord>) {
@@ -243,6 +276,18 @@ class Member(private val platform: Platform, private val changed: (State) -> Uni
         }
     }
 
+    /** Adds a feature. Members already linked are announced to it as if they had just linked. */
+    fun add(feature: Feature) {
+        features[feature.channel] = feature
+        turn.execute { for (id in state.linked) featureTurn.execute { runCatching { feature.linked(id) } } }
+    }
+
+    /** Sends a feature's message to one member. False if this device isn't linked to it. */
+    fun send(to: String, channel: Int, body: ByteArray): Boolean = node?.send(to, channel, body) ?: false
+
+    /** Sends a feature's message to every linked member; returns who it went to. */
+    fun sendAll(channel: Int, body: ByteArray): Set<String> = state.linked.filter { send(it, channel, body) }.toSet()
+
     /** Call when the person has just allowed the local network: finding and linking can begin. */
     fun allowed() {
         turn.execute {
@@ -260,6 +305,7 @@ class Member(private val platform: Platform, private val changed: (State) -> Uni
             node = null
         }
         turn.shutdown()
+        featureTurn.shutdown()
     }
 
     private fun become(garden: Garden, from: Pair<List<String>, Int>?) {

@@ -118,4 +118,35 @@ class MemberTest {
         assertNull(a.invite())
         assertTrue(first.folder.listFiles().orEmpty().none { it.name.startsWith("garden") })
     }
+
+    @Test
+    fun `a feature hears members come and go and what they send, on its own channel`() {
+        class Chat(val heard: MutableList<String> = java.util.concurrent.CopyOnWriteArrayList()) : Member.Feature {
+            override val channel = 16
+            override fun linked(member: String) { heard += "linked" }
+            override fun unlinked(member: String) { heard += "unlinked" }
+            override fun received(member: String, body: ByteArray) { heard += body.toString(Charsets.UTF_8) }
+        }
+        val a = Device("Pixel 10 Pro", DeviceKind.PHONE).open()
+        a.start()
+        val chatA = Chat().also(a::add)
+        val b = Device("Mac", DeviceKind.MAC).open()
+        val chatB = Chat().also(b::add)
+        b.join(Invite.decode(a.invite()!!)!!)
+        eventually("each feature hears of the link") { chatA.heard == listOf("linked") && chatB.heard == listOf("linked") }
+
+        assertTrue(a.send(b.state.selfId, 16, "one".toByteArray()))
+        assertEquals(setOf(a.state.selfId), b.sendAll(16, "two".toByteArray()))
+        // Another feature's channel is not this one's business.
+        a.send(b.state.selfId, 17, "elsewhere".toByteArray())
+        eventually("each hears the other, and only on its channel") { chatB.heard == listOf("linked", "one") && chatA.heard == listOf("linked", "two") }
+
+        // A feature added late (here, in place of the first) is told who is already here.
+        val late = Chat().also(a::add)
+        eventually("the late feature hears of the member already linked") { late.heard == listOf("linked") }
+
+        b.close()
+        eventually("and of its going") { late.heard.last() == "unlinked" }
+        assertEquals(false, a.send(b.state.selfId, 16, "nobody".toByteArray()))
+    }
 }
