@@ -9,6 +9,9 @@
 #   ./release.sh upload     make that release from what build/release/ already holds, without
 #                           building again: for when those very files have just been tried out.
 #
+# Publishing a version that was published before replaces that release's files and notes and
+# moves its tag to the commit that is checked out.
+#
 # The phone app: with a release key (RELEASE_STORE_FILE, RELEASE_STORE_PASSWORD, RELEASE_KEY_ALIAS
 # and RELEASE_KEY_PASSWORD in local.properties, which is never committed) it is the release build.
 # Without one it is the debug build, signed with this computer's debug key: it installs and
@@ -75,7 +78,20 @@ ls "$out"/OpenGarden-"$version"-android.apk "$out"/OpenGarden-"$version"-mac-*.d
 notes="docs/releases/$version.md"
 [ -f "$notes" ] || { echo "Write $notes first: what is in this release and how to install it." >&2; exit 1; }
 
-echo "==> Publishing v$version"
-if [ "$stage" = "stable" ]; then pre=""; else pre="--prerelease"; fi
-gh release create "v$version" $pre --target "$(git rev-parse HEAD)" --title "OpenGarden $version" --notes-file "$notes" \
-    "$out"/OpenGarden-* "$out/SHA256SUMS.txt"
+if gh release view "v$version" >/dev/null 2>&1; then
+    # Published before under this version: the same release gets these files and notes, and its
+    # tag moves to this commit, so that the source behind the tag is the source of the files.
+    echo "==> Replacing the files of v$version"
+    git tag -f "v$version" HEAD >/dev/null
+    git push -q -f origin "refs/tags/v$version"
+    for old in $(gh release view "v$version" --json assets -q '.assets[].name'); do
+        gh release delete-asset "v$version" "$old" -y >/dev/null
+    done
+    gh release upload "v$version" "$out"/OpenGarden-* "$out/SHA256SUMS.txt"
+    gh release edit "v$version" --notes-file "$notes" >/dev/null
+else
+    echo "==> Publishing v$version"
+    if [ "$stage" = "stable" ]; then pre=""; else pre="--prerelease"; fi
+    gh release create "v$version" $pre --target "$(git rev-parse HEAD)" --title "OpenGarden $version" --notes-file "$notes" \
+        "$out"/OpenGarden-* "$out/SHA256SUMS.txt"
+fi
