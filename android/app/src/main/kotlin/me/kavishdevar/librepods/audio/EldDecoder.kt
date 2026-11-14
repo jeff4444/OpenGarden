@@ -23,6 +23,10 @@ class EldDecoder: AutoCloseable{
 
     private val info = BufferInfo()
 
+    /** What the decoded sound is (rate, channels), once the decoder has said. */
+    @Volatile var outputFormat: MediaFormat? = null
+        private set
+
     init {
         val format = MediaFormat.createAudioFormat(
             MediaFormat.MIMETYPE_AUDIO_AAC,
@@ -84,7 +88,7 @@ class EldDecoder: AutoCloseable{
                 }
 
                 output == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
-                    // ignore
+                    outputFormat = codec.outputFormat
                 }
 
                 output == MediaCodec.INFO_TRY_AGAIN_LATER -> {

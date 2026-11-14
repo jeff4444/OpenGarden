@@ -274,6 +274,54 @@ class HelperLink(context: Context) {
         runCatching { to.channel.send(CH_JSON, JSONObject().put("t", "head.stop").bytes()) }
     }
 
+    // ---- The AirPods' mic as the phone's microphone: only the helper may change where other apps'
+    // recordings come from (roadmap #13).
+
+    private val micAnswer = java.util.concurrent.atomic.AtomicReference<CompletableFuture<Boolean>?>()
+    @Volatile private var micTo: Session? = null
+
+    /** The helper has the AirPods in place as the microphone, for this app. */
+    val micUp: Boolean get() = micTo != null
+
+    /** An app is recording through the AirPods now, so their sound is wanted. */
+    @Volatile var micWanted: Boolean = false
+        private set
+
+    /** Called when [micWanted] changes, or the microphone went away with the helper's connection. */
+    @Volatile var onMicChanged: () -> Unit = {}
+
+    /** Has the helper put the AirPods in as the microphone, for sound at [rate] Hz. Waits up to 5 s; call it off the main thread. */
+    fun micOn(rate: Int): Boolean {
+        val to = lock.withLock { session } ?: return false
+        val answer = CompletableFuture<Boolean>()
+        micAnswer.set(answer)
+        micWanted = false
+        return try {
+            to.channel.send(CH_JSON, JSONObject().put("t", "mic.on").put("rate", rate).bytes())
+            answer.get(5, TimeUnit.SECONDS).also { if (it) micTo = to }
+        } catch (e: Exception) {
+            Log.i(TAG, "the microphone wasn't put in place: ${e.javaClass.simpleName}")
+            false
+        } finally {
+            micAnswer.compareAndSet(answer, null)
+        }
+    }
+
+    /** The AirPods' mic, decoded: 16-bit mono at the rate [micOn] was given. */
+    fun micSound(pcm: ByteArray) {
+        val to = micTo ?: return
+        // If the connection has just gone, the reader notices and says so.
+        runCatching { to.channel.send(CH_MIC, pcm) }
+    }
+
+    /** Gives other apps the phone's own mic back. */
+    fun micOff() {
+        val to = micTo ?: return
+        micTo = null
+        micWanted = false
+        runCatching { to.channel.send(CH_JSON, JSONObject().put("t", "mic.off").bytes()) }
+    }
+
     /** Begins the one-time setup: a notification that takes the six-digit pairing code. Call it with the app in front. */
     fun startPairing() {
         start()
@@ -467,6 +515,12 @@ class HelperLink(context: Context) {
                 running = false
                 answers.values.forEach { it.complete(false) }
                 headAnswer.get()?.complete(false)
+                micAnswer.get()?.complete(false)
+                if (micTo === mine) {
+                    micTo = null
+                    micWanted = false
+                    events.execute { runCatching { onMicChanged() } }
+                }
                 if (headTo === mine) {
                     headTo = null
                     headHost = -1
@@ -584,6 +638,11 @@ class HelperLink(context: Context) {
                     "wrote" -> answers[message.optString("id")]?.complete(message.optBoolean("ok", false))
                     "head.started" -> headAnswer.get()?.complete(message.optBoolean("ok", false))
                     "head.host" -> if (headTo === from) headHost = message.optInt("state", -1)
+                    "mic.ready" -> micAnswer.get()?.complete(message.optBoolean("ok", false))
+                    "mic.wanted" -> if (micTo === from) {
+                        micWanted = message.optBoolean("on", false)
+                        events.execute { runCatching { onMicChanged() } }
+                    }
                 }
             }
         } finally {
@@ -627,6 +686,7 @@ class HelperLink(context: Context) {
         private const val CH_JSON = 1
         private const val CH_DATA = 2
         private const val CH_HEAD = 3
+        private const val CH_MIC = 4
         private const val CHUNK = 256 * 1024
         private const val CONNECT_MS = 500
         private const val HANDSHAKE_MS = 3000

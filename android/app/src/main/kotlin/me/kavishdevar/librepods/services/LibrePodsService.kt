@@ -52,6 +52,7 @@ import android.widget.Toast
 import androidx.core.app.NotificationCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
@@ -127,6 +128,10 @@ private const val MEDIA_TAKE_TIMEOUT_MS = 7_000L
 //   adb shell am broadcast -a me.kavishdevar.librepods.DEBUG_HANDOFF -p dev.opengarden.dev
 private const val DEBUG_HANDOFF = "me.kavishdevar.librepods.DEBUG_HANDOFF"
 private const val DEBUG_SENSORS = "me.kavishdevar.librepods.DEBUG_SENSORS"
+// Streams the AirPods mic for a while and says what came (order, rate, level, what A2DP did);
+// saves it to files/mic-probe.wav:
+//   adb shell am broadcast -a me.kavishdevar.librepods.DEBUG_MIC --ei seconds 8 -p dev.opengarden.dev
+private const val DEBUG_MIC = "me.kavishdevar.librepods.DEBUG_MIC"
 // Sets or lifts the disconnect hold without connecting:
 //   adb shell am broadcast -a me.kavishdevar.librepods.DEBUG_HOLD --ez on false -p me.kavishdevar.librepods.dev2
 private const val DEBUG_HOLD = "me.kavishdevar.librepods.DEBUG_HOLD"
@@ -371,6 +376,133 @@ class LibrePodsService: Service() {
         }
     }
 
+    private fun debugMic(seconds: Int, reconnect: Boolean, start: String?, stop: String?, send: String?, fix: String?) {
+        val suspend = fix == "around"
+        val tag = "MicProbe"
+        val device = _devices.value.values.filterIsInstance<AppleDevice>()
+            .firstOrNull { it.connectionState.value == ConnectionState.CONNECTED }
+        if (device == null) {
+            Log.w(tag, "no connected AirPods")
+            return
+        }
+        fun hex(text: String) = text.replace(" ", "").chunked(2).mapNotNull { it.toIntOrNull(16)?.toByte() }.toByteArray()
+        device.aacp.traceAll = true
+        if (send != null) {
+            Log.i(tag, "sending ${send}: ${device.aacp.sendMicrophoneCommand(hex(send))}")
+            serviceCoroutineScope.launch { delay(seconds.seconds); device.aacp.traceAll = false }
+            return
+        }
+        val bt = getSystemService(BluetoothManager::class.java).adapter
+        fun audioLinks(): String {
+            val a2dp = runCatching { bt.getProfileConnectionState(BluetoothProfile.A2DP) }.getOrDefault(-1)
+            val hfp = runCatching { bt.getProfileConnectionState(BluetoothProfile.HEADSET) }.getOrDefault(-1)
+            val am = getSystemService(AudioManager::class.java)
+            val outs = am.getDevices(AudioManager.GET_DEVICES_OUTPUTS).filter { it.type == android.media.AudioDeviceInfo.TYPE_BLUETOOTH_A2DP || it.type == android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO }
+                .joinToString { "${it.type}" }
+            return "a2dp=$a2dp hfp=$hfp bt outputs=[$outs] music=${am.isMusicActive}"
+        }
+        serviceCoroutineScope.launch(Dispatchers.IO) {
+            val decoder = EldDecoder()
+            val file = java.io.File(filesDir, "mic-probe.raw")
+            val out = java.io.FileOutputStream(file)
+            var frames = 0
+            var outOfOrder = 0
+            var lastStamp: UInt? = null
+            val gaps = mutableMapOf<Long, Int>()
+            val sizes = mutableListOf<Int>()
+            var pcmBytes = 0L
+            var sumSquares = 0.0
+            var firstAt = 0L
+            Log.i(tag, "before: ${audioLinks()}")
+            val reader = launch {
+                device.microphoneFrames.collect { frame ->
+                    if (frames == 0) firstAt = android.os.SystemClock.elapsedRealtime()
+                    frames++
+                    lastStamp?.let { last ->
+                        if (frame.timestamp < last) outOfOrder++
+                        val gap = frame.timestamp.toLong() - last.toLong()
+                        gaps[gap] = (gaps[gap] ?: 0) + 1
+                    }
+                    lastStamp = frame.timestamp
+                    if (sizes.size < 4000) sizes += frame.accessUnit.size
+                    decoder.decode(frame.accessUnit) { pcm ->
+                        out.write(pcm)
+                        pcmBytes += pcm.size
+                        var i = 0
+                        while (i + 1 < pcm.size) {
+                            val v = ((pcm[i + 1].toInt() shl 8) or (pcm[i].toInt() and 0xff)).toShort().toDouble()
+                            sumSquares += v * v
+                            i += 2
+                        }
+                    }
+                }
+            }
+            val sent = if (start != null) device.aacp.sendMicrophoneCommand(hex(start)) else device.aacp.requestMicrophoneStream()
+            Log.i(tag, "asked for the mic stream (${start ?: "usual"}): $sent")
+            delay(1500)
+            Log.i(tag, "1.5 s in: $frames frames, ${audioLinks()}")
+            delay((seconds * 1000L - 1500).coerceAtLeast(0))
+            val lasted = android.os.SystemClock.elapsedRealtime() - firstAt
+            Log.i(tag, "during: ${audioLinks()}")
+            val framesAtStop = frames
+            val am = getSystemService(AudioManager::class.java)
+            val stopAt = android.os.SystemClock.elapsedRealtime()
+            if (suspend) {
+                am.setParameters("A2dpSuspended=true")
+                Log.i(tag, "A2DP suspended: ${am.getParameters("A2dpSuspended")}")
+            }
+            when (stop) {
+                null -> device.aacp.endMicrophoneStream()
+                "none" -> {}
+                else -> Log.i(tag, "stopping with $stop: ${device.aacp.sendMicrophoneCommand(hex(stop))}")
+            }
+            if (suspend) {
+                val reply = kotlinx.coroutines.withTimeoutOrNull(1500) { device.aacp.micReplies.first { it.firstOrNull() == 0x04.toByte() } }
+                Log.i(tag, "stop answered after ${android.os.SystemClock.elapsedRealtime() - stopAt} ms: ${reply?.joinToString(" ") { "%02X".format(it) }}")
+                am.setParameters("A2dpSuspended=false")
+                Log.i(tag, "A2DP resumed after ${android.os.SystemClock.elapsedRealtime() - stopAt} ms: ${am.getParameters("A2dpSuspended")}")
+            }
+            if (fix == "after") {
+                val reply = kotlinx.coroutines.withTimeoutOrNull(1500) { device.aacp.micReplies.first { it.firstOrNull() == 0x04.toByte() } }
+                Log.i(tag, "stop answered after ${android.os.SystemClock.elapsedRealtime() - stopAt} ms: ${reply?.joinToString(" ") { "%02X".format(it) }}")
+                val pausedAt = android.os.SystemClock.elapsedRealtime()
+                am.setParameters("A2dpSuspended=true")
+                am.setParameters("A2dpSuspended=false")
+                Log.i(tag, "A2DP paused and resumed in ${android.os.SystemClock.elapsedRealtime() - pausedAt} ms")
+            }
+            delay(1500)
+            Log.i(tag, "frames after the stop: ${frames - framesAtStop}")
+            reader.cancel()
+            out.close()
+            val format = decoder.outputFormat
+            decoder.close()
+            val rate = format?.getInteger(android.media.MediaFormat.KEY_SAMPLE_RATE) ?: 0
+            val channels = format?.getInteger(android.media.MediaFormat.KEY_CHANNEL_COUNT) ?: 0
+            val samples = pcmBytes / 2
+            val rms = if (samples > 0) kotlin.math.sqrt(sumSquares / samples) else 0.0
+            Log.i(tag, "got $frames frames in ${lasted} ms, $outOfOrder out of order, timestamp steps ${gaps.entries.sortedByDescending { it.value }.take(4)}, " +
+                "frame bytes ${sizes.minOrNull()}..${sizes.maxOrNull()} avg ${if (sizes.isEmpty()) 0 else sizes.sum() / sizes.size}")
+            Log.i(tag, "decoded: $rate Hz x $channels, $samples samples (${if (lasted > 0) samples * 1000 / lasted else 0} per second), rms ${"%.0f".format(rms)}")
+            // Into a WAV at the AirPods' real rate: the stream's header says 48 kHz, but 480-sample
+            // frames come 133 times a second (their timestamps step 180 at 24 kHz: 7.5 ms each).
+            if (rate > 0) {
+                val wav = java.io.File(filesDir, "mic-probe.wav")
+                wav.delete()
+                WavWriter(wav, sampleRate = me.kavishdevar.librepods.audio.SystemMicrophone.RATE, channels = channels.coerceAtLeast(1)).use { w -> w.write(file.readBytes()) }
+                Log.i(tag, "saved ${wav.length()} bytes to ${wav.path}")
+            }
+            file.delete()
+            delay(2000)
+            Log.i(tag, "2 s after the end: ${audioLinks()}")
+            device.aacp.traceAll = false
+            if (reconnect) {
+                device.reconnectA2dp()
+                delay(3000)
+                Log.i(tag, "after reconnecting A2DP: ${audioLinks()}")
+            }
+        }
+    }
+
     private fun debugSensors(intent: Intent) {
         val device = _devices.value.values.filterIsInstance<AppleDevice>()
             .firstOrNull { it.connectionState.value == ConnectionState.CONNECTED }
@@ -589,6 +721,12 @@ class LibrePodsService: Service() {
             }
             if (intent.action == DEBUG_SENSORS) {
                 debugSensors(intent)
+                return
+            }
+            if (intent.action == DEBUG_MIC) {
+                debugMic(intent.getIntExtra("seconds", 8), intent.getBooleanExtra("reconnect", false),
+                    intent.getStringExtra("start"), intent.getStringExtra("stop"), intent.getStringExtra("send"),
+                    intent.getStringExtra("fix"))
                 return
             }
             if (intent.action == DEBUG_HEAD_TRACKER) {
@@ -961,6 +1099,10 @@ class LibrePodsService: Service() {
         me.kavishdevar.librepods.spatial.system.SystemHeadTracker.init(this) {
             devices.value.values.filterIsInstance<AppleDevice>().firstOrNull { it.connectionState.value == ConnectionState.CONNECTED }
         }
+        // And their mic can be every app's microphone, at full quality (roadmap #13).
+        me.kavishdevar.librepods.audio.SystemMicrophone.init(this) {
+            devices.value.values.filterIsInstance<AppleDevice>().firstOrNull { it.connectionState.value == ConnectionState.CONNECTED }
+        }
 
         observeAppSettings()
 
@@ -994,6 +1136,7 @@ class LibrePodsService: Service() {
                 addAction(DEBUG_SENSORS)
                 addAction(DEBUG_SYSTEM_HEAD)
                 addAction(DEBUG_HANDOFF)
+                addAction(DEBUG_MIC)
             }, Manifest.permission.DUMP, null, RECEIVER_EXPORTED)
         }
 
@@ -2051,7 +2194,8 @@ class LibrePodsService: Service() {
                             it.copy(
                                 isActive = true,
                                 packetsReceived = it.packetsReceived + 1,
-                                durationMs = it.durationMs + 30,
+                                // 16-bit mono at the AirPods' 64 kHz
+                                durationMs = it.durationMs + pcm.size / 2 * 1000L / me.kavishdevar.librepods.audio.SystemMicrophone.RATE,
                                 level = calculateLevel(pcm)
                             )
                         }

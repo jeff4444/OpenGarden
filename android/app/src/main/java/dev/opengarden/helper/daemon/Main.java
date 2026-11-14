@@ -89,6 +89,14 @@ import dev.opengarden.core.SecureChannel;
  *   to the app    {"t":"head.host","state"}   what Android last asked of the sensor, when it changes
  * The head tracker goes when the app's connection does.
  *
+ * And it can make the AirPods' mic the phone's microphone for other apps (see MicInjector): only
+ * the shell may change where recordings come from.
+ *   from the app  {"t":"mic.on","rate"}   answered with {"t":"mic.ready","ok"}
+ *                 the AirPods' mic, decoded, on channel 4: 16-bit mono at that rate
+ *                 {"t":"mic.off"}
+ *   to the app    {"t":"mic.wanted","on"}   an app started or stopped recording through it
+ * The microphone goes back to the phone's own when the app's connection does.
+ *
  * Most of the clipboard handling is ClipBridge's helper, kept as it was.
  */
 public final class Main {
@@ -102,6 +110,7 @@ public final class Main {
     static final int CH_JSON = 1;
     static final int CH_DATA = 2;
     static final int CH_HEAD = 3;
+    static final int CH_MIC = 4;
     static final int CHUNK = 256 * 1024;
     static final String LABEL = "OpenGarden";
     static final String EXTRA_SUPPRESS_OVERLAY = "com.android.systemui.SUPPRESS_CLIPBOARD_OVERLAY";
@@ -447,6 +456,7 @@ public final class Main {
         }
         if (old != null) old.close(); // a new connection replaces the old one
         headStop(); // and whatever head tracker the old one asked for goes with it
+        micStop();
         Log.i("the app connected");
         if (interactive != awake) notifyAwake(); // the screen changed while we were saying hello
         sender.execute(() -> deliver(s)); // a copy made while no app was connected
@@ -461,6 +471,7 @@ public final class Main {
         if (wasCurrent) {
             Log.i("the app disconnected");
             headStop(); // nobody is left to say where the head points
+            micStop(); // nor to send the AirPods' sound
         }
     }
 
@@ -523,6 +534,45 @@ public final class Main {
         } catch (Throwable ignored) {
         }
         Log.i("the head tracker is gone");
+    }
+
+    // ------------------------------------------------------------------ the microphone
+
+    private final Object micLock = new Object();
+    private MicInjector mic;
+
+    /** Makes the AirPods' mic the microphone for other apps, fed by [s]. */
+    private boolean micStart(final Session s, int rate) {
+        micStop();
+        if (rate < 8000 || rate > 96000) return false;
+        MicInjector made = new MicInjector(on -> notifier.execute(() -> {
+            try {
+                s.send(new JSONObject().put("t", "mic.wanted").put("on", on));
+            } catch (Exception ignored) {
+            }
+        }));
+        if (!made.start(rate)) return false;
+        synchronized (micLock) {
+            mic = made;
+        }
+        return true;
+    }
+
+    private void micStop() {
+        MicInjector old;
+        synchronized (micLock) {
+            old = mic;
+            mic = null;
+        }
+        if (old != null) old.stop();
+    }
+
+    private void micSound(byte[] body) {
+        MicInjector to;
+        synchronized (micLock) {
+            to = mic;
+        }
+        if (to != null) to.write(body);
     }
 
     private void headPose(byte[] body) {
@@ -916,6 +966,10 @@ public final class Main {
                     headPose(f.getBody());
                     continue;
                 }
+                if (f.getChannel() == CH_MIC) {
+                    micSound(f.getBody());
+                    continue;
+                }
                 if (f.getChannel() != CH_JSON) continue;
                 JSONObject m = new JSONObject(new String(f.getBody(), StandardCharsets.UTF_8));
                 switch (m.optString("t")) {
@@ -928,6 +982,12 @@ public final class Main {
                         break;
                     case "head.stop":
                         headStop();
+                        break;
+                    case "mic.on":
+                        s.send(new JSONObject().put("t", "mic.ready").put("ok", micStart(s, m.optInt("rate", 64000))));
+                        break;
+                    case "mic.off":
+                        micStop();
                         break;
                     case "write":
                         if (incoming != null) { // superseded before it finished

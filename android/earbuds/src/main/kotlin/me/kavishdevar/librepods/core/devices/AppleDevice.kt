@@ -16,6 +16,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import me.kavishdevar.librepods.core.bluetooth.MacAddress
@@ -42,6 +43,8 @@ import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
 private const val TAG = "AppleDevice"
+// The recorder's name among the mic's users.
+private const val RECORDER = "recorder"
 
 @SuppressLint("MissingPermission")
 class AppleDevice(
@@ -66,8 +69,9 @@ class AppleDevice(
     private val _events = MutableSharedFlow<AppleEvent>()
     val events = _events.asSharedFlow()
 
+    // About two seconds of frames, so a slow reader loses nothing short of a stall.
     private val _microphoneFrames = MutableSharedFlow<MicrophoneFrame>(
-        extraBufferCapacity = 64
+        extraBufferCapacity = 256
     )
     val microphoneFrames = _microphoneFrames.asSharedFlow()
 
@@ -135,8 +139,8 @@ class AppleDevice(
         _events.emit(event)
     }
 
-    internal suspend fun emitMicrophoneFrame(frame: MicrophoneFrame) {
-        _microphoneFrames.emit(frame)
+    internal fun emitMicrophoneFrame(frame: MicrophoneFrame) {
+        _microphoneFrames.tryEmit(frame)
     }
 
     val aacp = AACPManager(this)
@@ -287,14 +291,81 @@ class AppleDevice(
 
     suspend fun readATTCharacteristic(handle: ATTHandle): ByteArray? = att.readCharacteristic(handle)
 
-    fun requestMicrophoneStream() = aacp.requestMicrophoneStream()
-    fun endMicrophoneStream() {
-        aacp.endMicrophoneStream()
-        reconnectA2dp()
+    // Who is using the AirPods' mic (the recorder, Android's microphone): the stream runs while
+    // anyone is, so one stopping doesn't cut the other off.
+    private val micUsers = mutableSetOf<String>()
+
+    /** The mic stream is on (someone is using it). */
+    val microphoneOpen: Boolean get() = synchronized(micUsers) { micUsers.isNotEmpty() }
+
+    /** Starts the AirPods' mic stream for [user], if it isn't already running for someone else. */
+    fun openMicrophone(user: String): Boolean = synchronized(micUsers) {
+        val first = micUsers.isEmpty()
+        micUsers += user
+        if (first) aacp.requestMicrophoneStream() else true
+    }
+
+    /** [user] is done with the mic; the stream stops when nobody is using it. */
+    fun closeMicrophone(user: String) = synchronized(micUsers) {
+        if (micUsers.remove(user) && micUsers.isEmpty()) endMicrophoneStream()
+    }
+
+    /** Asks for the stream again for whoever is using it (the link to the AirPods came back). */
+    fun reopenMicrophone(): Boolean = synchronized(micUsers) {
+        micUsers.isNotEmpty() && aacp.requestMicrophoneStream()
+    }
+
+    /**
+     * Stops the mic stream so the music stays in both ears. Stopping it while music plays leaves
+     * the AirPods playing in one ear only (the second bud stops getting the sound: 0x55 drops to its
+     * "not streaming" value although the music goes on), until the music stream next pauses and
+     * starts again. So once the AirPods have answered, the music stream is paused and resumed
+     * straight away: a blip of about half a second, instead of the minutes in one ear (or the
+     * seconds of silence that disconnecting and reconnecting A2DP used to cost).
+     */
+    private fun endMicrophoneStream() {
+        if (!aacp.endMicrophoneStream()) return
+        CoroutineScope(Dispatchers.IO).launch {
+            val answered = kotlinx.coroutines.withTimeoutOrNull(1500.milliseconds) {
+                aacp.micReplies.first { it.firstOrNull() == 0x04.toByte() }
+            } != null
+            val audio = context.getSystemService(android.media.AudioManager::class.java)
+            // Only while music is streaming to them (with nothing playing, the next play starts both
+            // buds afresh), and never during a call, when Android holds the music stream paused
+            // itself. (Not isMusicActive: the helper's own track into the mic counts as music.)
+            if (a2dpStreaming() && audio.mode == android.media.AudioManager.MODE_NORMAL) {
+                audio.setParameters("A2dpSuspended=true")
+                audio.setParameters("A2dpSuspended=false")
+                Log.i(TAG, "mic stream stopped${if (answered) "" else " (no answer)"}; music stream restarted so both buds play")
+            } else {
+                Log.i(TAG, "mic stream stopped${if (answered) "" else " (no answer)"}")
+            }
+        }
+    }
+
+    @Volatile private var a2dp: android.bluetooth.BluetoothA2dp? = null
+
+    /** A2DP is streaming to these AirPods now. */
+    @SuppressLint("MissingPermission")
+    private suspend fun a2dpStreaming(): Boolean {
+        val proxy = a2dp ?: kotlinx.coroutines.withTimeoutOrNull(1000.milliseconds) {
+            kotlinx.coroutines.suspendCancellableCoroutine { done ->
+                val asked = BluetoothAdapter.getDefaultAdapter()?.getProfileProxy(context, object : android.bluetooth.BluetoothProfile.ServiceListener {
+                    override fun onServiceConnected(profile: Int, proxy: android.bluetooth.BluetoothProfile) {
+                        if (done.isActive) done.resumeWith(Result.success(proxy as android.bluetooth.BluetoothA2dp))
+                    }
+                    override fun onServiceDisconnected(profile: Int) {
+                        a2dp = null
+                    }
+                }, android.bluetooth.BluetoothProfile.A2DP) ?: false
+                if (!asked && done.isActive) done.resumeWith(Result.success(null))
+            }
+        }?.also { a2dp = it }
+        return runCatching { proxy?.isA2dpPlaying(bluetoothDevice) == true }.getOrDefault(false)
     }
 
     fun startRecording(recording: Recording) {
-        requestMicrophoneStream()
+        openMicrophone(RECORDER)
         updateState {
             it.copy(
                 recordingState = RecordingState(
@@ -305,7 +376,7 @@ class AppleDevice(
         }
     }
     fun stopRecording() {
-        endMicrophoneStream()
+        closeMicrophone(RECORDER)
         updateState {
             it.copy(
                 recordingState = RecordingState(

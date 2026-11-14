@@ -233,6 +233,11 @@ class AACPManager(private val device: AppleDevice) {
         }
 //        Log.d(TAG, "received packet: ${packet.toHexString()}")
         val opcode = packet[4]
+        if (opcode == MessageOpcode.UNKNOWN_55.value || opcode == MessageOpcode.AUDIO_SOURCE.value) {
+            Log.i(TAG, "audio note: ${packet.joinToString(" ") { "%02X".format(it) }}")
+        } else if (traceAll && !(opcode == MessageOpcode.MICROPHONE_STREAM.value && packet.size > 7 && packet[6] == 0x01.toByte())) {
+            Log.i(TAG, "trace in: ${packet.joinToString(" ") { "%02X".format(it) }}")
+        }
         when (MessageOpcode.fromByte(opcode)) {
             MessageOpcode.BUD_ROLE -> {
                 val packet = BudRolePacket.parse(packet)
@@ -574,12 +579,15 @@ class AACPManager(private val device: AppleDevice) {
             }
 
             MessageOpcode.MICROPHONE_STREAM -> {
+                if (packet.size < 8 || packet[6] != 0x01.toByte()) {
+                    // Not sound: the AirPods answering a start or a stop.
+                    Log.i(TAG, "mic stream reply: ${packet.joinToString(" ") { "%02X".format(it) }}")
+                    if (packet.size > 10) micReplies.tryEmit(packet.copyOfRange(10, packet.size))
+                    return
+                }
                 try {
-                    MicrophoneFrame.parsePacket(packet).forEach{ frame ->
-                        CoroutineScope(Dispatchers.IO).launch {
-                            device.emitMicrophoneFrame(frame)
-                        }
-                    }
+                    // In the order they came: a task per frame would let them overtake each other.
+                    MicrophoneFrame.parsePacket(packet).forEach { device.emitMicrophoneFrame(it) }
                 } catch (e: Exception) {
                     Log.e(TAG, "Failed to parse microphoneState packet", e)
                 }
@@ -1122,6 +1130,18 @@ class AACPManager(private val device: AppleDevice) {
         )
 
         return sendPacket(packet)
+    }
+
+    /** The AirPods' answers to mic-stream commands: 01 01 .. = started, 04 01 = stopped. */
+    val micReplies = kotlinx.coroutines.flow.MutableSharedFlow<ByteArray>(extraBufferCapacity = 8)
+
+    /** Logs every packet the AirPods send (but the mic's sound), for working out what a command did. */
+    @Volatile var traceAll: Boolean = false
+
+    /** Sends a mic-stream command with this body, framed as the start and stop are. */
+    fun sendMicrophoneCommand(body: ByteArray): Boolean {
+        val payload = byteArrayOf(0x00, 0x00, (body.size and 0xff).toByte(), (body.size shr 8).toByte()) + body
+        return sendPacket(AACPPacket.createUnknownPacket(opcode = MessageOpcode.MICROPHONE_STREAM, payload = payload))
     }
 
     fun endMicrophoneStream(): Boolean {

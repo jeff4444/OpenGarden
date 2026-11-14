@@ -69,6 +69,7 @@ import me.kavishdevar.librepods.core.devices.format
 import me.kavishdevar.librepods.data.app.Design
 import me.kavishdevar.librepods.data.app.DesignSystem
 import me.kavishdevar.librepods.presentation.components.apple.AboutCard
+import me.kavishdevar.librepods.presentation.components.apple.SystemMicrophoneSettings
 import me.kavishdevar.librepods.presentation.components.apple.AudioSettings
 import me.kavishdevar.librepods.presentation.components.apple.BatteryView
 import me.kavishdevar.librepods.presentation.components.apple.CallControlSettings
@@ -379,6 +380,12 @@ fun AppleSettingsScreen(
                         onClick = navigateToRecordingScreen,
                         orientation = StyledListItemOrientation.Vertical
                     )
+                }
+                item(key = "spacer_system_microphone") {
+                    Spacer(modifier = Modifier.height(16.dp))
+                }
+                item(key = "system_microphone") {
+                    SystemMicrophoneSettings()
                 }
             }
 
