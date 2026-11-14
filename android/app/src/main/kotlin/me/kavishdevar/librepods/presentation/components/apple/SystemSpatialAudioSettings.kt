@@ -28,7 +28,7 @@ import me.kavishdevar.librepods.presentation.components.primitives.styledListIte
 import me.kavishdevar.librepods.presentation.components.primitives.styledToggle
 import me.kavishdevar.librepods.spatial.system.SurroundTest
 import me.kavishdevar.librepods.spatial.system.SystemHeadTracker
-import me.kavishdevar.librepods.spatial.system.SystemHeadTracker.ShizukuStatus
+import me.kavishdevar.librepods.spatial.system.SystemHeadTracker.HelperStatus
 import kotlin.math.roundToInt
 
 /** Roadmap #17: the AirPods as Android's head tracker, for spatial audio in every app. */
@@ -46,15 +46,14 @@ fun SystemSpatialAudioSettings(modifier: Modifier = Modifier) {
         key = listOf(s, testing, yaw),
         title = "System-wide spatial audio (experimental)",
         description = "Lets Android's own spatial audio follow your head through the AirPods, in every app " +
-            "that plays spatial audio. Needs Shizuku."
+            "that plays spatial audio. It uses the same one-time step as sharing what you copy."
     ) {
         styledToggle(
             label = "AirPods as head tracker",
             description = when {
                 !s.enabled -> "Off"
-                s.shizuku == ShizukuStatus.NOT_INSTALLED -> "Install Shizuku first"
-                s.shizuku == ShizukuStatus.NOT_RUNNING -> "Start Shizuku (open it and tap Start)"
-                s.shizuku == ShizukuStatus.NOT_ALLOWED -> "Allow OpenGarden in Shizuku (below)"
+                s.helper == HelperStatus.NOT_SET_UP -> "Needs the one-time step first: on this phone’s page in your garden, under Clipboard, tap Set up"
+                s.helper == HelperStatus.NOT_RUNNING -> "Not running: on this phone’s page in your garden, under Clipboard, tap Reconnect"
                 !s.airPods -> "Waiting for your AirPods to connect"
                 !s.created -> if (s.failed) "Couldn't create the head tracker; retrying" else "Creating the head tracker…"
                 !s.androidSees -> "Created; waiting for Android to pick it up"
@@ -66,13 +65,6 @@ fun SystemSpatialAudioSettings(modifier: Modifier = Modifier) {
             checked = s.enabled,
             onCheckedChange = { SystemHeadTracker.setEnabled(it) },
         )
-        if (s.enabled && s.shizuku == ShizukuStatus.NOT_ALLOWED) {
-            styledListItem(
-                contentText = "Allow in Shizuku",
-                supportingText = "Shizuku asks whether OpenGarden may use it",
-                onClick = { SystemHeadTracker.requestPermission() },
-            )
-        }
         styledListItem(
             contentText = "Android's spatial audio",
             supportingText = when {

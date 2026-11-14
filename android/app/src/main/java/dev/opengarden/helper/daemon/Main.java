@@ -79,6 +79,14 @@ import dev.opengarden.core.SecureChannel;
  *   from the app  {"t":"write","id","sensitive","items":[...]}, bytes on channel 2, {"t":"end","id"}
  *                   answered with {"t":"wrote","id","ok"}
  *
+ * It also holds the virtual head tracker that lets Android's own spatial audio follow the head
+ * through AirPods: only the shell may make one (through /dev/uhid).
+ *   from the app  {"t":"head.start","mac"}    answered with {"t":"head.started","ok"}
+ *                 poses on channel 3: seven 32-bit numbers (see UhidHeadTracker.sendPose)
+ *                 {"t":"head.stop"}
+ *   to the app    {"t":"head.host","state"}   what Android last asked of the sensor, when it changes
+ * The head tracker goes when the app's connection does.
+ *
  * Most of the clipboard handling is ClipBridge's helper, kept as it was.
  */
 public final class Main {
@@ -91,6 +99,7 @@ public final class Main {
     static final String SELF_ID = "00000000000000000000000000000001";
     static final int CH_JSON = 1;
     static final int CH_DATA = 2;
+    static final int CH_HEAD = 3;
     static final int CHUNK = 256 * 1024;
     static final String LABEL = "OpenGarden";
     static final String EXTRA_SUPPRESS_OVERLAY = "com.android.systemui.SUPPRESS_CLIPBOARD_OVERLAY";
@@ -435,6 +444,7 @@ public final class Main {
             session = s;
         }
         if (old != null) old.close(); // a new connection replaces the old one
+        headStop(); // and whatever head tracker the old one asked for goes with it
         Log.i("the app connected");
         if (interactive != awake) notifyAwake(); // the screen changed while we were saying hello
         sender.execute(() -> deliver(s)); // a copy made while no app was connected
@@ -446,7 +456,79 @@ public final class Main {
             wasCurrent = session == s;
             if (wasCurrent) session = null;
         }
-        if (wasCurrent) Log.i("the app disconnected");
+        if (wasCurrent) {
+            Log.i("the app disconnected");
+            headStop(); // nobody is left to say where the head points
+        }
+    }
+
+    // ------------------------------------------------------------------ the head tracker
+
+    private final Object headLock = new Object();
+    private me.kavishdevar.librepods.spatial.system.UhidHeadTracker head;
+
+    /** Makes the virtual head tracker for the AirPods at this address. False if the phone wouldn't have it. */
+    private boolean headStart(final Session s, String mac) {
+        headStop();
+        if (!mac.matches("([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}")) return false;
+        final me.kavishdevar.librepods.spatial.system.UhidHeadTracker tracker = new me.kavishdevar.librepods.spatial.system.UhidHeadTracker();
+        boolean ok;
+        try {
+            ok = tracker.create(mac);
+        } catch (Throwable t) {
+            ok = false;
+        }
+        if (!ok) {
+            Log.i("the head tracker could not be made");
+            return false;
+        }
+        synchronized (headLock) {
+            head = tracker;
+        }
+        // Android talks to the sensor (asks what it is, turns it on and off); this answers it,
+        // and tells the app when Android starts or stops reading.
+        Thread reader = new Thread(() -> {
+            int told = -1;
+            while (tracker.readEvent() != -1) {
+                int host = tracker.getHostState();
+                if (host == told) continue;
+                told = host;
+                try {
+                    s.send(new JSONObject().put("t", "head.host").put("state", host));
+                } catch (Exception e) {
+                    break;
+                }
+            }
+        }, "head-events");
+        reader.setDaemon(true);
+        reader.start();
+        Log.i("the head tracker is up");
+        return true;
+    }
+
+    private void headStop() {
+        me.kavishdevar.librepods.spatial.system.UhidHeadTracker old;
+        synchronized (headLock) {
+            old = head;
+            head = null;
+        }
+        if (old == null) return;
+        try {
+            old.destroy();
+        } catch (Throwable ignored) {
+        }
+        Log.i("the head tracker is gone");
+    }
+
+    private void headPose(byte[] body) {
+        if (body.length != 28) return;
+        me.kavishdevar.librepods.spatial.system.UhidHeadTracker to;
+        synchronized (headLock) {
+            to = head;
+        }
+        if (to == null) return;
+        java.nio.ByteBuffer b = java.nio.ByteBuffer.wrap(body);
+        to.sendPose(b.getInt(), b.getInt(), b.getInt(), b.getInt(), b.getInt(), b.getInt(), b.getInt());
     }
 
     // ------------------------------------------------------------------ phone -> app
@@ -823,9 +905,19 @@ public final class Main {
                     if (incoming != null) incoming.append(f.getBody());
                     continue;
                 }
+                if (f.getChannel() == CH_HEAD) {
+                    headPose(f.getBody());
+                    continue;
+                }
                 if (f.getChannel() != CH_JSON) continue;
                 JSONObject m = new JSONObject(new String(f.getBody(), StandardCharsets.UTF_8));
                 switch (m.optString("t")) {
+                    case "head.start":
+                        s.send(new JSONObject().put("t", "head.started").put("ok", headStart(s, m.optString("mac"))));
+                        break;
+                    case "head.stop":
+                        headStop();
+                        break;
                     case "write":
                         if (incoming != null) { // superseded before it finished
                             incoming.discard();

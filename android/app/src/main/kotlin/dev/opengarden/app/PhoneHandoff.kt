@@ -101,6 +101,9 @@ class PhoneHandoff(private val context: Context, private val garden: GardenHost,
         val address: String = device.macAddress.value.uppercase()
         private var saying: UUID? = null
         private var voice: AdvertiseCallback? = null
+        /** What was last seen and said, for [report]. */
+        @Volatile var seen: HandoffEngine.Seen? = null
+        @Volatile var said: Beacon.State? = null
 
         private val hands: HandoffEngine.Hands = object : HandoffEngine.Hands {
             override fun take() {
@@ -126,6 +129,7 @@ class PhoneHandoff(private val context: Context, private val garden: GardenHost,
             override fun quiet(on: Boolean) = this@PhoneHandoff.quiet(on)
 
             override fun say(state: Beacon.State?) {
+                said = state
                 channel.say(address, state)
                 // "Away" can go on for hours with the phone in a pocket, and nothing waits on it.
                 beacon(state?.let { garden.member.beacon(address, it) }, slow = state == Beacon.State.AWAY)
@@ -218,19 +222,18 @@ class PhoneHandoff(private val context: Context, private val garden: GardenHost,
             val device = pair.device
             pair.engine.settings = pair.wanted()
             val state = device.state.value
-            pair.engine.tick(
-                HandoffEngine.Seen(
-                    here = phone.here(device),
-                    // Left alone, they are as good as not there.
-                    heardEarbudsAgo = if (phone.leftAlone(device)) null else phone.heardAgo(device),
-                    worn = state.componentState.any { it.status == ComponentStatus.IN_EAR },
-                    hostState = hostState(device),
-                    playing = playing,
-                    sinceTouched = if (inUse) 0 else now - lastInUse,
-                    callHere = onCall,
-                ),
-                now,
+            val seen = HandoffEngine.Seen(
+                here = phone.here(device),
+                // Left alone, they are as good as not there.
+                heardEarbudsAgo = if (phone.leftAlone(device)) null else phone.heardAgo(device),
+                worn = state.componentState.any { it.status == ComponentStatus.IN_EAR },
+                hostState = hostState(device),
+                playing = playing,
+                sinceTouched = if (inUse) 0 else now - lastInUse,
+                callHere = onCall,
             )
+            pair.seen = seen
+            pair.engine.tick(seen, now)
         }
 
         // Members this phone has no link to are heard by their beacons, while there is a reason to listen.
@@ -312,10 +315,20 @@ class PhoneHandoff(private val context: Context, private val garden: GardenHost,
         }.onFailure { Log.w(TAG, "couldn't listen for beacons", it) }
     }
 
-    /** A line about each pair for a debugging command: what the engine last decided. Nothing private. */
+    /** A line about each pair for a debugging command: what it sees, says and last decided. Nothing private. */
     fun report(): String = synchronized(pairs) { pairs.values.toList() }.joinToString("\n") { pair ->
         val holder = pair.engine.holding(System.currentTimeMillis())
-        "AirPods: ${pair.engine.last.ifEmpty { "nothing decided yet" }}; " + (holder?.let { "a member says ${it.second}" } ?: "nobody says they hold them")
+        val seen = pair.seen
+        val sees = if (seen == null) "not looked yet" else listOf(
+            if (seen.here) "here" else "not here",
+            seen.heardEarbudsAgo?.let { "heard ${it / 1000} s ago" } ?: "not heard (or left alone)",
+            if (seen.worn) "worn" else "not worn",
+            "host 0x%02x".format(seen.hostState),
+            if (seen.playing) "playing here" else "silent here",
+            "touched ${seen.sinceTouched / 1000} s ago",
+        ).joinToString(", ")
+        "AirPods: $sees; this phone says ${pair.said ?: "nothing"}; " +
+            (holder?.let { "a member says ${it.second}" } ?: "no member says it holds them") + "; last: ${pair.engine.last.ifEmpty { "nothing yet" }}"
     }
 
     private companion object {

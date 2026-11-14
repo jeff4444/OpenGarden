@@ -21,8 +21,8 @@
 #-renamesourcefileattribute SourceFile
 
 
-# Roadmap #17: Shizuku starts this class by name in its own process.
--keep class me.kavishdevar.librepods.spatial.system.HeadTrackerService { *; }
+# The helper (started by name with app_process, as the shell) makes the virtual head tracker.
+-keep class me.kavishdevar.librepods.spatial.system.UhidHeadTracker { *; }
 
 # The helper is started by name with app_process, from this APK, as the shell user.
 -keep class dev.opengarden.helper.daemon.Main { public static void main(java.lang.String[]); }

@@ -43,7 +43,8 @@ import me.kavishdevar.librepods.core.data.apple.Quaternion
 import me.kavishdevar.librepods.core.devices.AppleDevice
 import me.kavishdevar.librepods.spatial.HeadPose
 import me.kavishdevar.librepods.spatial.MotionUsers
-import rikka.shizuku.Shizuku
+import dev.opengarden.helper.HelperLink
+import dev.opengarden.helper.HelperState
 import kotlin.math.PI
 import kotlin.math.atan2
 import kotlin.math.cos
@@ -59,7 +60,8 @@ import kotlin.time.Duration.Companion.milliseconds
  *
  * Android ties a head tracker to headphones by the Bluetooth address in the tracker's unique ID,
  * and only accepts head trackers that arrive as HID sensors; an app can't make one, but the shell
- * can (through /dev/uhid), so [ShizukuBridge] runs the virtual device with the shell's identity.
+ * can (through /dev/uhid), so OpenGarden's helper, which runs with the shell's identity, holds the
+ * virtual device ([HelperLink.headStart]) and this sends it poses over the helper's link.
  * This feeds it the head's orientation from [HeadPose], as Android's head frame (X to the right
  * ear, Y out of the nose, Z up) against straight ahead; Android recentres on its own when the head
  * stays still, and whenever the discontinuity count changes. The AirPods' motion streams only
@@ -70,11 +72,12 @@ object SystemHeadTracker {
     private const val PREF = "system_head_tracker"
     private val STREAM_INTERVAL = 20.milliseconds
 
-    enum class ShizukuStatus { NOT_INSTALLED, NOT_RUNNING, NOT_ALLOWED, READY }
+    /** Where OpenGarden's helper stands: it has to be set up once (the background step) and running. */
+    enum class HelperStatus { NOT_SET_UP, NOT_RUNNING, READY }
 
     data class State(
         val enabled: Boolean = false,
-        val shizuku: ShizukuStatus = ShizukuStatus.NOT_RUNNING,
+        val helper: HelperStatus = HelperStatus.NOT_RUNNING,
         val airPods: Boolean = false,
         /** The virtual head tracker exists. */
         val created: Boolean = false,
@@ -108,8 +111,6 @@ object SystemHeadTracker {
     private var bridgeFor: AppleDevice? = null
     private var failures = 0
     private var retryAt = 0L
-    private var installedCheckedAt = 0L
-    private var installed = false
 
     private var streamingFor: AppleDevice? = null
     private var motionJobs = emptyList<Job>()
@@ -122,9 +123,7 @@ object SystemHeadTracker {
     // For testing the conventions: -1 negates that rotation vector component (adb, debug builds).
     @Volatile private var flip = floatArrayOf(1f, 1f, 1f)
 
-    private val binderReceived = Shizuku.OnBinderReceivedListener { wake.trySend(Unit) }
-    private val binderDead = Shizuku.OnBinderDeadListener { wake.trySend(Unit) }
-    private val permissionResult = Shizuku.OnRequestPermissionResultListener { _, _ -> wake.trySend(Unit) }
+    private var link: HelperLink? = null
 
     /** Called once by the service: [findAirPods] gives the connected AirPods, if any. */
     fun init(context: Context, findAirPods: () -> AppleDevice?) {
@@ -133,10 +132,11 @@ object SystemHeadTracker {
         this.findAirPods = findAirPods
         val enabled = context.getSharedPreferences("settings", Context.MODE_PRIVATE).getBoolean(PREF, false)
         _state.update { it.copy(enabled = enabled) }
-        ShizukuBridge.onLost = { wake.trySend(Unit) }
-        Shizuku.addBinderReceivedListenerSticky(binderReceived)
-        Shizuku.addBinderDeadListener(binderDead)
-        Shizuku.addRequestPermissionResultListener(permissionResult)
+        link = HelperLink.of(context).also { helper ->
+            helper.onHeadLost = { wake.trySend(Unit) }
+            // Look again as soon as the helper comes or goes.
+            scope.launch { helper.state.collect { wake.trySend(Unit) } }
+        }
         loop = scope.launch {
             while (isActive) {
                 runCatching { tick() }.onFailure { Log.e(TAG, "tick failed", it) }
@@ -153,14 +153,11 @@ object SystemHeadTracker {
         wake.trySend(Unit)
     }
 
-    fun requestPermission() = ShizukuBridge.requestPermission()
-
     /** Makes where the head points now straight ahead. */
     fun recentre() = pose.recentre()
 
     /** Re-checks everything now (the settings screen calls this when it opens). */
     fun refresh() {
-        installedCheckedAt = 0
         wake.trySend(Unit)
     }
 
@@ -173,25 +170,21 @@ object SystemHeadTracker {
     private fun tick() {
         val ctx = context ?: return
         val now = SystemClock.elapsedRealtime()
-        if (now - installedCheckedAt > 10_000) {
-            installed = ShizukuBridge.installed(ctx)
-            installedCheckedAt = now
-        }
-        val shizuku = when {
-            !installed -> ShizukuStatus.NOT_INSTALLED
-            !ShizukuBridge.running() -> ShizukuStatus.NOT_RUNNING
-            !ShizukuBridge.allowed() -> ShizukuStatus.NOT_ALLOWED
-            else -> ShizukuStatus.READY
+        val link = link ?: return
+        val helper = when (link.state.value) {
+            is HelperState.Running -> HelperStatus.READY
+            HelperState.NotSetUp, HelperState.WaitingForCode, HelperState.Pairing, is HelperState.Failed -> HelperStatus.NOT_SET_UP
+            else -> HelperStatus.NOT_RUNNING
         }
         val airPods = findAirPods()
-        val want = _state.value.enabled && shizuku == ShizukuStatus.READY && airPods != null
+        val want = _state.value.enabled && helper == HelperStatus.READY && airPods != null
         val bridged = bridgeFor
-        if (bridged != null && (!want || bridged != airPods || !ShizukuBridge.connected)) {
-            Log.i(TAG, if (!ShizukuBridge.connected) "the head tracker went away" else "removing the head tracker")
+        if (bridged != null && (!want || bridged != airPods || !link.headUp)) {
+            Log.i(TAG, if (!link.headUp) "the head tracker went away" else "removing the head tracker")
             stopBridge()
         }
         if (want && bridgeFor == null && now >= retryAt && airPods != null) {
-            if (ShizukuBridge.start(ctx, airPods.macAddress.value)) {
+            if (link.headStart(airPods.macAddress.value)) {
                 bridgeFor = airPods
                 failures = 0
                 pose.recentre()
@@ -201,7 +194,7 @@ object SystemHeadTracker {
                 Log.w(TAG, "couldn't create the head tracker (attempt $failures)")
             }
         }
-        val host = if (bridgeFor != null) ShizukuBridge.hostState() else -1
+        val host = if (bridgeFor != null) link.headHost else -1
         val reading = if (host < 0) null else (host and 3) == 3
         // Stream while Android reads the sensor, or always if it never says.
         val device = bridgeFor
@@ -209,7 +202,7 @@ object SystemHeadTracker {
         val spatializer = spatializer(ctx)
         _state.update {
             it.copy(
-                shizuku = shizuku,
+                helper = helper,
                 airPods = airPods != null,
                 created = bridgeFor != null,
                 androidSees = bridgeFor != null && spatializer.second,
@@ -237,7 +230,7 @@ object SystemHeadTracker {
 
     private fun stopBridge() {
         stopStreaming()
-        context?.let { ShizukuBridge.shutdown(it) }
+        link?.headStop()
         bridgeFor = null
     }
 
@@ -308,7 +301,7 @@ object SystemHeadTracker {
             }
         }
         val f = flip
-        ShizukuBridge.sendPose(
+        link?.headPose(
             scale(rv[0] * f[0], PI.toFloat()), scale(rv[1] * f[1], PI.toFloat()), scale(rv[2] * f[2], PI.toFloat()),
             scale(rate[0] * f[0], 32f), scale(rate[1] * f[1], 32f), scale(rate[2] * f[2], 32f),
             pose.anchors and 0xFF,
@@ -353,7 +346,22 @@ object SystemHeadTracker {
             Log.i(TAG, "flipping ${axes.ifEmpty { "nothing" }}")
         }
         if (intent.getBooleanExtra("recentre", false)) recentre()
+        // Without AirPods to hand: has the helper make a head tracker for a made-up address, turns
+        // the head a little for a few seconds and removes it again. (--ez trial true)
+        if (intent.getBooleanExtra("trial", false)) scope.launch {
+            val helper = link ?: return@launch
+            val made = helper.headStart("02:00:00:00:00:01")
+            Log.i(TAG, "trial: head tracker ${if (made) "made" else "not made"}")
+            if (!made) return@launch
+            repeat(150) { step ->
+                helper.headPose(0, 0, (step * 60) % 8000, 0, 0, 600, 0)
+                delay(20)
+            }
+            Log.i(TAG, "trial: sent 150 poses, Android says ${helper.headHost}")
+            helper.headStop()
+            Log.i(TAG, "trial: removed")
+        }
         wake.trySend(Unit)
-        Log.i(TAG, "state: ${_state.value}, host state ${ShizukuBridge.hostState()}")
+        Log.i(TAG, "state: ${_state.value}, host state ${link?.headHost ?: -1}")
     }
 }

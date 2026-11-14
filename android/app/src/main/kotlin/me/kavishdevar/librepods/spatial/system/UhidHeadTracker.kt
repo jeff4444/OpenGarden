@@ -36,7 +36,8 @@ import java.nio.ByteOrder
  * come from fengkaobanli/O-Pose's vtracker3 helper (MIT licence; see THIRD_PARTY_NOTICES.md). The
  * uhid framing follows the kernel's include/uapi/linux/uhid.h.
  *
- * /dev/uhid is uhid:uhid 0660, so this has to run as the shell (see [HeadTrackerService]).
+ * /dev/uhid is uhid:uhid 0660, so this has to run as the shell: OpenGarden's helper holds it
+ * (dev.opengarden.helper.daemon.Main, asked by HelperLink.headStart).
  */
 class UhidHeadTracker {
     private companion object {
@@ -105,7 +106,7 @@ class UhidHeadTracker {
     private var mac = ByteArray(6)
     private var sent = 0L
 
-    /** What the host last set on report 1, or -1 if it hasn't (see IHeadTrackerService.hostState). */
+    /** What the host last set on report 1, or -1 if it hasn't (bit 0 reporting, bit 1 full power, bits 2 to 7 the report interval). */
     @Volatile var hostState = -1
         private set
 

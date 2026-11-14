@@ -2,7 +2,7 @@
 
 ## DroidThug/librepods fork
 
-`UhidHeadTracker.kt`, `HeadTrackerService.kt`, `ShizukuBridge.kt` and `IHeadTrackerService.aidl` are adapted from the
+`UhidHeadTracker.kt` is adapted from the
 `shizuku-head-tracked-spatial-audio` branch of https://github.com/DroidThug/librepods (GPL-3.0-or-later, like LibrePods).
 
 ## O-Pose

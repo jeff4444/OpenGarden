@@ -207,6 +207,57 @@ class HelperLink(context: Context) {
         }
     }
 
+    // ---- The virtual head tracker: only the helper may make one (it is the shell, which may open /dev/uhid).
+
+    private val headAnswer = java.util.concurrent.atomic.AtomicReference<CompletableFuture<Boolean>?>()
+    @Volatile private var headTo: Session? = null
+
+    /** The helper holds a head tracker this app asked for. */
+    val headUp: Boolean get() = headTo != null
+
+    /**
+     * What Android last asked of the head tracker: -1 if it never said, else bit 0 reporting, bit 1
+     * full power, bits 2 to 7 the report interval.
+     */
+    @Volatile var headHost: Int = -1
+        private set
+
+    /** Called when the head tracker went away with the helper's connection. */
+    @Volatile var onHeadLost: () -> Unit = {}
+
+    /** Has the helper make the head tracker for the AirPods at [mac]. Waits up to 5 s; call it off the main thread. */
+    fun headStart(mac: String): Boolean {
+        val to = lock.withLock { session } ?: return false
+        val answer = CompletableFuture<Boolean>()
+        headAnswer.set(answer)
+        headHost = -1
+        return try {
+            to.channel.send(CH_JSON, JSONObject().put("t", "head.start").put("mac", mac).bytes())
+            answer.get(5, TimeUnit.SECONDS).also { if (it) headTo = to }
+        } catch (e: Exception) {
+            Log.i(TAG, "the head tracker wasn't made: ${e.javaClass.simpleName}")
+            false
+        } finally {
+            headAnswer.compareAndSet(answer, null)
+        }
+    }
+
+    /** One pose for the head tracker (see UhidHeadTracker.sendPose). Called for every motion sample. */
+    fun headPose(rx: Int, ry: Int, rz: Int, vx: Int, vy: Int, vz: Int, discontinuity: Int) {
+        val to = headTo ?: return
+        val body = java.nio.ByteBuffer.allocate(28).putInt(rx).putInt(ry).putInt(rz).putInt(vx).putInt(vy).putInt(vz).putInt(discontinuity).array()
+        // If the connection has just gone, the reader notices and says so.
+        runCatching { to.channel.send(CH_HEAD, body) }
+    }
+
+    /** Removes the head tracker. */
+    fun headStop() {
+        val to = headTo ?: return
+        headTo = null
+        headHost = -1
+        runCatching { to.channel.send(CH_JSON, JSONObject().put("t", "head.stop").bytes()) }
+    }
+
     /** Begins the one-time setup: a notification that takes the six-digit pairing code. Call it with the app in front. */
     fun startPairing() {
         start()
@@ -397,6 +448,12 @@ class HelperLink(context: Context) {
             if (mine != null) {
                 running = false
                 answers.values.forEach { it.complete(false) }
+                headAnswer.get()?.complete(false)
+                if (headTo === mine) {
+                    headTo = null
+                    headHost = -1
+                    events.execute { runCatching { onHeadLost() } }
+                }
                 events.execute { runCatching { onRunning(false) } }
                 Log.i(TAG, "the helper's connection ended")
             }
@@ -507,6 +564,8 @@ class HelperLink(context: Context) {
                         }
                     }
                     "wrote" -> answers[message.optString("id")]?.complete(message.optBoolean("ok", false))
+                    "head.started" -> headAnswer.get()?.complete(message.optBoolean("ok", false))
+                    "head.host" -> if (headTo === from) headHost = message.optInt("state", -1)
                 }
             }
         } finally {
@@ -549,6 +608,7 @@ class HelperLink(context: Context) {
         private const val TAG = "OpenGarden"
         private const val CH_JSON = 1
         private const val CH_DATA = 2
+        private const val CH_HEAD = 3
         private const val CHUNK = 256 * 1024
         private const val CONNECT_MS = 500
         private const val HANDSHAKE_MS = 3000
