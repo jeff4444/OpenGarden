@@ -111,7 +111,7 @@ class Member(private val platform: Platform, private val changed: (State) -> Uni
     private val gardenFile = File(platform.folder, "garden.json")
     private val seenFile = File(platform.folder, "garden-seen.txt")
 
-    private var garden: Garden? = null
+    @Volatile private var garden: Garden? = null
     @Volatile private var node: Node? = null
     private var discovery: Discovery? = null
     private val lastHere = HashMap<String, Long>()
@@ -287,6 +287,16 @@ class Member(private val platform: Platform, private val changed: (State) -> Uni
 
     /** Sends a feature's message to every linked member; returns who it went to. */
     fun sendAll(channel: Int, body: ByteArray): Set<String> = state.linked.filter { send(it, channel, body) }.toSet()
+
+    /** The beacon by which this device says [state] about [earbuds] to members it has no link to; null outside a garden. */
+    fun beacon(earbuds: String, state: Beacon.State): java.util.UUID? = garden?.let { Beacon.uuid(it.key, it.selfId, earbuds, state) }
+
+    /** Every beacon another member might broadcast about [earbuds], and what each one means. */
+    fun beacons(earbuds: String): Map<java.util.UUID, Pair<String, Beacon.State>> {
+        val garden = garden ?: return emptyMap()
+        val others = state.devices.filter { it.kind != DeviceKind.EARBUDS && it.id != garden.selfId }.map { it.id }
+        return Beacon.table(garden.key, others, earbuds)
+    }
 
     /** Call when the person has just allowed the local network: finding and linking can begin. */
     fun allowed() {

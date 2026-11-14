@@ -122,6 +122,11 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
         else said[member] = Said(kind, state, now, now)
     }
 
+    /** The member that says it holds the earbuds right now, and what it says; null if nobody does. */
+    @Synchronized
+    fun holding(now: Long): Pair<String, Beacon.State>? =
+        said.entries.filter { it.value.state != Beacon.State.TAKING && now - it.value.at <= HEARD_FOR }.maxByOrNull { it.value.at }?.let { it.key to it.value.state }
+
     /** The person asked for the earbuds here, now. */
     @Synchronized
     fun takeNow(now: Long) {

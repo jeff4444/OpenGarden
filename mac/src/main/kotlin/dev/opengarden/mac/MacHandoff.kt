@@ -1,0 +1,150 @@
+/*
+    OpenGarden: one garden for your Android phones, Macs and earbuds.
+    Copyright (C) 2026 OpenGarden contributors
+
+    This program is free software: you can redistribute it and/or modify
+    it under the terms of the GNU General Public License as published by
+    the Free Software Foundation, either version 3 of the License, or
+    any later version.
+
+    This program is distributed in the hope that it will be useful,
+    but WITHOUT ANY WARRANTY; without even the implied warranty of
+    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+    GNU General Public License for more details.
+
+    You should have received a copy of the GNU General Public License
+    along with this program.  If not, see <https://www.gnu.org/licenses/>.
+*/
+
+package dev.opengarden.mac
+
+import dev.opengarden.core.Beacon
+import dev.opengarden.core.DeviceKind
+import dev.opengarden.core.Handoff
+import dev.opengarden.core.HandoffChannel
+import dev.opengarden.core.HandoffEngine
+import dev.opengarden.core.Member
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.boolean
+import kotlinx.serialization.json.int
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
+import java.util.UUID
+
+/**
+ * Hand-off on this Mac: the native layer sees and does, the core's [HandoffEngine] decides, and
+ * what the engine says about the earbuds goes out over the garden's links and as a beacon.
+ */
+class MacHandoff(private val native: Native, private val member: Member, private val settings: MacSettings) {
+
+    /** What the garden window shows about the AirPods this Mac knows. */
+    data class Status(val name: String, val address: String, val here: Boolean, val playing: Boolean, val nearby: Boolean, val holder: String?, val holderPlaying: Boolean, val note: String)
+
+    @Volatile var status: Status? = null
+        private set
+
+    /** Called (on the native layer's thread) when [status] changes. */
+    @Volatile var onChange: () -> Unit = {}
+
+    private var earbuds: String? = null
+    private var listeningFor: Map<UUID, Pair<String, Beacon.State>> = emptyMap()
+    private var knownMembers: Set<String> = emptySet()
+
+    private val hands: HandoffEngine.Hands = object : HandoffEngine.Hands {
+        override fun take() { native.tell("earbuds.take") }
+        override fun release() { native.tell("earbuds.release") }
+        override fun pause() { native.tell("media.pause") }
+        override fun quiet(on: Boolean) { native.tell("speakers.quiet") { put("on", on) } }
+        override fun say(state: Beacon.State?) {
+            val earbuds = earbuds ?: return
+            channel.say(earbuds, state)
+            native.tell("beacon.say") { state?.let { member.beacon(earbuds, it) }?.let { put("uuid", it.toString()) } }
+        }
+        override fun note(text: String) { println("hand-off: $text") }
+    }
+
+    val engine: HandoffEngine = HandoffEngine(DeviceKind.MAC, hands, wanted())
+
+    private val channel: HandoffChannel = HandoffChannel(member) { from, kind, about, state ->
+        if (about == earbuds) engine.heard(from, kind, state, System.currentTimeMillis())
+    }
+
+    init {
+        member.add(channel)
+        native.on("earbuds.seen", ::seen)
+        native.on("earbuds.took") { engine.takeEnded(it["ok"]?.jsonPrimitive?.boolean == true) }
+        native.on("beacon.heard") { message ->
+            val uuid = runCatching { UUID.fromString(message["uuid"]!!.jsonPrimitive.content) }.getOrNull() ?: return@on
+            val (device, state) = listeningFor[uuid] ?: return@on
+            val kind = member.state.devices.firstOrNull { it.id == device }?.kind ?: DeviceKind.PHONE
+            engine.heard(device, kind, state, System.currentTimeMillis())
+        }
+        native.ask("earbuds.watch")
+    }
+
+    /** The person's choices changed. */
+    fun settingsChanged() {
+        engine.settings = wanted()
+    }
+
+    fun bringHere() = engine.takeNow(System.currentTimeMillis())
+    fun letGo() = engine.releaseNow(System.currentTimeMillis())
+
+    private fun wanted() = Handoff.Settings(switchOnPlay = settings.handoff, takeFromBusy = settings.takeFromBusy, follow = settings.follow)
+
+    /** Ten times a second: what the native layer sees of the AirPods and of this Mac. */
+    private fun seen(message: JsonObject) {
+        fun flag(name: String) = message[name]?.jsonPrimitive?.boolean == true
+        val garden = member.state
+        if (garden.inGarden != true || !flag("found")) {
+            if (status != null) {
+                status = null
+                onChange()
+            }
+            return
+        }
+        val address = message["address"]!!.jsonPrimitive.content
+        val name = message["name"]!!.jsonPrimitive.content
+        val members = garden.devices.filter { it.kind != DeviceKind.EARBUDS }.map { it.id }.toSet()
+        if (address != earbuds || members != knownMembers) {
+            earbuds = address
+            knownMembers = members
+            // The garden should know these earbuds, and this Mac should know every other member's beacons for them.
+            member.earbuds(listOf(Member.Earbuds(address, name, model = "")))
+            listeningFor = member.beacons(address)
+            native.tell("beacon.listen") { putJsonArray("uuids") { listeningFor.keys.forEach { add(it.toString()) } } }
+        }
+        val now = System.currentTimeMillis()
+        val heardAgo = message["heardAgo"]?.jsonPrimitive?.int?.takeIf { it >= 0 }?.toLong()
+        val here = flag("here")
+        val playing = flag("playing")
+        engine.tick(
+            HandoffEngine.Seen(
+                here = here,
+                heardEarbudsAgo = heardAgo,
+                worn = flag("worn"),
+                hostState = message["state"]?.jsonPrimitive?.int ?: 0,
+                playing = playing,
+                sinceTouched = message["sinceInput"]?.jsonPrimitive?.int?.toLong() ?: Long.MAX_VALUE / 4,
+            ),
+            now,
+        )
+        val holder = engine.holding(now)
+        val next = Status(
+            name = name,
+            address = address,
+            here = here,
+            playing = playing,
+            nearby = heardAgo != null && heardAgo <= HandoffEngine.EARBUDS_HEARD_FOR,
+            holder = holder?.first,
+            holderPlaying = holder?.second == Beacon.State.BUSY,
+            note = engine.last,
+        )
+        if (next != status) {
+            status = next
+            onChange()
+        }
+    }
+}

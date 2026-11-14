@@ -80,6 +80,7 @@ Bridge.on("hello") { _, answer in
 
 Pasteboard.register()
 Bonjour.register()
+Earbuds.register()
 
 Bridge.listen()
 // Frameworks such as the pasteboard and Bluetooth deliver on the main run loop.

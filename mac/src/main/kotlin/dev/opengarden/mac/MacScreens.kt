@@ -64,6 +64,7 @@ import dev.opengarden.ui.DevicePicture
 import dev.opengarden.ui.Icon
 import dev.opengarden.ui.Icons
 import dev.opengarden.ui.Lines
+import dev.opengarden.ui.PictureOf
 import dev.opengarden.ui.LocalLook
 import dev.opengarden.ui.PlainButton
 import dev.opengarden.ui.Pressable
@@ -166,6 +167,13 @@ sealed interface Place {
 /** The shared clipboard as the garden window shows it: on or off, with whom, and the last thing shared. */
 class MacClipboardView(val on: Boolean, val with: String, val last: String?)
 
+/**
+ * The AirPods this Mac knows, as the garden window shows them: where they are, and the one thing
+ * to do about it. [choices] are the person's hand-off settings: switch on play, take from a
+ * playing device, follow the device in use.
+ */
+class MacEarbudsView(val id: String, val name: String, val picture: PictureOf, val line: String, val live: Boolean, val here: Boolean, val choices: List<Boolean>)
+
 /** What the add-a-device pane shows besides its fixed words. */
 class MacAdd(val code: Qr?, val problem: String?, val joined: String?)
 
@@ -179,6 +187,9 @@ fun MacGardenScreen(
     onRemove: (String) -> Unit,
     clipboard: MacClipboardView? = null,
     onClipboard: (Boolean) -> Unit = {},
+    airPods: MacEarbudsView? = null,
+    onBring: (here: Boolean) -> Unit = {},
+    onChoice: (which: Int, on: Boolean) -> Unit = { _, _ -> },
 ) {
     val members = Lines.members(state)
     val earbuds = state.devices.filter { it.kind == DeviceKind.EARBUDS }.sortedBy { it.name.lowercase() }.map { Lines.earbudsElsewhere(it, state) }
@@ -215,8 +226,8 @@ fun MacGardenScreen(
             verticalArrangement = Arrangement.spacedBy(24.dp),
         ) {
             when (place) {
-                Place.Garden -> GardenPane(state, earbuds, others, onPlace, clipboard, onClipboard)
-                is Place.Device -> DevicePane(place.id, state, earbuds, onRemove)
+                Place.Garden -> GardenPane(state, earbuds, others, onPlace, clipboard, onClipboard, airPods, onBring)
+                is Place.Device -> DevicePane(place.id, state, earbuds, onRemove, airPods?.takeIf { it.id == place.id }, onChoice)
                 Place.Add -> AddPane(add)
             }
         }
@@ -270,17 +281,44 @@ private fun ColumnScope.GardenPane(
     onPlace: (Place) -> Unit,
     clipboard: MacClipboardView?,
     onClipboard: (Boolean) -> Unit,
+    airPods: MacEarbudsView?,
+    onBring: (Boolean) -> Unit,
 ) {
     PaneTitle("Your garden", Wording.summary(earbuds.size + others.size, Lines.away(state), DeviceKind.MAC))
-    if (clipboard != null) {
+    if (clipboard != null || airPods != null) {
         Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            ClipboardCard(clipboard, onClipboard, Modifier.weight(1f))
-            // The earbuds card ("Bring them to this Mac") sits here once hand-off is in the app.
-            Spacer(Modifier.weight(1f))
+            if (airPods != null) EarbudsCard(airPods, onBring, Modifier.weight(1f))
+            if (clipboard != null) ClipboardCard(clipboard, onClipboard, Modifier.weight(1f))
+            if (airPods == null || clipboard == null) Spacer(Modifier.weight(1f))
         }
     }
     if (earbuds.isNotEmpty()) Tiles("Earbuds", earbuds, onPlace)
     Tiles("Phones and computers", others, onPlace)
+}
+
+@Composable
+private fun EarbudsCard(view: MacEarbudsView, onBring: (Boolean) -> Unit, modifier: Modifier) {
+    Card(modifier) {
+        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                DevicePicture(view.picture, Modifier.size(width = 72.dp, height = 56.dp))
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Say(view.name, look.type.cardTitle, lines = 1)
+                    Say(view.line, if (view.live) look.type.smallStrong else look.type.small, color = if (view.live) look.colors.accent else look.colors.quiet, lines = 1)
+                }
+            }
+            if (view.here) {
+                Pressable({ onBring(false) }, RoundedCornerShape(22.dp), look.colors.well, Modifier.fillMaxWidth().height(44.dp)) {
+                    Say("Let them go", look.type.noteStrong)
+                }
+            } else {
+                Pressable({ onBring(true) }, RoundedCornerShape(22.dp), look.colors.accent, Modifier.fillMaxWidth().height(44.dp)) {
+                    Say("Bring them to this Mac", look.type.noteStrong, color = look.colors.onAccent)
+                }
+            }
+            Say("They come by themselves when you play something here.", look.type.small, color = look.colors.quiet)
+        }
+    }
 }
 
 @Composable
@@ -338,11 +376,19 @@ private fun Tiles(title: String, lines: List<DeviceLine>, onPlace: (Place) -> Un
 }
 
 @Composable
-private fun ColumnScope.DevicePane(id: String, state: Member.State, earbuds: List<DeviceLine>, onRemove: (String) -> Unit) {
+private fun ColumnScope.DevicePane(
+    id: String,
+    state: Member.State,
+    earbuds: List<DeviceLine>,
+    onRemove: (String) -> Unit,
+    airPods: MacEarbudsView?,
+    onChoice: (Int, Boolean) -> Unit,
+) {
     val record = state.devices.firstOrNull { it.id == id } ?: return
     val view = if (record.kind == DeviceKind.EARBUDS) {
         val line = earbuds.first { it.id == id }
-        DevicePageView(Wording.kind(DeviceKind.EARBUDS), line.picture, line.name, detail = line.detail, note = "To use them with this Mac, pair them in this Mac’s Bluetooth settings.")
+        if (airPods != null) DevicePageView(Wording.kind(DeviceKind.EARBUDS), line.picture, line.name, live = airPods.line.takeIf { airPods.live }, detail = airPods.line.takeIf { !airPods.live })
+        else DevicePageView(Wording.kind(DeviceKind.EARBUDS), line.picture, line.name, detail = line.detail, note = "To use them with this Mac, pair them in this Mac’s Bluetooth settings.")
     } else {
         Lines.memberPage(record, state)
     }
@@ -359,6 +405,26 @@ private fun ColumnScope.DevicePane(id: String, state: Member.State, earbuds: Lis
             }
             if (view.facts.isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { view.facts.forEach { Chip(it) } }
             if (view.note != null) Say(view.note, look.type.small, color = look.colors.quiet)
+        }
+    }
+    if (airPods != null) {
+        Say("Moving between your devices", look.type.label, Modifier.padding(start = 4.dp), color = look.colors.quiet)
+        Card(Modifier.widthIn(max = 560.dp)) {
+            val rows = listOf(
+                "Come here when something plays" to "Music or a video you start on this Mac brings them over",
+                "Even from a device that is playing" to "The newest thing you play wins; a short sound never does",
+                "Follow the device I’m using" to "With nothing playing, they go where you are",
+            )
+            rows.forEachIndexed { index, (title, why) ->
+                if (index > 0) Box(Modifier.padding(start = 18.dp).fillMaxWidth().height(1.dp).background(look.colors.hairline))
+                Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Say(title, look.type.bodyStrong)
+                        Say(why, look.type.small, color = look.colors.quiet)
+                    }
+                    Toggle(airPods.choices[index], title, { onChoice(index, it) })
+                }
+            }
         }
     }
     if (view.remove != null) PlainButton(view.remove, { onRemove(id) }, Modifier.width(280.dp), color = look.colors.danger)

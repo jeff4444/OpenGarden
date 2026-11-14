@@ -1,0 +1,229 @@
+// AirPods on this Mac, for hand-off: seeing where they are and what they say, connecting and
+// letting go, pausing, keeping the speakers quiet, and the beacons devices tell each other with.
+// No rules here: when to do any of it is the shared core's HandoffEngine. The code that talks to
+// macOS comes from the hand-off helper built in the LibrePods fork (Audio, Adverts, Media).
+//
+//   earbuds.watch {address?}      start reporting; address picks the AirPods if there are several
+//   -> earbuds.seen {found, name, address, here, heardAgo, worn, state, holder, playing, sinceInput, bluetooth}
+//                                 ten times a second: everything the engine needs to see
+//   earbuds.take {}               connect them here and make them the sound output
+//   -> earbuds.took {ok, seconds, why}
+//   earbuds.release {}            let them go
+//   media.pause {}                pause what is playing
+//   speakers.quiet {on}           silence this Mac's own speakers, or let them sound again
+//   beacon.say {uuid?}            broadcast this (nothing, if missing)
+//   beacon.listen {uuids}         report these when heard
+//   -> beacon.heard {uuid}
+
+import AppKit
+import CoreBluetooth
+import IOBluetooth
+
+final class Earbuds: NSObject {
+    static let shared = Earbuds()
+
+    private var device: IOBluetoothDevice?
+    private var scanner: AdvertScanner?
+    private var advertiser: BeaconAdvertiser?
+    private var advert: ProximityAdvert?
+    private var advertAt = Date.distantPast
+    private var bluetooth = "starting"
+    private var timer: Timer?
+    private var listening: Set<CBUUID> = []
+    private var taking = false
+    private var takeStarted = Date()
+    private var quieted: AudioObjectID?
+    private var quietTries = 0
+
+    /// Sounds that aren't the person playing something.
+    private static let ignoredApps: Set<String> = [
+        "com.apple.audio.SystemSoundServer-OSX", "com.apple.systemsoundserverd", "com.apple.coreaudiod",
+        "com.apple.controlcenter", "com.apple.notificationcenterui", "com.apple.accessibility.heard",
+        "dev.opengarden.mac",
+    ]
+
+    static func register() {
+        Bridge.on("earbuds.watch") { ask, answer in
+            shared.watch(address: ask["address"] as? String)
+            answer([:])
+        }
+        Bridge.on("earbuds.take") { _, answer in
+            shared.take()
+            answer([:])
+        }
+        Bridge.on("earbuds.release") { _, answer in
+            if let device = shared.device, device.isConnected() { device.closeConnection() }
+            answer([:])
+        }
+        Bridge.on("media.pause") { _, answer in answer(["ok": Media.pause()]) }
+        Bridge.on("speakers.quiet") { ask, answer in
+            shared.quiet(ask["on"] as? Bool ?? false)
+            answer([:])
+        }
+        Bridge.on("beacon.say") { ask, answer in
+            if shared.advertiser == nil { shared.advertiser = BeaconAdvertiser() }
+            shared.advertiser?.advertise((ask["uuid"] as? String).map { CBUUID(string: $0) })
+            answer([:])
+        }
+        Bridge.on("beacon.listen") { ask, answer in
+            shared.listening = Set(((ask["uuids"] as? [String]) ?? []).map { CBUUID(string: $0) })
+            answer([:])
+        }
+    }
+
+    private func watch(address: String?) {
+        if let address {
+            device = IOBluetoothDevice(addressString: address)
+        } else {
+            let paired = IOBluetoothDevice.pairedDevices() as? [IOBluetoothDevice] ?? []
+            device = paired.first { ($0.name ?? "").contains("AirPods") }
+        }
+        if scanner == nil {
+            scanner = AdvertScanner(onState: { [weak self] state in self?.bluetooth = state }) { [weak self] data, _, _, name in
+                // macOS only knows a name for (and only decrypts) broadcasts from AirPods it is
+                // paired with, which keeps the neighbours' AirPods out.
+                guard let self, let name, let mine = self.device?.name, name == mine, let heard = ProximityAdvert(data) else { return }
+                self.advert = heard
+                self.advertAt = Date()
+            }
+            scanner?.onServices = { [weak self] services in
+                guard let self else { return }
+                for uuid in services where self.listening.contains(uuid) { Bridge.say("beacon.heard", ["uuid": uuid.uuidString]) }
+            }
+            // A Mac that goes to sleep holding the earbuds would keep every other device from them.
+            NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(willSleep), name: NSWorkspace.willSleepNotification, object: nil)
+        }
+        if timer == nil {
+            timer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in self?.report() }
+        }
+    }
+
+    private func report() {
+        var seen: Message = ["found": device != nil, "bluetooth": bluetooth]
+        if let device {
+            seen["name"] = device.name ?? "AirPods"
+            seen["address"] = (device.addressString ?? "").uppercased().replacingOccurrences(of: "-", with: ":")
+            seen["here"] = device.isConnected()
+        }
+        let age = Date().timeIntervalSince(advertAt)
+        seen["heardAgo"] = age < 3600 ? Int(age * 1000) : -1
+        if let advert {
+            seen["worn"] = advert.worn
+            seen["state"] = Int(advert.state.raw)
+            seen["holder"] = [UInt8](advert.tail)[4...6].map { String(format: "%02x", $0) }.joined()
+        }
+        seen["playing"] = !Audio.playingApps().filter { !Self.ignoredApps.contains($0) }.isEmpty
+        // Since the last key press, click or move of the pointer on this Mac.
+        let idle = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!)
+        seen["sinceInput"] = Int(idle * 1000)
+        Bridge.say("earbuds.seen", seen)
+    }
+
+    // MARK: Taking
+
+    private func take() {
+        guard let device, !taking else {
+            if device == nil { Bridge.say("earbuds.took", ["ok": false, "seconds": 0, "why": "no AirPods are paired with this Mac"]) }
+            return
+        }
+        taking = true
+        takeStarted = Date()
+        let result = device.openConnection(self)
+        if result != kIOReturnSuccess { finishTake(false, "openConnection \(result)") }
+    }
+
+    /// IOBluetooth calls this when the connection attempt ends.
+    @objc func connectionComplete(_ device: IOBluetoothDevice!, status: IOReturn) {
+        guard taking else { return }
+        if status != kIOReturnSuccess {
+            finishTake(false, "connection failed (\(status))")
+            return
+        }
+        waitForOutput(until: Date().addingTimeInterval(6))
+    }
+
+    private func waitForOutput(until deadline: Date) {
+        guard taking else { return }
+        let name = device?.name ?? "AirPods"
+        if let out = Audio.defaultOutput(), out.bluetooth, out.name == name {
+            finishTake(true, "")
+            return
+        }
+        // macOS usually switches by itself; if the output is there and it hasn't, switch.
+        if let airPods = Audio.outputs().first(where: { $0.bluetooth && $0.name == name }), Date().timeIntervalSince(takeStarted) > 1.0 {
+            Audio.setDefaultOutput(airPods.id)
+        }
+        if Date() > deadline {
+            finishTake(false, "no sound output appeared")
+            return
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in self?.waitForOutput(until: deadline) }
+    }
+
+    private func finishTake(_ ok: Bool, _ why: String) {
+        taking = false
+        Bridge.say("earbuds.took", ["ok": ok, "seconds": Date().timeIntervalSince(takeStarted), "why": why])
+    }
+
+    @objc private func willSleep() {
+        if let device, device.isConnected() { device.closeConnection() }
+    }
+
+    // MARK: Quiet
+
+    /// Silences the Mac's own speakers (never the earbuds), or undoes that. After the earbuds
+    /// leave, the output falls back to the speakers a moment later, so this keeps trying briefly.
+    private func quiet(_ on: Bool) {
+        if !on {
+            quietTries = 0
+            if let id = quieted {
+                Audio.setMuted(id, false)
+                quieted = nil
+            }
+            return
+        }
+        quietTries = 20
+        tryQuiet()
+    }
+
+    private func tryQuiet() {
+        guard quietTries > 0, quieted == nil else { return }
+        quietTries -= 1
+        if let out = Audio.defaultOutput(), !out.bluetooth {
+            if Audio.muted(out.id) == false, Audio.setMuted(out.id, true) { quieted = out.id }
+            return
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.03) { [weak self] in self?.tryQuiet() }
+    }
+}
+
+/// Broadcasts one Bluetooth LE service UUID: what this Mac says about the earbuds to devices it
+/// has no link to.
+final class BeaconAdvertiser: NSObject, CBPeripheralManagerDelegate {
+    private var manager: CBPeripheralManager!
+    private var wanted: CBUUID?
+    private var current: CBUUID?
+
+    override init() {
+        super.init()
+        manager = CBPeripheralManager(delegate: self, queue: nil)
+    }
+
+    /// Broadcasts `uuid`; nil stops.
+    func advertise(_ uuid: CBUUID?) {
+        wanted = uuid
+        apply()
+    }
+
+    private func apply() {
+        guard manager.state == .poweredOn, wanted != current else { return }
+        if current != nil { manager.stopAdvertising() }
+        current = wanted
+        if let uuid = wanted { manager.startAdvertising([CBAdvertisementDataServiceUUIDsKey: [uuid]]) }
+    }
+
+    func peripheralManagerDidUpdateState(_ peripheral: CBPeripheralManager) {
+        if peripheral.state != .poweredOn { current = nil }
+        apply()
+    }
+}

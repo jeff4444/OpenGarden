@@ -31,6 +31,21 @@ class MacSettings(folder: File) {
         get() = values.getProperty("clipboard", "true") == "true"
         set(value) = set("clipboard", value.toString())
 
+    /** Whether earbuds move to this Mac when something plays here. */
+    var handoff: Boolean
+        get() = values.getProperty("handoff", "true") == "true"
+        set(value) = set("handoff", value.toString())
+
+    /** Whether they may be taken from a device that is itself playing (the newest play wins). */
+    var takeFromBusy: Boolean
+        get() = values.getProperty("takeFromBusy", "true") == "true"
+        set(value) = set("takeFromBusy", value.toString())
+
+    /** Whether, with nothing playing, they follow the device in use. */
+    var follow: Boolean
+        get() = values.getProperty("follow", "true") == "true"
+        set(value) = set("follow", value.toString())
+
     @Synchronized
     private fun set(name: String, value: String) {
         values.setProperty(name, value)

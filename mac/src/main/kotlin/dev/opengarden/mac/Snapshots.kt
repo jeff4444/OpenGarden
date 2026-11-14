@@ -37,6 +37,7 @@ import dev.opengarden.core.Qr
 import dev.opengarden.ui.Icon
 import dev.opengarden.ui.Icons
 import dev.opengarden.ui.Palette
+import dev.opengarden.ui.PictureOf
 import dev.opengarden.ui.WelcomeScreen
 import org.jetbrains.skia.EncodedImageFormat
 import java.io.File
@@ -90,12 +91,21 @@ object Samples {
         Sample("mac-join", 1080, 700) { MacJoinScreen(code, null) {} },
         Sample("mac-join-no-wifi", 1080, 700) { MacJoinScreen(null, "Connect this Mac to Wi-Fi. The phone and the Mac need to be on the same network.") {} },
         Sample("mac-garden", 1080, 700) {
-            MacGardenScreen(garden, Place.Garden, {}, noAdd, {}, MacClipboardView(true, "Shared with Pixel 10 Pro", "An image, 2 minutes ago, from this Mac"))
+            MacGardenScreen(
+                garden, Place.Garden, {}, noAdd, {}, MacClipboardView(true, "Shared with Pixel 10 Pro", "An image, 2 minutes ago, from this Mac"), {},
+                MacEarbudsView("AA:BB:CC:DD:EE:01", "AirPods Pro", PictureOf(DeviceKind.EARBUDS, "AirPods Pro 3"), "On Pixel 10 Pro · Playing", live = true, here = false, choices = listOf(true, true, true)),
+            )
         },
         Sample("mac-garden-dark", 1080, 700, dark = true) {
             MacGardenScreen(garden, Place.Garden, {}, noAdd, {}, MacClipboardView(false, "", null))
         },
         Sample("mac-device", 1080, 700) { MacGardenScreen(garden, Place.Device(PRO), {}, noAdd, {}) },
+        Sample("mac-airpods", 1080, 700) {
+            MacGardenScreen(
+                garden, Place.Device("AA:BB:CC:DD:EE:01"), {}, noAdd, {}, null, {},
+                MacEarbudsView("AA:BB:CC:DD:EE:01", "AirPods Pro", PictureOf(DeviceKind.EARBUDS, "AirPods Pro 3"), "On this Mac", live = true, here = true, choices = listOf(true, true, false)),
+            )
+        },
         Sample("mac-this-mac", 1080, 700) { MacGardenScreen(garden, Place.Device(MAC), {}, noAdd, {}) },
         Sample("mac-add", 1080, 700) { MacGardenScreen(garden, Place.Add, {}, MacAdd(code, null, "Pixel 10 Pro"), {}) },
         Sample("phone-welcome", 390, 844) { WelcomeScreen({}, {}) },

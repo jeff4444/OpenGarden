@@ -49,6 +49,7 @@ import dev.opengarden.core.Member
 import dev.opengarden.core.Qr
 import dev.opengarden.ui.ConfirmSheet
 import dev.opengarden.ui.LocalLook
+import dev.opengarden.ui.PictureOf
 import dev.opengarden.ui.Wording
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -76,6 +77,11 @@ fun main() {
         val member = remember { Member(platform) { state = it } }
         var lastShared by remember { mutableStateOf<ClipboardSync.Shared?>(null) }
         var sharing by remember { mutableStateOf(settings.clipboard) }
+        var airPods by remember { mutableStateOf<MacHandoff.Status?>(null) }
+        var choices by remember { mutableStateOf(listOf(settings.handoff, settings.takeFromBusy, settings.follow)) }
+        val handoff = remember {
+            native?.let { MacHandoff(it, member, settings) }?.also { h -> h.onChange = { airPods = h.status } }
+        }
         val clipboard = remember {
             native?.let { MacClipboard(it, member, platform.folder) }?.also { board ->
                 board.sync.enabled = settings.clipboard
@@ -141,6 +147,18 @@ fun main() {
                                 settings.clipboard = on
                                 clipboard?.sync?.enabled = on
                             },
+                            airPods = airPods,
+                            choices = choices,
+                            onBring = { here -> if (here) handoff?.bringHere() else handoff?.letGo() },
+                            onChoice = { which, on ->
+                                when (which) {
+                                    0 -> settings.handoff = on
+                                    1 -> settings.takeFromBusy = on
+                                    else -> settings.follow = on
+                                }
+                                choices = listOf(settings.handoff, settings.takeFromBusy, settings.follow)
+                                handoff?.settingsChanged()
+                            },
                         )
                     }
                 }
@@ -203,7 +221,16 @@ private fun Joining(member: Member) {
 private class ClipboardNow(val on: Boolean, val last: ClipboardSync.Shared?)
 
 @Composable
-private fun InGarden(member: Member, state: Member.State, clipboard: ClipboardNow?, onClipboard: (Boolean) -> Unit) {
+private fun InGarden(
+    member: Member,
+    state: Member.State,
+    clipboard: ClipboardNow?,
+    onClipboard: (Boolean) -> Unit,
+    airPods: MacHandoff.Status?,
+    choices: List<Boolean>,
+    onBring: (Boolean) -> Unit,
+    onChoice: (Int, Boolean) -> Unit,
+) {
     val scope = rememberCoroutineScope()
     // "2 minutes ago" has to keep up with the clock.
     val now by produceState(System.currentTimeMillis()) {
@@ -253,6 +280,26 @@ private fun InGarden(member: Member, state: Member.State, clipboard: ClipboardNo
             )
         },
         onClipboard = onClipboard,
+        airPods = airPods?.let { now ->
+            val record = state.devices.firstOrNull { it.id == now.address }
+            val line = when {
+                now.here -> "On this Mac" + if (now.playing) " · Playing" else ""
+                now.holder != null -> "On ${name(now.holder) ?: "another device"}" + if (now.holderPlaying) " · Playing" else ""
+                now.nearby -> "Nearby"
+                else -> "Not nearby"
+            }
+            MacEarbudsView(
+                id = now.address,
+                name = record?.name ?: now.name,
+                picture = record?.let { PictureOf(it) } ?: PictureOf(DeviceKind.EARBUDS),
+                line = line,
+                live = now.here || now.holder != null,
+                here = now.here,
+                choices = choices,
+            )
+        },
+        onBring = onBring,
+        onChoice = onChoice,
     )
 
     val id = removing
