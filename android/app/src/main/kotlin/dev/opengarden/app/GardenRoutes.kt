@@ -426,6 +426,8 @@ fun DevicePageRoute(
     val local = allLocalEarbuds(devices)[id]
     val record = state.devices.firstOrNull { it.id == id }
     var confirming by remember { mutableStateOf(false) }
+    // The last try to connect these earbuds didn't reach them.
+    var unreachable by remember { mutableStateOf(false) }
 
     if (record == null && local == null) {
         // It was removed while this page was open.
@@ -447,7 +449,9 @@ fun DevicePageRoute(
                 name = line.name,
                 live = line.live,
                 detail = line.detail,
-                action = "Connect to this phone".takeIf { local != null && local.connection != ConnectionState.CONNECTING },
+                action = (if (unreachable) "Try again" else "Connect to this phone").takeIf { local != null && local.connection != ConnectionState.CONNECTING },
+                problem = "Couldn’t reach them. Open their case, or put them in, next to this phone, then try again."
+                    .takeIf { unreachable && local?.connection != ConnectionState.CONNECTING },
                 note = "To use them with this phone, pair them in this phone’s Bluetooth settings.".takeIf { local == null },
             )
         }
@@ -469,7 +473,13 @@ fun DevicePageRoute(
         DevicePageScreen(
             view = view,
             onBack = onBack,
-            onAction = { devices[MacAddress(id)]?.let { device -> CoroutineScope(Dispatchers.IO).launch { device.connectByUser() } } },
+            onAction = {
+                devices[MacAddress(id)]?.let { device ->
+                    unreachable = false
+                    // Waits for Bluetooth, which gives up after about five seconds if they don't answer.
+                    CoroutineScope(Dispatchers.IO).launch { unreachable = !device.connectByUser() }
+                }
+            },
             onRemove = { confirming = true },
         ) {
             if (own) {

@@ -41,8 +41,11 @@ pairs of earbuds appearing in the garden with their pictures, a member on the Ma
 the phone's code, the phone finding that member by mDNS and linking to it by itself, the
 garden surviving a reinstall, and the member leaving.
 
-Not yet checked: two real phones together; scanning with a real phone's camera; earbuds while
-they are connected (their live line and battery).
+Also on the 6a: AirPods connected to the phone show "On this phone" and their battery in the
+garden, and their row opens their full page.
+
+Not yet checked: two real phones together; scanning with a real phone's camera; what the
+earbuds' page says when a connection fails (written after the one failure seen, not seen since).
 
 Still LibrePods' screens: an earbuds' own page and everything under it, and settings.
 

@@ -154,6 +154,8 @@ data class DevicePageView(
     val facts: List<String> = emptyList(),
     /** The one thing to do with it from here, if there is one ("Connect to this phone"). */
     val action: String? = null,
+    /** What went wrong the last time the action was tried, and what to do about it. */
+    val problem: String? = null,
     /** Something to know that isn't an error. */
     val note: String? = null,
     /** The way out: "Remove from your garden", or for this device "Leave your garden". */
@@ -192,6 +194,9 @@ fun DevicePageScreen(
                     }
                     if (view.facts.isNotEmpty()) {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { view.facts.forEach { Chip(it) } }
+                    }
+                    if (view.problem != null) {
+                        Say(view.problem, look.type.note, Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(look.colors.well).padding(14.dp))
                     }
                     if (view.action != null) MainButton(view.action, onAction)
                 }
