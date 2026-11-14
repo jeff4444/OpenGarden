@@ -7,12 +7,13 @@ Decisions already made are at the end.
 
 ### 1. Shared core. Done (first version)
 
-`core/`: garden key, device list, encrypted link, pairing codes, beacons, hand-off rules,
-clipboard rules. 37 tests, no devices needed.
+`core/`: garden key, device list and how members keep it the same, encrypted link, pairing
+codes and the two ways to join, the saved garden, the node that links members over Wi-Fi,
+beacons, hand-off rules, clipboard rules. 56 tests, no devices needed (gardens link over
+localhost).
 
-Still to add as the steps below need them: the messages for the device list, clipboard and
-hand-off channels; the join-request exchange; a `Link` that keeps one connection per pair of
-devices alive over whichever of Wi-Fi and Bluetooth is available.
+Still to add as the steps below need them: the messages for the clipboard and hand-off
+channels; the same link over Bluetooth; a new key for the garden when a device is lost.
 
 ### 2. Design the screens. Done (light mode)
 
@@ -23,8 +24,20 @@ are still to draw, each before the screen that needs it is built.
 ### 3. The phone app. In progress
 
 Done: LibrePods' app is in `android/`, distilled (see below), named OpenGarden, building in this
-repo's one Gradle build with `core` on its classpath. It installs and starts as
-`dev.opengarden.dev` beside LibrePods. Its screens are still LibrePods' screens.
+repo's one Gradle build. It installs and starts as `dev.opengarden.dev` beside LibrePods.
+
+Done, to the agreed design (`ui/`, shared with the Mac app to come): welcome; start a garden;
+join one by scanning; "Allow what it needs"; the garden as the home screen, with earbuds, phones
+and computers; a device's page, with removing a device and leaving the garden; add a device,
+with this phone's code and scanning a Mac's. The phone keeps its garden on disk, links to other
+members over Wi-Fi, finds them by mDNS, and keeps the device list the same.
+
+Checked on the Android emulator against `tools/peer` (a garden member in a terminal): starting,
+joining by scanning a code with the camera, letting in a device that shows a code, linking, the
+list staying the same, removing in both directions, leaving. Not yet checked: on a real phone;
+two real phones finding each other by mDNS; earbuds in the garden (the emulator has none).
+
+Still LibrePods' screens: an earbuds' own page and everything under it, and settings.
 
 Left for when each screen is redrawn: the `isPremium` and `navigateToPurchase` parameters that
 screens still pass around (always unlocked, and a no-op), the `vendorIdHook` field (always
@@ -32,11 +45,11 @@ off), the billing fields in the saved app state, and strings nothing uses any mo
 
 Then:
 
-- the garden screen replaces the earbuds-only device list;
-- start or join a garden by scanning;
-- Wi-Fi link to other members (find by mDNS, connect, keep the device list the same).
-
-Done when two phones in one garden show each other and each other's earbuds.
+- two real phones in one garden, each showing the other and the other's earbuds (the test this
+  step is done by);
+- earbuds' live state (where they are, battery) shared between members, not only shown on the
+  phone that has them;
+- the earbuds page redrawn to the agreed design.
 
 ### 4. The Mac app
 

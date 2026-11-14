@@ -16,12 +16,13 @@ your devices hold.
 
 ## Status
 
-Early. The shared core exists and is tested; the apps are being moved onto it.
+Early. The shared core exists and is tested, and the phone app starts, joins and shows a garden. The features (hand-off, the shared clipboard) are being moved onto it.
 
 | Part | State |
 |---|---|
-| `core`: garden key, device list, encrypted link, pairing codes, beacons, hand-off rules, clipboard rules | Written, 37 tests |
-| Phone app (from LibrePods) | In, trimmed and named OpenGarden; its screens are still LibrePods' until redrawn |
+| `core`: garden key, device list, encrypted link, pairing codes and joining, the Wi-Fi node, beacons, hand-off rules, clipboard rules | Written, 56 tests |
+| `ui`: the screens both apps share (garden, device page, add a device, setup) | Written to the agreed design; used by the phone app |
+| Phone app (from LibrePods) | Starts or joins a garden, shows every device, links over Wi-Fi. Earbuds pages and settings are still LibrePods' screens |
 | Mac app | Not started |
 | Clipboard (from ClipBridge) | Rules in `core`; the rest not moved yet |
 | Hand-off | Rules in `core`; phone and Mac sides still live in the LibrePods fork |
@@ -38,8 +39,10 @@ itself, and the screen.
 
 ```
 core/      Shared Kotlin, no Android or macOS code. Used unchanged by both apps.
+ui/        The screens both apps share, in Compose, with no platform code either.
 android/   The phone app: app/ and the earbuds code it is built on, earbuds/ (from LibrePods).
 mac/       The Mac app: Kotlin, with a thin Swift layer for what only macOS can do (planned).
+tools/     peer/: a garden member in a terminal, for testing the apps against.
 docs/      ARCHITECTURE.md  how the pieces fit
            PROTOCOL.md      what devices say to each other
            DESIGN.md        how it should look and feel
@@ -51,8 +54,9 @@ docs/      ARCHITECTURE.md  how the pieces fit
 Needs a JDK 17 or later (Android Studio's is fine).
 
 ```bash
-./gradlew :core:test                    # the shared core's tests
-./gradlew :android:app:assembleDebug    # the phone app (needs the Android SDK)
+./gradlew :core:test :ui:testDebugUnitTest   # the shared core's and screens' tests
+./gradlew :android:app:assembleDebug         # the phone app (needs the Android SDK)
+./gradlew :tools:peer:installDist            # the terminal member (see docs/ARCHITECTURE.md)
 ```
 
 ## Licence

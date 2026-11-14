@@ -42,7 +42,14 @@
     <uses-permission android:name="android.permission.ANSWER_PHONE_CALLS" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
 
-<!--    <uses-permission android:name="android.permission.INTERNET" />-->
+    <!-- OpenGarden's devices talk to each other over the local network, and only to each other.
+         Android has no narrower permission than INTERNET for opening a socket; from Android 17
+         the person is also asked (ACCESS_LOCAL_NETWORK, under "Nearby devices"). -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
+    <!-- Reads the pairing code on another device's screen. Nothing else. -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
 <!--    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"-->
 <!--        android:maxSdkVersion="30" />-->
 <!--    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"-->

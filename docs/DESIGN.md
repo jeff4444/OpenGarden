@@ -62,6 +62,22 @@ the three-step setup path; on the Mac, joining, the garden window and the menu-b
 
 Dark mode and the states in between (connecting, taking the earbuds, errors) are still to draw.
 
+### Where the built screens differ from the drawings, and why
+
+- **Four things to allow, not three.** Phone calls is asked for too: without it earbuds can't
+  answer a call, and hand-off can't tell that a call is on.
+- **Two setup steps, not three,** until the shared clipboard is in the app. The third (the
+  one-time step for the background clipboard) comes back with it.
+- **No "Adding a Mac instead?" on the join screen.** A phone that isn't in a garden can't let a
+  Mac into one; adding a Mac is on the add-a-device screen.
+- **A Mac is a plain drawing of a laptop** until a Mac app shares the real picture of its model.
+  Pixel 6 to Pixel 10 phones have their own fronts; any other phone is a plain drawing.
+- **Dark mode exists** (the same design with the colours turned over) because the rest of the
+  app follows the phone's setting. It was not drawn first: treat it as a proposal.
+- **Words written with the screens:** the empty earbuds section, the summary under "Your
+  garden", "Last here ...", the confirmations for removing a device and leaving, the camera
+  question, and what the scanner says when it reads the wrong kind of code. All in `ui/`.
+
 ## Before building any screen
 
 - Draw it first (the garden screen, a device page, each setup step, on both phone and Mac) and

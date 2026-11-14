@@ -40,4 +40,26 @@ class InviteTest {
         assertNull(Invite.decode("OG1.not-base64!!"))
         assertNotNull(Invite.decode("  $invite\n"))
     }
+
+    @Test
+    fun aCodeIsSmallEnoughToScanEasily() {
+        val phone = DeviceRecord(id = Registry.newDeviceId(), kind = DeviceKind.PHONE, name = "Jeff’s Pixel 10 Pro", model = "Pixel 10 Pro", system = "Android 17")
+        val invite = Invite.create(GardenKey.create(), phone, listOf("192.168.1.23"), 47824).encode()
+        // 32 + 16 bytes of key and id, an address, a port and a name: about a hundred characters.
+        assert(invite.length <= 120) { "an invite is ${invite.length} characters" }
+        assert(Qr.encode(invite).size <= 53) { "an invite needs ${Qr.encode(invite).size} squares a side" }
+
+        val request = JoinRequest.create(mac.copy(model = "MacBookPro18,3"), listOf("192.168.1.20"), 51234).encode()
+        assert(Qr.encode(request).size <= 61) { "a join request needs ${Qr.encode(request).size} squares a side" }
+    }
+
+    @Test
+    fun damagedOrPaddedCodesAreNotRead() {
+        val invite = Invite.create(GardenKey.create(), mac, listOf("192.168.1.20", "macbook.local"), 47824).encode()
+        assertNull(Invite.decode(invite.dropLast(6)))
+        assertNull(Invite.decode(invite + "AAAA"))
+        // A name too long for a code is cut, not refused.
+        val long = Invite.create(GardenKey.create(), mac.copy(name = "é".repeat(200)), emptyList(), 1)
+        assertEquals("é".repeat(63), assertNotNull(Invite.decode(long.encode())).fromName)
+    }
 }

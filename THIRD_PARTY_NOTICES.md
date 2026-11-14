@@ -1,0 +1,37 @@
+# What OpenGarden is built from
+
+OpenGarden is free software under the GNU General Public License, version 3 or later (see
+LICENSE). It includes or is built on the work below.
+
+## LibrePods
+
+The phone app's earbuds support, their screens and overlays come from
+[LibrePods](https://github.com/librepods-org/librepods) by Kavish Devar and contributors,
+GPL-3.0-or-later. Files brought from it keep their `me.kavishdevar.librepods` package names.
+
+## Libraries
+
+| Library | Used for | Licence |
+|---|---|---|
+| ZXing core | Making and reading pairing codes (QR) | Apache-2.0 |
+| AndroidX CameraX | The camera view that reads a code | Apache-2.0 |
+| AndroidX, Jetpack Compose, kotlinx.serialization | The apps themselves | Apache-2.0 |
+
+The phone app lists every library it ships under Settings, Open source licenses. The notice for
+the virtual head tracker's HID descriptor is beside its code
+(`android/app/src/main/kotlin/me/kavishdevar/librepods/spatial/system/THIRD_PARTY_NOTICES.md`).
+
+## Pictures of devices
+
+- **AirPods and Pixel Buds:** the renders LibrePods ships, and Google's Pixel Buds artwork as
+  described in `android/app/.../components/pixelbuds/PixelBudsArt.kt`.
+- **Pixel phones** (`android/app/src/main/res/drawable-nodpi/img_phone_pixel_*.webp`): the
+  device frames that come with Android Studio (its "device art"), made smaller. They are
+  Google's artwork. **Check Google's terms for them before this repository or an app built
+  from it is made public.**
+- **Macs:** none are included. A Mac's picture is the one macOS has for that model, read by the
+  Mac app on that Mac and shared with the garden; until then a Mac is drawn as a plain laptop.
+
+## Fonts
+
+Inter, by Rasmus Andersson, SIL Open Font License 1.1.

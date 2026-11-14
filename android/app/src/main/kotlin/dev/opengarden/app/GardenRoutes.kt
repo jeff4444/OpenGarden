@@ -1,0 +1,561 @@
+/*
+    OpenGarden: one garden for your Android phones, Macs and earbuds.
+    Copyright (C) 2026 OpenGarden contributors
+
+    This program is free software: you can redistribute it and/or modify
+    it under the terms of the GNU General Public License as published by
+    the Free Software Foundation, either version 3 of the License, or
+    any later version.
+
+    This program is distributed in the hope that it will be useful,
+    but WITHOUT ANY WARRANTY; without even the implied warranty of
+    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+    GNU General Public License for more details.
+
+    You should have received a copy of the GNU General Public License
+    along with this program.  If not, see <https://www.gnu.org/licenses/>.
+*/
+
+package dev.opengarden.app
+
+import android.Manifest
+import android.app.Activity
+import android.content.Context
+import android.content.Intent
+import android.os.Build
+import android.os.SystemClock
+import android.provider.Settings
+import android.view.WindowManager
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontVariation
+import androidx.compose.ui.text.font.FontWeight
+import androidx.core.net.toUri
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import com.google.accompanist.permissions.rememberMultiplePermissionsState
+import dev.opengarden.core.DeviceKind
+import dev.opengarden.core.DeviceRecord
+import dev.opengarden.core.Invite
+import dev.opengarden.core.JoinRequest
+import dev.opengarden.core.Qr
+import dev.opengarden.ui.AddDeviceScreen
+import dev.opengarden.ui.AddView
+import dev.opengarden.ui.AllowRows
+import dev.opengarden.ui.AllowScreen
+import dev.opengarden.ui.Allowance
+import dev.opengarden.ui.ConfirmSheet
+import dev.opengarden.ui.DeviceLine
+import dev.opengarden.ui.DevicePageScreen
+import dev.opengarden.ui.DevicePageView
+import dev.opengarden.ui.GardenLook
+import dev.opengarden.ui.GardenScreen
+import dev.opengarden.ui.GardenView
+import dev.opengarden.ui.PictureOf
+import dev.opengarden.ui.ScanScreen
+import dev.opengarden.ui.Scanning
+import dev.opengarden.ui.Section
+import dev.opengarden.ui.Step
+import dev.opengarden.ui.WelcomeScreen
+import dev.opengarden.ui.Wording
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import me.kavishdevar.librepods.BuildConfig
+import me.kavishdevar.librepods.LibrePodsApplication
+import me.kavishdevar.librepods.R
+import me.kavishdevar.librepods.core.bluetooth.MacAddress
+import me.kavishdevar.librepods.core.devices.AirPodsModel
+import me.kavishdevar.librepods.core.devices.AirPodsSpecs
+import me.kavishdevar.librepods.core.devices.AppleDevice
+import me.kavishdevar.librepods.core.devices.AppleMetadata
+import me.kavishdevar.librepods.core.devices.AppleState
+import me.kavishdevar.librepods.core.devices.Battery
+import me.kavishdevar.librepods.core.devices.BatteryComponent
+import me.kavishdevar.librepods.core.devices.BatteryStatus
+import me.kavishdevar.librepods.core.devices.ConnectionState
+import me.kavishdevar.librepods.core.devices.Device
+import me.kavishdevar.librepods.core.devices.PixelBudsDevice
+import me.kavishdevar.librepods.core.devices.PixelBudsMetadata
+import me.kavishdevar.librepods.core.devices.PixelBudsState
+import me.kavishdevar.librepods.data.app.NightTheme
+
+// Inter holds every weight in one file; each weight the design uses is asked for by number.
+private val inter = FontFamily(
+    listOf(400, 500, 600, 700).map { weight ->
+        Font(R.font.inter, FontWeight(weight), variationSettings = FontVariation.Settings(FontVariation.weight(weight)))
+    },
+)
+
+private val Context.app get() = applicationContext as LibrePodsApplication
+
+/** OpenGarden's own screens, in its look, light or dark as the app is set. */
+@Composable
+fun GardenSurface(content: @Composable () -> Unit) {
+    val settings by LocalContext.current.app.appDataRepository.settings.collectAsState()
+    val dark = when (settings.nightMode) {
+        NightTheme.Dark -> true
+        NightTheme.Light -> false
+        NightTheme.System -> isSystemInDarkTheme()
+    }
+    GardenLook(font = inter, dark = dark, pictures = PhonePictures, content = content)
+}
+
+/** The steps a phone goes through when it joins. One more comes with the shared clipboard. */
+private val SCAN_STEP = Step(1, 2)
+private val ALLOW_STEP = Step(2, 2)
+
+@Composable
+fun WelcomeRoute(onStarted: () -> Unit, onJoin: () -> Unit) {
+    val host = LocalContext.current.app.garden
+    val scope = rememberCoroutineScope()
+    var starting by remember { mutableStateOf(false) }
+    GardenSurface {
+        WelcomeScreen(
+            onStart = {
+                if (!starting) {
+                    starting = true
+                    scope.launch {
+                        host.start()
+                        onStarted()
+                    }
+                }
+            },
+            onJoin = onJoin,
+        )
+    }
+}
+
+/** A new phone scanning the code on a device that's already in the garden. */
+@Composable
+fun JoinScanRoute(onJoined: () -> Unit, onBack: () -> Unit) {
+    val host = LocalContext.current.app.garden
+    val scope = rememberCoroutineScope()
+    val camera = rememberAsk(listOf(Manifest.permission.CAMERA))
+    var scanning by remember { mutableStateOf<Scanning>(Scanning.Looking) }
+    Forgetting(scanning) { scanning = Scanning.Looking }
+    GardenSurface {
+        ScanScreen(
+            step = SCAN_STEP,
+            title = "Scan the code",
+            how = "On a device that’s already in your garden, open OpenGarden and tap Add a device.",
+            cameraAllowed = camera.granted,
+            onAllowCamera = camera.ask,
+            scanning = scanning,
+            onFix = { scanning = Scanning.Looking },
+            onBack = onBack,
+        ) { modifier ->
+            CodeCamera(modifier) { text ->
+                if (scanning is Scanning.Working) return@CodeCamera
+                val invite = Invite.decode(text)
+                scanning = when {
+                    invite != null -> {
+                        scope.launch {
+                            host.join(invite)
+                            onJoined()
+                        }
+                        Scanning.Working("Joining your garden…")
+                    }
+                    JoinRequest.decode(text) != null -> Scanning.Problem("That code is from a device that wants to join a garden. Scan the one on a device that’s already in yours.")
+                    else -> Scanning.Problem("That isn’t an OpenGarden code.")
+                }
+            }
+        }
+    }
+}
+
+/** A phone in the garden scanning the code a Mac shows, to let the Mac in. */
+@Composable
+fun MacScanRoute(onDone: () -> Unit, onBack: () -> Unit) {
+    val host = LocalContext.current.app.garden
+    val scope = rememberCoroutineScope()
+    val camera = rememberAsk(listOf(Manifest.permission.CAMERA))
+    var scanning by remember { mutableStateOf<Scanning>(Scanning.Looking) }
+    Forgetting(scanning) { scanning = Scanning.Looking }
+    GardenSurface {
+        ScanScreen(
+            step = null,
+            title = "Scan the Mac’s code",
+            how = "Open OpenGarden on the Mac. It shows a code: point this phone at it.",
+            cameraAllowed = camera.granted,
+            onAllowCamera = camera.ask,
+            scanning = scanning,
+            onFix = { scanning = Scanning.Looking },
+            onBack = onBack,
+        ) { modifier ->
+            CodeCamera(modifier) { text ->
+                // A problem with a way out stays until the person takes it.
+                if (scanning is Scanning.Working || (scanning as? Scanning.Problem)?.fix != null) return@CodeCamera
+                val request = JoinRequest.decode(text)
+                scanning = when {
+                    request != null -> {
+                        scope.launch {
+                            scanning = try {
+                                host.admit(request)
+                                onDone()
+                                Scanning.Working("${request.device.name} is in your garden.")
+                            } catch (e: Exception) {
+                                Scanning.Problem("Couldn’t reach ${request.device.name}. Check that it’s on the same Wi-Fi as this phone, then try again.", fix = "Try again")
+                            }
+                        }
+                        Scanning.Working("Letting ${request.device.name} in…")
+                    }
+                    Invite.decode(text) != null -> Scanning.Problem("That code is for joining a garden, and this phone is already in one.")
+                    else -> Scanning.Problem("That isn’t an OpenGarden code.")
+                }
+            }
+        }
+    }
+}
+
+/** A passing problem (the wrong kind of code) clears by itself once the code is out of view. */
+@Composable
+private fun Forgetting(scanning: Scanning, clear: () -> Unit) {
+    LaunchedEffect(scanning) {
+        if (scanning is Scanning.Problem && scanning.fix == null) {
+            delay(4_000)
+            clear()
+        }
+    }
+}
+
+/**
+ * "Allow what it needs", after starting or joining a garden. [joined] says which, for the news at
+ * the top.
+ */
+@Composable
+fun AllowRoute(joined: Boolean, onDone: () -> Unit) {
+    val host = LocalContext.current.app.garden
+    val state by host.state.collectAsState()
+    val (allowances, nearby) = rememberAllowances()
+    LaunchedEffect(nearby) { if (nearby) host.allowed() }
+
+    val others = state.devices.filter { it.id != state.selfId }
+    val welcome = if (joined) {
+        "You’re in. This phone joined your garden." to when {
+            others.isNotEmpty() -> "It already knows ${Wording.knows(others)}."
+            nearby -> "Looking for your other devices…"
+            else -> "Allow nearby devices and it finds your other devices."
+        }
+    } else {
+        "Your garden is ready." to "This phone is its first device."
+    }
+    GardenSurface {
+        AllowScreen(
+            step = if (joined) ALLOW_STEP else null,
+            welcome = welcome,
+            allowances = allowances,
+            canContinue = nearby,
+            hint = if (nearby) "You can change any of these later on this phone’s page." else "Nearby devices is needed to go on.",
+            onContinue = onDone,
+            onBack = null,
+        )
+    }
+}
+
+/** A permission the person is asked for: whether they've said yes, and the asking. */
+private class Asking(val granted: Boolean, val ask: () -> Unit)
+
+/**
+ * Asks for [permissions] together. Android stops showing its question after two refusals and the
+ * request then comes straight back; when that happens this opens the app's page in Settings,
+ * which is where the person can still say yes.
+ */
+@Composable
+private fun rememberAsk(permissions: List<String>): Asking {
+    val context = LocalContext.current
+    var askedAt by remember { mutableLongStateOf(0L) }
+    val state = rememberMultiplePermissionsState(permissions) { result ->
+        val refusedAtOnce = result.values.any { !it } && SystemClock.elapsedRealtime() - askedAt < 400
+        if (refusedAtOnce) {
+            context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, "package:${context.packageName}".toUri()))
+        }
+    }
+    return Asking(state.allPermissionsGranted) {
+        askedAt = SystemClock.elapsedRealtime()
+        state.launchMultiplePermissionRequest()
+    }
+}
+
+/** Everything this phone has to be asked for, and whether the one it can't do without is allowed. */
+@Composable
+private fun rememberAllowances(): Pair<List<Allowance>, Boolean> {
+    val context = LocalContext.current
+    val nearby = rememberAsk(
+        listOfNotNull(
+            Manifest.permission.BLUETOOTH_CONNECT,
+            Manifest.permission.BLUETOOTH_SCAN,
+            Manifest.permission.BLUETOOTH_ADVERTISE,
+            // From Android 17, reaching the garden's other devices over Wi-Fi is asked for too.
+            Manifest.permission.ACCESS_LOCAL_NETWORK.takeIf { Build.VERSION.SDK_INT >= 37 },
+        ),
+    )
+    val notifications = rememberAsk(listOf(Manifest.permission.POST_NOTIFICATIONS))
+    val calls = rememberAsk(listOf(Manifest.permission.READ_PHONE_STATE, Manifest.permission.ANSWER_PHONE_CALLS))
+    var overlay by remember { mutableStateOf(Settings.canDrawOverlays(context)) }
+    // That one is allowed on a system screen; look again on the way back from it.
+    LifecycleResumeEffect(Unit) {
+        overlay = Settings.canDrawOverlays(context)
+        onPauseOrDispose {}
+    }
+    val list = listOf(
+        Allowance("Nearby devices", "To find and connect your earbuds and your other devices", nearby.granted, nearby.ask),
+        Allowance("Notifications", "To show battery and where your earbuds are", notifications.granted, notifications.ask),
+        Allowance("Phone calls", "So your earbuds can answer, and never move mid-call", calls.granted, calls.ask),
+        Allowance("Show over other apps", "For the card that appears when you open your earbuds’ case", overlay) {
+            context.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, "package:${context.packageName}".toUri()))
+        },
+    )
+    return list to nearby.granted
+}
+
+/** Earbuds paired with this phone, as the garden screen needs them: what they are and what they're doing. */
+private class LocalEarbuds(val info: GardenHost.Earbuds, val connection: ConnectionState, val live: String?, val detail: String?)
+
+@Composable
+private fun localEarbuds(device: Device<*, *, *>): LocalEarbuds {
+    val connection by device.connectionState.collectAsState()
+    val state by device.state.collectAsState()
+    val metadata by device.metadata.collectAsState()
+
+    var model = ""
+    var details = emptyMap<String, String>()
+    var battery = emptySet<Battery>()
+    var where: String? = null
+    when (device) {
+        is AppleDevice -> {
+            val known = (metadata as AppleMetadata).model
+            if (known != AirPodsModel.UNKNOWN) model = AirPodsSpecs.getSpec(known).name
+            battery = (state as AppleState).battery
+        }
+        is PixelBudsDevice -> {
+            val meta = metadata as PixelBudsMetadata
+            model = meta.modelName
+            meta.sku?.let { details = mapOf("colour" to it.toString()) }
+            val buds = state as PixelBudsState
+            battery = buds.battery
+            if (buds.bothInCase) where = "In their case"
+        }
+    }
+    fun level(component: BatteryComponent) = battery.firstOrNull { it.component == component && it.status != BatteryStatus.DISCONNECTED }?.level
+    val levels = Wording.battery(level(BatteryComponent.LEFT), level(BatteryComponent.RIGHT), level(BatteryComponent.CASE), level(BatteryComponent.HEADSET))
+    val live = when (connection) {
+        ConnectionState.CONNECTED -> "On this phone"
+        ConnectionState.CONNECTING -> "Connecting…"
+        else -> null
+    }
+    val detail = listOfNotNull(where, levels).joinToString(" · ").ifEmpty { if (live == null) "Not connected" else null }
+    return LocalEarbuds(GardenHost.Earbuds(device.macAddress.value, metadata.name, model, details), connection, live, detail)
+}
+
+@Composable
+private fun allLocalEarbuds(devices: Map<MacAddress, Device<*, *, *>>): Map<String, LocalEarbuds> =
+    devices.values.associate { device -> key(device.macAddress.value) { device.macAddress.value to localEarbuds(device) } }
+
+private fun earbudsLine(record: DeviceRecord?, mine: LocalEarbuds?, state: GardenHost.State): DeviceLine = when {
+    mine != null -> DeviceLine(mine.info.address, PictureOf(DeviceKind.EARBUDS, mine.info.model, mine.info.details), mine.info.name, mine.live, mine.detail)
+    else -> DeviceLine(record!!.id, PictureOf(record), record.name, null, "Paired with ${state.devices.firstOrNull { it.id == record.updatedBy }?.name ?: "another device"}")
+}
+
+private fun memberLine(record: DeviceRecord, state: GardenHost.State): DeviceLine = when {
+    record.id == state.selfId -> DeviceLine(record.id, PictureOf(record), record.name, detail = "This phone")
+    record.id in state.linked -> DeviceLine(record.id, PictureOf(record), record.name, live = "Nearby · Wi-Fi")
+    else -> DeviceLine(record.id, PictureOf(record), record.name, detail = Wording.lastHere(state.lastHere[record.id]))
+}
+
+/** Home. [devices] are the earbuds this phone is paired with, from the earbuds service. */
+@Composable
+fun GardenRoute(
+    devices: Map<MacAddress, Device<*, *, *>>,
+    onSettings: () -> Unit,
+    onEarbudsPage: (MacAddress) -> Unit,
+    onDevice: (String) -> Unit,
+    onAdd: () -> Unit,
+) {
+    val host = LocalContext.current.app.garden
+    val state by host.state.collectAsState()
+    val local = allLocalEarbuds(devices)
+
+    // Whatever earbuds this phone knows belong in the garden.
+    val described = local.values.map { it.info }
+    LaunchedEffect(described, state.inGarden) { host.earbuds(described) }
+
+    val records = state.devices.filter { it.kind == DeviceKind.EARBUDS }.associateBy { it.id }
+    val earbuds = (records.keys + local.keys).map { id -> earbudsLine(records[id], local[id], state) }.sortedBy { it.name.lowercase() }
+    val members = state.devices.filter { it.kind != DeviceKind.EARBUDS }.sortedWith(compareBy({ it.id != state.selfId }, { it.name.lowercase() }))
+    val away = members.filter { it.id != state.selfId && it.id !in state.linked }.map { it.name }
+
+    GardenSurface {
+        GardenScreen(
+            view = GardenView(Wording.summary(earbuds.size + members.size, away), earbuds, members.map { memberLine(it, state) }),
+            onSettings = onSettings,
+            onDevice = { id ->
+                if (local[id]?.connection == ConnectionState.CONNECTED) onEarbudsPage(MacAddress(id)) else onDevice(id)
+            },
+            onAdd = onAdd,
+        )
+    }
+}
+
+/** A device's page, for anything that doesn't have a fuller one of its own yet. */
+@Composable
+fun DevicePageRoute(
+    id: String,
+    devices: Map<MacAddress, Device<*, *, *>>,
+    onBack: () -> Unit,
+    onEarbudsPage: (MacAddress) -> Unit,
+    onLeft: () -> Unit,
+) {
+    val context = LocalContext.current
+    val host = context.app.garden
+    val state by host.state.collectAsState()
+    val scope = rememberCoroutineScope()
+    val local = allLocalEarbuds(devices)[id]
+    val record = state.devices.firstOrNull { it.id == id }
+    var confirming by remember { mutableStateOf(false) }
+
+    if (record == null && local == null) {
+        // It was removed while this page was open.
+        LaunchedEffect(Unit) { onBack() }
+        return
+    }
+    val own = id == state.selfId
+    val isEarbuds = local != null || record?.kind == DeviceKind.EARBUDS
+
+    // Earbuds that connect while their page is open have a fuller page to go to.
+    LaunchedEffect(local?.connection) { if (local?.connection == ConnectionState.CONNECTED) onEarbudsPage(MacAddress(id)) }
+
+    val view = when {
+        isEarbuds -> {
+            val line = earbudsLine(record, local, state)
+            DevicePageView(
+                kind = Wording.kind(DeviceKind.EARBUDS),
+                picture = line.picture,
+                name = line.name,
+                live = line.live,
+                detail = line.detail,
+                action = "Connect to this phone".takeIf { local != null && local.connection != ConnectionState.CONNECTING },
+                note = "To use them with this phone, pair them in this phone’s Bluetooth settings.".takeIf { local == null },
+            )
+        }
+        else -> {
+            val line = memberLine(record!!, state)
+            DevicePageView(
+                kind = Wording.kind(record.kind),
+                picture = line.picture,
+                name = line.name,
+                live = if (record.id in state.linked) "Nearby · Connected over Wi-Fi" else null,
+                detail = line.detail,
+                facts = listOfNotNull(record.system.takeIf { it.isNotEmpty() }, Wording.joined(record)),
+                remove = if (own) "Leave your garden" else "Remove from your garden",
+            )
+        }
+    }
+
+    GardenSurface {
+        DevicePageScreen(
+            view = view,
+            onBack = onBack,
+            onAction = { devices[MacAddress(id)]?.let { device -> CoroutineScope(Dispatchers.IO).launch { device.connectByUser() } } },
+            onRemove = { confirming = true },
+        ) {
+            if (own) {
+                val (allowances, nearby) = rememberAllowances()
+                LaunchedEffect(nearby) { if (nearby) host.allowed() }
+                Section("What this phone allows") { AllowRows(allowances) }
+            }
+        }
+        if (confirming && record != null) {
+            if (own) {
+                ConfirmSheet(
+                    title = "Leave your garden?",
+                    body = "This phone forgets the garden, and your other devices stop seeing it. Your earbuds stay paired with this phone. You can join again with one scan.",
+                    yes = "Leave",
+                    onYes = {
+                        confirming = false
+                        scope.launch {
+                            host.leave()
+                            onLeft()
+                        }
+                    },
+                    onNo = { confirming = false },
+                )
+            } else {
+                ConfirmSheet(
+                    title = "Remove ${record.name}?",
+                    body = "It leaves your garden the next time it’s nearby, and stops sharing with your other devices. It can join again with one scan.",
+                    yes = "Remove",
+                    onYes = {
+                        confirming = false
+                        scope.launch {
+                            host.remove(id)
+                            onBack()
+                        }
+                    },
+                    onNo = { confirming = false },
+                )
+            }
+        }
+    }
+}
+
+/** Adding a device: this phone shows its code, bright and (in a release build) kept out of screenshots. */
+@Composable
+fun AddDeviceRoute(onClose: () -> Unit, onScanMac: () -> Unit) {
+    val context = LocalContext.current
+    val host = context.app.garden
+    val state by host.state.collectAsState()
+
+    // The code holds this phone's address, which changes with the network it is on. Null until
+    // asked once; empty when the phone has no address to give.
+    var text by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            text = host.invite() ?: ""
+            delay(3_000)
+        }
+    }
+    val code = remember(text) { text?.takeIf { it.isNotEmpty() }?.let(Qr::encode) }
+
+    // Who was here when the screen opened, to notice who joins while it is.
+    val before = remember { state.devices.map { it.id }.toSet() }
+    val joined = state.devices.firstOrNull { it.id !in before && it.kind != DeviceKind.EARBUDS }?.name
+
+    DisposableEffect(Unit) {
+        val window = (context as? Activity)?.window
+        val brightness = window?.attributes?.screenBrightness
+        window?.attributes = window?.attributes?.apply { screenBrightness = 1f }
+        // The code is the key to the garden: keep it out of screenshots and the recent-apps picture.
+        if (!BuildConfig.DEBUG) window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        onDispose {
+            window?.attributes = window?.attributes?.apply { screenBrightness = brightness ?: WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE }
+            window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
+    }
+
+    GardenSurface {
+        AddDeviceScreen(
+            view = AddView(
+                code = code,
+                problem = "Connect this phone to Wi-Fi to add a device. The two need to be on the same network.".takeIf { text == "" },
+                joined = joined,
+            ),
+            onClose = onClose,
+            onScanMac = onScanMac,
+            onPairEarbuds = { context.startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS)) },
+        )
+    }
+}

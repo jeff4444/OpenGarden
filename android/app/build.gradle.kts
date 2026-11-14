@@ -148,6 +148,11 @@ dependencies {
     // The earbuds code from LibrePods, and the garden core shared with the Mac app.
     implementation(project(":android:earbuds"))
     implementation(project(":core"))
+    implementation(project(":ui"))
+    // The camera, for reading a pairing code off another device's screen.
+    implementation(libs.androidx.camera.camera2)
+    implementation(libs.androidx.camera.lifecycle)
+    implementation(libs.androidx.camera.view)
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.accompanist.permissions)
     // Plays Google's Pixel Buds animations (Lottie) in the case card.

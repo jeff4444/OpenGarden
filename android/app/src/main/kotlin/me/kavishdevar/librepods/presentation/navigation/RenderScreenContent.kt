@@ -15,7 +15,13 @@ import me.kavishdevar.librepods.core.bluetooth.aacp.types.ControlCommandIdentifi
 import me.kavishdevar.librepods.core.devices.AppleDevice
 import me.kavishdevar.librepods.core.devices.Device
 import me.kavishdevar.librepods.data.updates.updates
-import me.kavishdevar.librepods.presentation.screens.DeviceListScreen
+import dev.opengarden.app.AddDeviceRoute
+import dev.opengarden.app.AllowRoute
+import dev.opengarden.app.DevicePageRoute
+import dev.opengarden.app.GardenRoute
+import dev.opengarden.app.JoinScanRoute
+import dev.opengarden.app.MacScanRoute
+import dev.opengarden.app.WelcomeRoute
 import me.kavishdevar.librepods.presentation.screens.OpenSourceLicensesScreen
 import me.kavishdevar.librepods.presentation.screens.ReleaseNotesScreen
 import me.kavishdevar.librepods.presentation.screens.apple.AccessibilitySettingsScreen
@@ -39,7 +45,6 @@ import me.kavishdevar.librepods.presentation.screens.apple.RenameScreen
 import me.kavishdevar.librepods.presentation.screens.apple.TransparencySettingsScreen
 import me.kavishdevar.librepods.presentation.screens.apple.UpdateHearingTestRoute
 import me.kavishdevar.librepods.presentation.screens.apple.VersionScreen
-import me.kavishdevar.librepods.presentation.screens.onboarding.OnboardingScreen
 import me.kavishdevar.librepods.presentation.screens.settings.AppAccessibilitySettingsRoute
 import me.kavishdevar.librepods.presentation.screens.settings.AppSettingsScreen
 import me.kavishdevar.librepods.presentation.screens.settings.BLESettingsScreenRoute
@@ -100,35 +105,67 @@ fun RenderScreenContent(
         }
     } else null
 
-    when (screen) {
-        Screen.Onboarding -> {
-            OnboardingScreen {
-                onboardingComplete()
-//                if (showReleaseNotes) navigate(Screen.ReleaseNotes) else
-                navigate(Screen.DeviceList)
-                backStack.remove(screen)
-            }
-        }
+    fun earbudsPage(macAddress: MacAddress): Screen? = when (devices[macAddress]) {
+        is AppleDevice -> Screen.AppleScreen(macAddress)
+        is me.kavishdevar.librepods.core.devices.PixelBudsDevice -> Screen.PixelBudsScreen(macAddress)
+        else -> null
+    }
 
-        Screen.DeviceList -> {
-            DeviceListScreen(
-                devices = devices,
-                navigateToAppSettings = { navigate(Screen.AppSettings) },
-                navigateToDevice = { macAddress ->
-                    when (devices[macAddress]) {
-                        is AppleDevice -> navigate(Screen.AppleScreen(macAddress))
-                        is me.kavishdevar.librepods.core.devices.PixelBudsDevice -> navigate(Screen.PixelBudsScreen(macAddress))
-                        else -> {}
-                    }
-                },
-                navigateToHeartRateScreen = { macAddress ->
-                    when (devices[macAddress]) {
-                        is AppleDevice -> navigate(Screen.HeartRate(macAddress))
-                        else -> {}
-                    }
+    /** Leaves only [root] to go back to. */
+    fun restartAt(root: Screen) {
+        if (root !in backStack) backStack.add(root)
+        backStack.removeAll { it != root }
+    }
+
+    when (screen) {
+        Screen.Welcome -> WelcomeRoute(
+            onStarted = { restartAt(if (appDataRepository.state.value.hasCompletedOnboarding) Screen.Garden else Screen.Allow(joined = false)) },
+            onJoin = { navigate(Screen.JoinScan) },
+        )
+
+        Screen.JoinScan -> JoinScanRoute(
+            onJoined = { restartAt(if (appDataRepository.state.value.hasCompletedOnboarding) Screen.Garden else Screen.Allow(joined = true)) },
+            onBack = { backStack.remove(screen) },
+        )
+
+        is Screen.Allow -> AllowRoute(
+            joined = screen.joined,
+            onDone = {
+                onboardingComplete()
+                restartAt(Screen.Garden)
+            },
+        )
+
+        Screen.Garden -> GardenRoute(
+            devices = devices,
+            onSettings = { navigate(Screen.AppSettings) },
+            onEarbudsPage = { macAddress -> earbudsPage(macAddress)?.let(navigate) },
+            onDevice = { id -> navigate(Screen.GardenDevice(id)) },
+            onAdd = { navigate(Screen.AddDevice) },
+        )
+
+        Screen.AddDevice -> AddDeviceRoute(
+            onClose = { backStack.remove(screen) },
+            onScanMac = { navigate(Screen.MacScan) },
+        )
+
+        Screen.MacScan -> MacScanRoute(
+            onDone = { backStack.removeAll { it == Screen.MacScan || it == Screen.AddDevice } },
+            onBack = { backStack.remove(screen) },
+        )
+
+        is Screen.GardenDevice -> DevicePageRoute(
+            id = screen.id,
+            devices = devices,
+            onBack = { backStack.remove(screen) },
+            onEarbudsPage = { macAddress ->
+                earbudsPage(macAddress)?.let { page ->
+                    navigate(page)
+                    backStack.remove(screen)
                 }
-            )
-        }
+            },
+            onLeft = { restartAt(Screen.Welcome) },
+        )
 
         is Screen.PixelBudsScreen -> {
             val device = devices[screen.macAddress] as? me.kavishdevar.librepods.core.devices.PixelBudsDevice ?: return
@@ -403,7 +440,7 @@ fun RenderScreenContent(
                 updates = updates,
                 releaseNotesShown = {
                     if (showReleaseNotes) {
-                        navigate(Screen.DeviceList)
+                        navigate(Screen.Garden)
                         backStack.remove(screen)
                         updatesShown()
                     } else {

@@ -98,6 +98,11 @@ data class DeviceRecord(
  * later change to a record wins (ties go to the larger device id, so both pick the same one).
  * "When" is not the wall clock but a counter that only moves forward and jumps past any time it
  * sees, so a member whose clock is wrong can't make its changes lose, or win forever.
+ *
+ * Taking a phone or a Mac out is final for that id: its removal beats any other change to its
+ * record, whenever each was made, so a device that was away when it was removed can't put itself
+ * back by describing itself again. It finds out when it next links, and leaves; to come back it
+ * joins afresh, as a new device. Earbuds are different: they can be added again.
  */
 class Registry(private val selfId: String) {
     private val records = HashMap<String, DeviceRecord>()
@@ -114,9 +119,14 @@ class Registry(private val selfId: String) {
     @Synchronized
     fun find(id: String): DeviceRecord? = records[id]?.takeIf { !it.removed }
 
+    /** Whether this id was taken out of the garden. */
+    @Synchronized
+    fun removed(id: String): Boolean = records[id]?.removed == true
+
     /** Adds or changes a device, as this member. Returns the record as stored. */
     @Synchronized
     fun put(record: DeviceRecord): DeviceRecord {
+        records[record.id]?.let { if (it.removed && it.kind != DeviceKind.EARBUDS) return it }
         val stamped = record.copy(updatedAt = tick(), updatedBy = selfId, removed = false)
         records[record.id] = stamped
         return stamped
@@ -154,8 +164,10 @@ class Registry(private val selfId: String) {
     @Synchronized
     fun encode(): String = json.encodeToString(snapshot())
 
-    private fun newer(a: DeviceRecord, b: DeviceRecord): Boolean =
-        a.updatedAt > b.updatedAt || (a.updatedAt == b.updatedAt && a.updatedBy > b.updatedBy)
+    private fun newer(a: DeviceRecord, b: DeviceRecord): Boolean {
+        if (a.removed != b.removed && a.kind != DeviceKind.EARBUDS) return a.removed
+        return a.updatedAt > b.updatedAt || (a.updatedAt == b.updatedAt && a.updatedBy > b.updatedBy)
+    }
 
     private fun tick(): Long {
         clock = maxOf(clock + 1, System.currentTimeMillis())

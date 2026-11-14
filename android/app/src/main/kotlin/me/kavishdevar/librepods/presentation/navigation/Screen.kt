@@ -9,13 +9,34 @@ sealed interface Screen: NavKey {
     val showTopBar: Boolean
         get() = true
 
+    // OpenGarden's own screens (dev.opengarden.app.GardenRoutes).
+
+    /** What a new device shows first: start a garden, or join one. */
     @Serializable
-    data object Onboarding: Screen {
-        override val showTopBar: Boolean = false
-    }
+    data object Welcome: Screen
+
+    /** A new phone scanning the code on a device already in the garden. */
+    @Serializable
+    data object JoinScan: Screen
+
+    /** "Allow what it needs"; [joined] if the phone got here by joining rather than starting a garden. */
+    @Serializable
+    data class Allow(val joined: Boolean): Screen
+
+    /** Home: every device in the garden. */
+    @Serializable
+    data object Garden: Screen
 
     @Serializable
-    data object DeviceList: Screen
+    data object AddDevice: Screen
+
+    /** A phone in the garden scanning the code a Mac shows. */
+    @Serializable
+    data object MacScan: Screen
+
+    /** The page of a device that has no fuller page of its own. */
+    @Serializable
+    data class GardenDevice(val id: String): Screen
 
     @Serializable
     data class AppleScreen(

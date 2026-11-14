@@ -16,13 +16,32 @@ salt, and `info = "opengarden v1 " + purpose`:
 
 ## Joining
 
-A screen shows one of two codes, as a QR code. Both are a prefix followed by base64url JSON.
+A screen shows one of two codes, as a QR code. Both are a prefix followed by base64url of a
+packed layout, kept small because a code with fewer squares is read sooner and from further
+away: an invite is about 110 characters (a 45 to 49 square code), a join request about 140.
 
-- `OG1.` **Invite**, shown by a member: `{key, fromId, fromName, hosts, port}`. Scanning it is
-  joining: the scanner now holds the key and knows where to find the member.
-- `OGJ1.` **Join request**, shown by a device that wants to join: `{oneTimeKey, device, hosts,
-  port}`. A member scans it, connects to the new device with a channel keyed by `oneTimeKey`,
-  and sends the garden key and the device list. (The connection step is planned.)
+- `OG1.` **Invite**, shown by a member. Scanning it is joining: the scanner now holds the key
+  and knows where to find the member.
+
+  ```
+  layout = 1 | garden key (32) | member's device id (16) | port (2) | addresses | member's name
+  ```
+
+- `OGJ1.` **Join request**, shown by a device that wants to join (a Mac).
+
+  ```
+  layout = 1 | one-time key (32) | device id (16) | kind (1) | port (2) | addresses | name | model | system
+  ```
+
+  A member that scans it connects to the new device at one of the addresses and opens an
+  ordinary encrypted link (below) keyed by the one-time key in place of a garden key. On
+  channel 4 it sends `{key, records, port}`: the garden key, the device list, and the port its
+  own node listens on. The new device answers `ok` on channel 4, the connection closes, and the
+  new device links to the member as any member would. The one-time key is not used again.
+
+Text is a length byte (at most 127) and UTF-8. Addresses are a count, then each as text, except
+that an IPv4 address is the byte `0x84` and its four bytes. The codes are drawn with error
+correction level Q, so a screen can cover the middle with a mark.
 
 ## The encrypted link (`SecureChannel`)
 
@@ -61,9 +80,10 @@ checks the other's. Only a holder of the garden key can produce it.
 | Channel | Feature | State |
 |---|---|---|
 | 0 | The link itself | Written |
-| 1 | Device list | Planned: each end sends its list's digest, then the records the other lacks |
+| 1 | Device list | Written: see below |
 | 2 | Clipboard | Planned: ClipBridge's CLIP / DATA / END messages |
 | 3 | Hand-off | Planned: settings and anything too large for a beacon |
+| 4 | Joining | Written: used only on a link keyed by a join request's one-time key |
 | 16 and up | Future features | |
 
 ## Device list
@@ -73,6 +93,24 @@ updatedBy, removed}`. On a difference the record with the later `updatedAt` wins
 the larger `updatedBy`. `updatedAt` comes from a counter that never goes back and jumps past any
 value it sees, so a wrong wall clock on one device can't make it lose, or win, for ever. A removed
 device stays as a record with `removed` set and its details emptied.
+
+On channel 1 each end opens with `{"digest": ...}`, the SHA-256 of its list. An end that hears a
+digest unlike its own sends `{"records": [...]}` with its whole list; after that each end sends
+the records it changes. A member passes on what it learns from one link over its others.
+
+**Removing a phone or a Mac is final for that id**: its removal beats any other change to its
+record, whenever each was made. A device that sees itself removed forgets the garden; to come
+back it joins afresh with a new id. Earbuds can be added again.
+
+What this does not do: a removed device still holds the garden key until it hears it was
+removed. Taking a lost device out for good needs a new key for everyone else, which is not
+written yet.
+
+## Staying linked
+
+Each end sends a frame on channel 0 every 15 seconds, and a link that has said nothing for 45 is
+closed. When two members connect to each other at the same moment, both keep the link made by
+the member with the smaller device id and close the other.
 
 ## Beacons
 
@@ -85,8 +123,10 @@ UUID = first 16 bytes of HMAC-SHA256(beacon key, device id + "/" + earbuds id + 
 States: `BUSY`, `IDLE`, `AWAY`, said by the device that has the earbuds, and `TAKING`, said by a
 device about to take them from one that is playing.
 
-## Finding each other (planned)
+## Finding each other
 
-- Wi-Fi: each member advertises `_opengarden._tcp` by Bonjour/mDNS with its garden id and device
-  id, and listens on a TCP port.
-- Bluetooth: the phone advertises a channel a Mac can open when the two share no network.
+- Wi-Fi (written, on the phone): each member listens on a TCP port (47824 if it is free) and
+  advertises `_opengarden._tcp` by Bonjour/mDNS, named `OpenGarden-` and the first 12 characters
+  of its device id, with two text attributes: `g`, the garden id, and `d`, its device id. A
+  member that hears another of its garden connects to it.
+- Bluetooth (planned): the phone advertises a channel a Mac can open when the two share no network.

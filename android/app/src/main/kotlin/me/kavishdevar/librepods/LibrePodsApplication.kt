@@ -40,6 +40,9 @@ class LibrePodsApplication: Application() {
         }
     }
 
+    /** This phone's garden: its devices, and the links to them. */
+    val garden by lazy { dev.opengarden.app.GardenHost(this) }
+
     lateinit var islandWindow: IslandWindow
         private set
 
@@ -80,6 +83,9 @@ class LibrePodsApplication: Application() {
         }
 
         GestureFeedback.init(this)
+
+        // Opens the saved garden and starts linking to its other devices.
+        garden
 
         super.onCreate()
     }

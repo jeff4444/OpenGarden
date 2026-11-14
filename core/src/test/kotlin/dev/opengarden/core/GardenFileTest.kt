@@ -72,7 +72,7 @@ class GardenFileTest {
     @Test
     fun `a pairing code survives being drawn and read back`() {
         val garden = Garden.start(phone("Pixel 10 Pro"))
-        val text = Invite.create(garden.key, garden.self!!, listOf("192.168.1.23", "fe80::1c2b:3aff:fe4d:5e6f"), 47824).encode()
+        val text = Invite.create(garden.key, garden.self!!, listOf("192.168.1.23", "10.0.0.7"), 47824).encode()
         val qr = Qr.encode(text)
 
         // Draw it the way a screen would (8 px a module, a light border) and read it as a camera would.
@@ -91,6 +91,51 @@ class GardenFileTest {
         }
         val read = QRCodeReader().decode(BinaryBitmap(HybridBinarizer(source))).text
         assertEquals(text, read)
+
+        // And with the middle covered by a mark, as the screens draw it.
+        val mark = Qr.markModules(qr.size)
+        val from = (qr.size - mark) / 2
+        for (y in from until from + mark) for (x in from until from + mark) {
+            for (py in 0 until scale) for (px in 0 until scale) {
+                pixels[(border + y * scale + py) * side + border + x * scale + px] = 0xFF.toByte()
+            }
+        }
+        assertEquals(text, QRCodeReader().decode(BinaryBitmap(HybridBinarizer(source))).text)
         assertEquals(garden.key, Invite.decode(read)!!.gardenKey())
+    }
+
+    @Test
+    fun `a phone removed while it was away stays removed, and learns of it`() {
+        val a = Garden.start(phone("A"))
+        val b = Garden.open(a.key, phone("B"))
+        a.registry.merge(b.registry.snapshot())
+        b.registry.merge(a.registry.snapshot())
+
+        // A removes B. B, not knowing, changes its own name later.
+        a.registry.remove(b.selfId)
+        Thread.sleep(2)
+        b.describe(b.self!!.copy(name = "B, renamed"))
+
+        // Whichever way the lists meet, B is out.
+        a.registry.merge(b.registry.snapshot())
+        b.registry.merge(a.registry.snapshot())
+        assertNull(a.registry.find(b.selfId))
+        assertNull(b.self)
+        assert(b.registry.removed(b.selfId))
+        assertEquals(a.registry.digest(), b.registry.digest())
+        // And it can't describe its way back in.
+        b.describe(phone("B again").copy(id = b.selfId))
+        assertNull(b.self)
+    }
+
+    @Test
+    fun `earbuds that were removed can be added again`() {
+        val a = Garden.start(phone("A"))
+        val buds = DeviceRecord(id = "AA:BB:CC:DD:EE:FF", kind = DeviceKind.EARBUDS, name = "AirPods Pro")
+        a.registry.put(buds)
+        a.registry.remove(buds.id)
+        assertNull(a.registry.find(buds.id))
+        a.registry.put(buds)
+        assertNotNull(a.registry.find(buds.id))
     }
 }

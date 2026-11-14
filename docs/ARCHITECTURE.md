@@ -18,7 +18,7 @@ storage and their own setup, and the rules that both ends had to agree on were w
 |---|---|---|
 | **Core** | `core/` (Kotlin, no platform code) | The garden key and what is derived from it; the device list and how members keep it the same; the encrypted link; pairing codes; beacons; and each feature's rules (when earbuds move, which clipboard copy wins) |
 | **Platform** | `android/`, `mac/` | What differs: Bluetooth, sound, the clipboard itself, files, start at login, the network |
-| **Screens** | Compose on both | One design language; shared components where the screens are the same |
+| **Screens** | `ui/` (Compose, no platform code) | The garden, a device's page, adding a device and the setup path, written once. Each platform passes in what only it has: pictures of devices, the camera view, the font |
 
 A rule changes in one place and both apps get it. The core is tested on its own, with no devices.
 
@@ -33,7 +33,13 @@ A rule changes in one place and both apps get it. The core is tested on its own,
 - **`SecureChannel`**: an encrypted, authenticated conversation over any pair of byte streams.
   Frames are numbered by channel, one channel per feature, so features share a connection without
   knowing of each other.
-- **`Invite` / `JoinRequest`**: the two codes a screen can show so a device joins with one scan.
+- **`Invite` / `JoinRequest`**: the two codes a screen can show so a device joins with one scan,
+  **`Join`** for letting in a device that showed a request, and **`Qr`** to turn a code into
+  squares for a screen to draw.
+- **`Garden`**: one device's garden, saved and opened again: the key, which device this is, the list.
+- **`Node`**: this device's place in the network. It listens, connects, keeps one link to each
+  member, keeps the device list the same over every link, and carries each feature's frames. It
+  uses plain sockets, so the phone and the Mac run the same code.
 - **`Beacon`**: one-way Bluetooth LE signals for things that can't wait for a connection.
 - **`Handoff`, `Clipboard`**: each feature's rules, as plain functions over what a device can see.
 
@@ -68,6 +74,19 @@ only macOS can do is in a thin native layer written in Swift, with no decisions 
 and release Bluetooth devices, read the AirPods' broadcasts, watch and set the sound output,
 read and write the pasteboard, find other devices on the network, start at login. The Kotlin side
 asks; the Swift side does and reports.
+
+## Testing without a second device
+
+`tools/peer` is a garden member that runs in a terminal, on the same core as the apps. It can
+start a garden and show its code as a picture, join one from a screenshot of a phone's code, or
+show a join request the way a new Mac would; then it links and prints the device list as it
+changes. Pointed at the Android emulator (whose camera scene can show a picture on a wall), it
+exercises starting, joining both ways, linking, removing and leaving against the real phone app.
+
+```sh
+./gradlew :tools:peer:installDist
+tools/peer/build/install/peer/bin/peer            # prints what it can do
+```
 
 ## What a new feature needs
 

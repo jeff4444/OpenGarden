@@ -33,11 +33,21 @@ class Qr private constructor(val size: Int, private val dark: BooleanArray) {
     operator fun get(x: Int, y: Int): Boolean = dark[y * size + x]
 
     companion object {
+        /**
+         * Makes the code with a quarter of it to spare (error correction level Q), so a screen can
+         * put a mark over the middle and a camera still reads it at an angle or through glare.
+         */
         fun encode(text: String): Qr {
-            val hints = mapOf(EncodeHintType.ERROR_CORRECTION to ErrorCorrectionLevel.M, EncodeHintType.MARGIN to 0)
+            val hints = mapOf(EncodeHintType.ERROR_CORRECTION to ErrorCorrectionLevel.Q, EncodeHintType.MARGIN to 0)
             val matrix = QRCodeWriter().encode(text, BarcodeFormat.QR_CODE, 0, 0, hints)
             val size = matrix.width
             return Qr(size, BooleanArray(size * size) { matrix[it % size, it / size] })
         }
+
+        /**
+         * How many modules across a mark in the middle may cover: about a sixth of the width (under
+         * 3% of the code, well inside what it can lose), and odd like the code so it sits centred.
+         */
+        fun markModules(size: Int): Int = (size / 6).let { if (it % 2 == 1) it else it + 1 }
     }
 }

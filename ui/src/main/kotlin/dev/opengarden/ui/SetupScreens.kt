@@ -1,0 +1,301 @@
+/*
+    OpenGarden: one garden for your Android phones, Macs and earbuds.
+    Copyright (C) 2026 OpenGarden contributors
+
+    This program is free software: you can redistribute it and/or modify
+    it under the terms of the GNU General Public License as published by
+    the Free Software Foundation, either version 3 of the License, or
+    any later version.
+
+    This program is distributed in the hope that it will be useful,
+    but WITHOUT ANY WARRANTY; without even the implied warranty of
+    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+    GNU General Public License for more details.
+
+    You should have received a copy of the GNU General Public License
+    along with this program.  If not, see <https://www.gnu.org/licenses/>.
+*/
+
+package dev.opengarden.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import dev.opengarden.core.DeviceKind
+import dev.opengarden.core.Qr
+
+/** The head of a step: which one it is, what to do, and a sentence on how. */
+@Composable
+private fun StepHead(step: Step?, title: String, how: String) {
+    Column(Modifier.padding(start = 24.dp, end = 24.dp, top = 22.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (step != null && step.of > 1) Say("Step ${step.number} of ${step.of}", look.type.label, color = look.colors.accent)
+        Say(title, look.type.heading, Modifier.semantics { heading() })
+        Say(how, look.type.body, color = look.colors.quiet)
+    }
+}
+
+/** What the scan screen is doing with what the camera sees. */
+sealed interface Scanning {
+    /** Looking for a code. */
+    data object Looking : Scanning
+    /** Read a code; acting on it. [what] says so: "Joining your garden…". */
+    data class Working(val what: String) : Scanning
+    /** That didn't work. [what] says what happened; [fix] names the way out, if there is a button for it. */
+    data class Problem(val what: String, val fix: String? = null) : Scanning
+}
+
+/**
+ * Scanning a code, for either reason: a new phone joining ([step] is set, it is part of setup), or
+ * a phone in the garden letting a Mac in. The platform supplies the [camera] view.
+ */
+@Composable
+fun ScanScreen(
+    step: Step?,
+    title: String,
+    how: String,
+    cameraAllowed: Boolean,
+    onAllowCamera: () -> Unit,
+    scanning: Scanning,
+    onFix: () -> Unit,
+    onBack: () -> Unit,
+    camera: @Composable (Modifier) -> Unit,
+) {
+    Ground {
+        StepBar(step, onBack, Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp))
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+            StepHead(step, title, how)
+            Box(
+                Modifier.padding(start = 20.dp, end = 20.dp, top = 24.dp).fillMaxWidth().height(350.dp).clip(RoundedCornerShape(32.dp)).background(look.colors.ink),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (cameraAllowed) {
+                    camera(Modifier.fillMaxSize())
+                    Finder()
+                    val says = when (scanning) {
+                        Scanning.Looking -> "Point it at the code."
+                        is Scanning.Working -> scanning.what
+                        is Scanning.Problem -> null
+                    }
+                    if (says != null) {
+                        Say(
+                            says,
+                            look.type.note,
+                            Modifier.align(Alignment.BottomCenter).padding(bottom = 18.dp).clip(RoundedCornerShape(14.dp)).background(Color(0x99000000)).padding(horizontal = 12.dp, vertical = 6.dp),
+                            color = look.colors.onInk,
+                        )
+                    }
+                } else {
+                    Column(Modifier.padding(28.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                        Say("OpenGarden needs the camera to read the code. It is used for nothing else.", look.type.note, color = look.colors.onInk, align = TextAlign.Center)
+                        PillButton("Allow the camera", onAllowCamera, strong = true)
+                    }
+                }
+            }
+            if (scanning is Scanning.Problem) {
+                Column(Modifier.padding(start = 20.dp, end = 20.dp, top = 14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Say(scanning.what, look.type.body, Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(look.colors.card).padding(16.dp))
+                    if (scanning.fix != null) PillButton(scanning.fix, onFix, strong = true, modifier = Modifier.align(Alignment.CenterHorizontally))
+                }
+            }
+        }
+        Note(Icons.Lock, "The code never leaves the two screens. Nothing is sent to anyone else.", Modifier.padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 24.dp))
+    }
+}
+
+/** The four corners that say where to hold the code. */
+@Composable
+private fun Finder() {
+    Box(
+        Modifier.size(216.dp).drawBehind {
+            val arm = 44.dp.toPx()
+            val bend = 16.dp.toPx()
+            val pen = Stroke(4.dp.toPx(), cap = StrokeCap.Round)
+            fun corner(flipX: Boolean, flipY: Boolean) {
+                val x = if (flipX) size.width else 0f
+                val y = if (flipY) size.height else 0f
+                val dx = if (flipX) -1f else 1f
+                val dy = if (flipY) -1f else 1f
+                val path = Path().apply {
+                    moveTo(x, y + dy * arm)
+                    lineTo(x, y + dy * bend)
+                    quadraticTo(x, y, x + dx * bend, y)
+                    lineTo(x + dx * arm, y)
+                }
+                drawPath(path, Color.White, style = pen)
+            }
+            corner(false, false); corner(true, false); corner(false, true); corner(true, true)
+        },
+    )
+}
+
+/** One thing the app needs allowed, with a sentence on why. */
+data class Allowance(val title: String, val why: String, val allowed: Boolean, val onAllow: () -> Unit)
+
+/**
+ * "Allow what it needs": everything the platform has to be asked for, once, in order. The first
+ * one still to do has the strong button. [welcome] is the news from the step before, if any.
+ */
+@Composable
+fun AllowScreen(
+    step: Step?,
+    welcome: Pair<String, String?>?,
+    allowances: List<Allowance>,
+    canContinue: Boolean,
+    hint: String,
+    onContinue: () -> Unit,
+    onBack: (() -> Unit)?,
+) {
+    Ground {
+        // Nothing to go back to and no steps to count: no bar, just a little air.
+        if (step != null || onBack != null) StepBar(step, onBack, Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp))
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+            if (welcome != null) Banner(welcome.first, welcome.second, Modifier.padding(start = 16.dp, end = 16.dp, top = 20.dp))
+            StepHead(step, "Allow what it needs", "${counted(allowances.size)} things, each asked once.")
+            Card(Modifier.padding(start = 16.dp, end = 16.dp, top = 18.dp, bottom = 12.dp)) { AllowRows(allowances) }
+        }
+        Column(Modifier.padding(start = 20.dp, end = 20.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Say(hint, look.type.small, Modifier.fillMaxWidth(), color = look.colors.quiet, align = TextAlign.Center)
+            MainButton("Continue", onContinue, enabled = canContinue)
+        }
+    }
+}
+
+/** The rows of [AllowScreen], on their own so a device's page can show them again later. */
+@Composable
+fun AllowRows(allowances: List<Allowance>) {
+    val next = allowances.indexOfFirst { !it.allowed }
+    allowances.forEachIndexed { index, item ->
+        if (index > 0) Hairline(inset = 16.dp)
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 72.dp).padding(start = 16.dp, end = 14.dp, top = 14.dp, bottom = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Say(item.title, look.type.bodyStrong)
+                Say(item.why, look.type.small, color = look.colors.quiet)
+            }
+            if (item.allowed) {
+                Box(Modifier.size(32.dp).clip(CircleShape).background(look.colors.tint).semantics { contentDescription = "Allowed" }, contentAlignment = Alignment.Center) {
+                    Icon(Icons.Check, look.colors.accent, 18.dp)
+                }
+            } else {
+                PillButton("Allow", item.onAllow, strong = index == next)
+            }
+        }
+    }
+}
+
+private fun counted(n: Int): String = listOf("No", "One", "Two", "Three", "Four", "Five", "Six").getOrElse(n) { n.toString() }
+
+/** What the add-a-device screen has to show besides its fixed words. */
+data class AddView(
+    /** The code for another phone to scan, or null with [problem] saying why there isn't one. */
+    val code: Qr?,
+    val problem: String? = null,
+    /** A device that joined while this screen was open, by name. */
+    val joined: String? = null,
+)
+
+/** Adding a device: a code for a phone to scan, the way to add a Mac, and how earbuds get in. */
+@Composable
+fun AddDeviceScreen(view: AddView, onClose: () -> Unit, onScanMac: () -> Unit, onPairEarbuds: () -> Unit) {
+    Ground {
+        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp)) {
+            RoundButton(Icons.Close, "Close", onClose)
+        }
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+            Column(Modifier.padding(start = 20.dp, end = 20.dp, top = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Say("Add a device", look.type.heading, Modifier.semantics { heading() })
+                Say("One scan, and it knows every other device in your garden.", look.type.body, color = look.colors.quiet)
+            }
+            Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 20.dp, bottom = 20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                if (view.joined != null) Banner("${view.joined} joined your garden.", "It already knows every device here.")
+                Card {
+                    Column(Modifier.padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Say("A phone or tablet", look.type.cardTitle)
+                            Say("Open OpenGarden on it, tap Join one I already have, and point it at this code.", look.type.note, color = look.colors.quiet)
+                        }
+                        if (view.code != null) {
+                            QrPicture(view.code)
+                            Say("Shown only while this screen is open. Anyone who scans it joins your garden.", look.type.small, color = look.colors.quiet, align = TextAlign.Center)
+                        } else {
+                            Say(
+                                view.problem ?: "Getting the code ready…",
+                                look.type.note,
+                                Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(look.colors.well).padding(16.dp),
+                                align = TextAlign.Center,
+                            )
+                        }
+                    }
+                }
+                Pressable(onScanMac, RoundedCornerShape(24.dp), look.colors.card, Modifier.fillMaxWidth().heightIn(min = 84.dp), align = Alignment.CenterStart) {
+                    Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                        DevicePicture(PictureOf(DeviceKind.MAC), Modifier.size(56.dp))
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Say("A Mac", look.type.cardTitle)
+                            Say("Open OpenGarden on the Mac, then scan the code on its screen.", look.type.note, color = look.colors.quiet)
+                        }
+                        Say("Scan", look.type.noteStrong, Modifier.clip(RoundedCornerShape(16.dp)).background(look.colors.accent).padding(horizontal = 14.dp, vertical = 8.dp), color = look.colors.onAccent)
+                    }
+                }
+                Pressable(onPairEarbuds, RoundedCornerShape(24.dp), look.colors.card, Modifier.fillMaxWidth().heightIn(min = 84.dp), align = Alignment.CenterStart) {
+                    Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                        DevicePicture(PictureOf(DeviceKind.EARBUDS), Modifier.size(56.dp))
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Say("Earbuds", look.type.cardTitle)
+                            Say("Pair them with this phone in Bluetooth settings. They appear in your garden by themselves.", look.type.note, color = look.colors.quiet)
+                        }
+                        Icon(Icons.Forward, look.colors.faint, 18.dp)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** A question that needs a yes before something that can't be undone. */
+@Composable
+fun ConfirmSheet(title: String, body: String, yes: String, onYes: () -> Unit, onNo: () -> Unit) {
+    Dialog(onDismissRequest = onNo) {
+        Column(
+            Modifier.clip(RoundedCornerShape(28.dp)).background(look.colors.ground).padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Say(title, look.type.name, Modifier.semantics { heading() })
+            Say(body, look.type.body, color = look.colors.quiet)
+            Spacer(Modifier.height(6.dp))
+            PlainButton(yes, onYes, color = look.colors.danger)
+            PlainButton("Cancel", onNo)
+        }
+    }
+}

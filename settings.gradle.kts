@@ -26,6 +26,12 @@ rootProject.name = "OpenGarden"
 // The shared core: everything both apps must agree on, written once.
 include(":core")
 
+// The screens both apps share.
+include(":ui")
+
 // The phone app, and the earbuds code it is built on (from LibrePods).
 include(":android:app")
 include(":android:earbuds")
+
+// A garden member in a terminal, for testing the apps against.
+include(":tools:peer")
