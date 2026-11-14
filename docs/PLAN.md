@@ -46,7 +46,7 @@ garden, and their row opens their full page.
 Not yet checked: two real phones together; what the earbuds' page says when a connection fails
 (written after the one failure seen, not seen since).
 
-Still LibrePods' screens: an earbuds' own page and everything under it, and settings.
+Brought from LibrePods and restyled to the garden's look (14 Nov 2026), layouts unchanged: an earbuds' own page and everything under it, and settings.
 
 Left for when each screen is redrawn: the `isPremium` and `navigateToPurchase` parameters that
 screens still pass around (always unlocked, and a no-op), the `vendorIdHook` field (always

@@ -26,7 +26,7 @@ switching the real devices over, which has steps only their owner can do
 |---|---|
 | `core`: garden key, device list, encrypted link, pairing codes and joining, the Wi-Fi node, beacons, the hand-off engine, the shared clipboard, pictures of devices | Written, 84 tests |
 | `ui`: the screens both apps share (garden, device page, add a device, setup) | Written to the agreed design; used by both apps |
-| Phone app (from LibrePods) | Starts or joins a garden, shows every device, links over Wi-Fi. Earbuds pages and settings are still LibrePods' screens |
+| Phone app (from LibrePods) | Starts or joins a garden, shows every device, links over Wi-Fi. Earbuds pages and settings are LibrePods' screens in the garden's look |
 | Mac app | Joins by showing a code, shows the garden, menu-bar panel, start at login |
 | Windows app | The Mac app's screens and workings (`desktop/`) on Windows: joins by showing a code, notification-area panel, clipboard, hand-off, start at login. Checked against `tools/peer`; not yet with a real phone or AirPods ([docs/WINDOWS.md](docs/WINDOWS.md)) |
 | Clipboard (from ClipBridge) | On both. ClipBridge's 15 end-to-end checks pass between the Mac app and the phone app (emulator); three devices checked too |

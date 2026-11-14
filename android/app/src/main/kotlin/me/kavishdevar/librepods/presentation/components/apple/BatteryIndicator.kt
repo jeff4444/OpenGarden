@@ -83,8 +83,9 @@ fun BatteryIndicator(
     val design = LocalDesign.current
     val isDarkTheme = MaterialTheme.colorScheme.surface.luminance() < 0.5f
     val batteryFillColor = if (battery.status != BatteryStatus.DISCONNECTED) {
-        if (battery.level > 25) if (isDarkTheme) Color(0xFF2ED158) else Color(0xFF35C759)
-            else if (isDarkTheme) Color(0xFFFC4244) else Color(0xFFfe373C)
+        // The garden's green, and its warning red when low.
+        if (battery.level > 25) MaterialTheme.colorScheme.primary
+            else MaterialTheme.colorScheme.error
         }
         else MaterialTheme.colorScheme.surfaceContainerHighest
 

@@ -80,8 +80,15 @@ Dark mode and the states in between (connecting, taking the earbuds, errors) are
   The pointer turns into a hand; a tile or a button standing on the ground gets a line round it
   (darkened, it would sink into the ground); a row, a filled button or a switch darkens a
   little, less than it does for a press.
+- **The pages brought from LibrePods wear the garden's look** (since 14 Nov 2026): the earbuds'
+  own pages and everything under them, and settings. They keep their layouts; their parts take
+  the garden's palette, Inter, 24 dp cards with hairlines, grey section labels, white-knob
+  switches and the round back button. LibrePods let its look be chosen ("Apple" or "Material 3
+  Expressive"); OpenGarden has one look, so that choice is gone from Appearance, and the colour
+  called Default there is the garden's green. The earbuds page has not been redrawn to the
+  agreed drawing yet: it keeps LibrePods' layout in the garden's colours.
 - **Hand-off's choices on the phone are the Mac's three,** in the same words (on the AirPods'
-  "Configure automatic connections" page, still in LibrePods' look).
+  "Configure automatic connections" page).
 - **No "Adding a Mac instead?" on the join screen.** A phone that isn't in a garden can't let a
   Mac into one; adding a Mac is on the add-a-device screen.
 - **A Mac is a plain drawing of a laptop** until its picture arrives: a Mac gives the garden

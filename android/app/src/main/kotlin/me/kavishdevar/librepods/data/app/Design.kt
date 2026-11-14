@@ -7,8 +7,8 @@ import androidx.compose.ui.unit.dp
 import com.materialkolor.PaletteStyle
 
 data class Design(
-    val system: DesignSystem = DesignSystem.Material,
-    val iconStyle: IconStyle = IconStyle.Material,
+    val system: DesignSystem = DesignSystem.Apple,
+    val iconStyle: IconStyle = IconStyle.Apple,
 
     val blurTopBarInMaterial: Boolean = false,
     val progressiveBlurEnabled: Boolean = false,
@@ -22,7 +22,7 @@ data class Design(
 
     val colorStyle: ColorStyle = ColorStyle.Default,
     val paletteStyle: PaletteStyle = PaletteStyle.TonalSpot,
-    val overrideMaterialColor: Color = Color(0xFF007AFF),
+    val overrideMaterialColor: Color = Color(0xFF1A7F45),
     val amoledMode: Boolean = true,
     @FloatRange(-1.0, 1.0) val contrastLevel: Double = 0.0
 )

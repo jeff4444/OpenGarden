@@ -72,9 +72,9 @@ fun StyledList(
                 .animateContentSize(MaterialTheme.motionScheme.defaultSpatialSpec())
                 .background(
                     color = if (m3eEnabled) Color.Transparent else MaterialTheme.colorScheme.surfaceContainerHigh,
-                    shape = RoundedCornerShape(if (m3eEnabled) 24.dp else 28.dp)
+                    shape = RoundedCornerShape(24.dp)
                 )
-                .clip(RoundedCornerShape(if (m3eEnabled) 24.dp else 28.dp))
+                .clip(RoundedCornerShape(24.dp))
                 .then(if (scrollEnabled) Modifier.verticalScroll(scrollState) else Modifier)
         ) {
             if (m3eEnabled && description != null) {

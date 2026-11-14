@@ -114,29 +114,8 @@ fun AppAppearanceSettingsScreen(
                 )
             }
 
-            StyledList(
-                title = stringResource(R.string.design_system),
-            ) {
-                styledListItem(
-                    contentText = stringResource(R.string.apple),
-                    selected = designSystem == DesignSystem.Apple,
-                    onClick = {
-                        onDesignSystemChanged(DesignSystem.Apple)
-                        onFontSettingsChanged(fontSettings.copy(fontFamilyOption = FontFamilyOption.Inter))
-                        onIconStyleChanged(IconStyle.Apple)
-                    },
-                )
-
-                styledListItem(
-                    contentText = stringResource(R.string.material3e),
-                    selected = designSystem == DesignSystem.Material,
-                    onClick = {
-                        onDesignSystemChanged(DesignSystem.Material)
-                        onFontSettingsChanged(fontSettings.copy(fontFamilyOption = FontFamilyOption.RobotoFlexExpressive))
-                        onIconStyleChanged(IconStyle.Material)
-                    },
-                )
-            }
+            // (LibrePods let the look of its pages be chosen. OpenGarden has one look, the garden's,
+            // so that its pages and the garden's are one product; see docs/DESIGN.md.)
 
             StyledList(title = stringResource(R.string.icons)) {
                 styledListItem(

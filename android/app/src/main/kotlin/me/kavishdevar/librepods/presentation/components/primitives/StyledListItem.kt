@@ -124,9 +124,9 @@ fun StyledListItem(
                 .heightIn(min = 48.dp)
                 .background(
                     if (m3eEnabled) Color.Transparent else if (design.colorStyle == ColorStyle.Custom) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.surfaceContainer,
-                    RoundedCornerShape(if (m3eEnabled) 16.dp else 28.dp)
+                    RoundedCornerShape(if (m3eEnabled) 16.dp else 24.dp)
                 )
-                .clip(RoundedCornerShape(if (m3eEnabled) 16.dp else 28.dp))
+                .clip(RoundedCornerShape(if (m3eEnabled) 16.dp else 24.dp))
         ) {
             StyledListItemContent(
                 onClick = onClick,
@@ -198,9 +198,9 @@ fun StyledListItem(
                 .heightIn(min = 48.dp)
                 .background(
                     if (m3eEnabled) Color.Transparent else if (design.colorStyle == ColorStyle.Custom) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.surfaceContainer,
-                    RoundedCornerShape(if (m3eEnabled) 16.dp else 28.dp)
+                    RoundedCornerShape(if (m3eEnabled) 16.dp else 24.dp)
                 )
-                .clip(RoundedCornerShape(if (m3eEnabled) 16.dp else 28.dp))
+                .clip(RoundedCornerShape(if (m3eEnabled) 16.dp else 24.dp))
         ) {
             StyledListItemContent(
                 onClick = onClick,
@@ -290,9 +290,9 @@ fun StyledListItem(
                 .heightIn(min = 48.dp)
                 .background(
                     if (m3eEnabled) Color.Transparent else if (design.colorStyle == ColorStyle.Custom) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.surfaceContainer,
-                    RoundedCornerShape(if (m3eEnabled) 16.dp else 28.dp)
+                    RoundedCornerShape(if (m3eEnabled) 16.dp else 24.dp)
                 )
-                .clip(RoundedCornerShape(if (m3eEnabled) 16.dp else 28.dp))
+                .clip(RoundedCornerShape(if (m3eEnabled) 16.dp else 24.dp))
         ) {
             StyledListItemContent(
                 onClick = onClick,
@@ -382,9 +382,9 @@ fun StyledListItem(
                 .heightIn(min = 48.dp)
                 .background(
                     if (m3eEnabled) Color.Transparent else if (design.colorStyle == ColorStyle.Custom) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.surfaceContainer,
-                    RoundedCornerShape(if (m3eEnabled) 16.dp else 28.dp)
+                    RoundedCornerShape(if (m3eEnabled) 16.dp else 24.dp)
                 )
-                .clip(RoundedCornerShape(if (m3eEnabled) 16.dp else 28.dp))
+                .clip(RoundedCornerShape(if (m3eEnabled) 16.dp else 24.dp))
         ) {
             StyledListItemContent(
                 onClick = onClick,
@@ -784,13 +784,13 @@ private fun StyledListItemContent(
                         animatedBackgroundColor,
                         when {
                             (index == 0 && count == 1) -> {
-                                RoundedCornerShape(28.dp)
+                                RoundedCornerShape(24.dp)
                             }
 
                             (index == 0) -> {
                                 RoundedCornerShape(
-                                    topStart = 28.dp,
-                                    topEnd = 28.dp,
+                                    topStart = 24.dp,
+                                    topEnd = 24.dp,
                                     bottomStart = 0.dp,
                                     bottomEnd = 0.dp
                                 )
@@ -800,8 +800,8 @@ private fun StyledListItemContent(
                                 RoundedCornerShape(
                                     topStart = 0.dp,
                                     topEnd = 0.dp,
-                                    bottomStart = 28.dp,
-                                    bottomEnd = 28.dp
+                                    bottomStart = 24.dp,
+                                    bottomEnd = 24.dp
                                 )
                             }
 

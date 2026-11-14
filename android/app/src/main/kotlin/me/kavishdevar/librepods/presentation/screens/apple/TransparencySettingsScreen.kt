@@ -85,8 +85,8 @@ fun TransparencySettingsScreen(
     val textColor = if (isDarkTheme) Color.White else Color.Black
     val verticalScrollState = rememberScrollState()
 
-    val trackColor = if (isDarkTheme) Color(0xFFB3B3B3) else Color(0xFF929491)
-    val activeTrackColor = if (isDarkTheme) Color(0xFF007AFF) else Color(0xFF3C6DF5)
+    val trackColor = MaterialTheme.colorScheme.outline
+    val activeTrackColor = MaterialTheme.colorScheme.primary
     val thumbColor = if (isDarkTheme) Color(0xFFFFFFFF) else Color(0xFFFFFFFF)
 
     val uiState by viewModel.uiState.collectAsState()

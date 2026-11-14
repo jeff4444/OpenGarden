@@ -56,44 +56,61 @@ import me.kavishdevar.librepods.presentation.icons.LocalIcons
 import me.kavishdevar.librepods.presentation.icons.MaterialIcons
 
 val ColorScheme.sectionHeader: Color
-    get() = onBackground.copy(alpha = 0.6f)
+    get() = onSurfaceVariant
 
+// OpenGarden's look (the garden's own palette, dev.opengarden.ui.Palette): the same ground, cards,
+// text and green accent as the garden screens, so the pages brought from LibrePods match them.
+// Keep the two in step.
 private val DefaultDarkColorScheme = darkColorScheme(
-    background = Color(0xFF000000),
-    onBackground = Color(0xFFFFFFFF),
-    surfaceContainer = Color(0xFF000000),
-    onSurface = Color(0xFFFFFFFF),
+    background = Color(0xFF0B0B0D),
+    onBackground = Color(0xFFF4F4F6),
+    surface = Color(0xFF0B0B0D),
+    onSurface = Color(0xFFF4F4F6),
+    onSurfaceVariant = Color(0xFFA3A3AE),
+    surfaceContainer = Color(0xFF0B0B0D),
     surfaceDim = Color(0x40888888),
-    primary = Color(0xFF0091FF),
-    onPrimary = Color(0xFFFFFFFF),
-    primaryContainer = Color(0xFF003258),
-    onPrimaryContainer = Color(0xFFB3D9FF),
-    secondaryContainer = Color(0xFF366AA8),
-    onSecondaryContainer = Color(0xFFF2F0E8),
+    primary = Color(0xFF3DBA6F),
+    onPrimary = Color(0xFF06210F),
+    primaryContainer = Color(0xFF14311F),
+    onPrimaryContainer = Color(0xFFBFEBCF),
+    secondary = Color(0xFF3DBA6F),
+    onSecondary = Color(0xFF06210F),
+    secondaryContainer = Color(0xFF14311F),
+    onSecondaryContainer = Color(0xFFBFEBCF),
     tertiary = Color(0xFFEA7B00),
+    error = Color(0xFFFF8A80),
+    outline = Color(0xFF3A3A41),
+    outlineVariant = Color(0xFF2B2B30),
     scrim = Color(0x8C000000),
-    surfaceContainerLow = Color(0xFF2C2C2E),
-    surfaceContainerHigh = Color(0xFF1C1C1E),
-    surfaceContainerHighest = Color(0xFF545454)
+    surfaceContainerLow = Color(0xFF2A2A2F),
+    surfaceContainerHigh = Color(0xFF1C1C1F),
+    surfaceContainerHighest = Color(0xFF3A3A41)
 )
 
 private val DefaultLightColorScheme = lightColorScheme(
     background = Color(0xFFF2F2F7),
-    onBackground = Color(0xFF000000),
+    onBackground = Color(0xFF111113),
+    surface = Color(0xFFF2F2F7),
+    onSurface = Color(0xFF111113),
+    onSurfaceVariant = Color(0xFF5B5B66),
     surfaceContainer = Color(0xFFF2F2F7),
-    onSurface = Color(0xFF000000),
     surfaceDim = Color(0x40D9D9D9),
-    primary = Color(0xFF0088FF),
+    primary = Color(0xFF1A7F45),
     onPrimary = Color(0xFFFFFFFF),
-    primaryContainer = Color(0xFFB3D9FF),
-    onPrimaryContainer = Color(0xFF003258),
-    secondaryContainer = Color(0xFF6BC0FF),
-    onSecondaryContainer = Color(0xFF183B56),
+    primaryContainer = Color(0xFFDCEFE3),
+    onPrimaryContainer = Color(0xFF0F4D2A),
+    secondary = Color(0xFF1A7F45),
+    onSecondary = Color(0xFFFFFFFF),
+    secondaryContainer = Color(0xFFDCEFE3),
+    onSecondaryContainer = Color(0xFF0F4D2A),
     tertiary = Color(0xFFEA7B00),
+    error = Color(0xFFB3261E),
+    outline = Color(0xFFD5D5DD),
+    outlineVariant = Color(0xFFEDEDF2),
     scrim = Color(0xD9F2F2F7),
-    surfaceContainerLow = Color(0xFFE7E7E7),
+    surfaceContainerLow = Color(0xFFE7E7EC),
     surfaceContainerHigh = Color(0xFFFFFFFF),
-    surfaceContainerHighest = Color(0xFF8D8D8D)
+    surfaceContainerHighest = Color(0xFF8E8E99)
 )
 
 @Composable

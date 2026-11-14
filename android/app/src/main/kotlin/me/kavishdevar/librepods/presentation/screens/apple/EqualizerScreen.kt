@@ -327,11 +327,12 @@ fun EqualizerCard(
             fun colorFromY(y: Float): Color {
                 val f = ((y + maxOffset) / (2f * maxOffset)).coerceIn(0f, 1f)
                 val stops = listOf(
-                    0.0f to Color(0xFFFFA300),
-                    0.25f to Color(0xFFFCE600),
-                    0.5f to Color(0xFF00FAAF),
-                    0.75f to Color(0xFF00FAFF),
-                    1.0f to Color(0xFF00B5FF)
+                    // Amber for a cut, the garden's green for flat, a deeper green for a boost.
+                    0.0f to Color(0xFFEA7B00),
+                    0.25f to Color(0xFFE3B341),
+                    0.5f to Color(0xFF3DBA6F),
+                    0.75f to Color(0xFF26A35A),
+                    1.0f to Color(0xFF1A7F45)
                 )
                 val (start, end) = stops.zipWithNext()
                     .first { f <= it.second.first }

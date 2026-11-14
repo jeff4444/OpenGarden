@@ -20,6 +20,9 @@ import me.kavishdevar.librepods.repository.RecordingRepository
 import me.kavishdevar.librepods.repository.WidgetConfigRepository
 import me.kavishdevar.librepods.services.LibrePodsAccessibilityService
 
+/** Saved settings have been moved to OpenGarden's look (see onCreate). */
+private const val GARDEN_LOOK = "garden_look_v2"
+
 class LibrePodsApplication: Application() {
     lateinit var database: LibrePodsDatabase
         private set
@@ -62,6 +65,23 @@ class LibrePodsApplication: Application() {
 
         runBlocking(Dispatchers.IO) {
             appDataRepository.awaitInitialized()
+        }
+
+        // Once: settings saved before the pages from LibrePods took OpenGarden's look still carry
+        // LibrePods' own look (its segmented Material lists, Roboto Flex and blue). Move them to the
+        // garden's: cards with hairlines, Inter and green. A choice made after this is the
+        // person's own and stays.
+        val looks = getSharedPreferences("opengarden", MODE_PRIVATE)
+        if (!looks.getBoolean(GARDEN_LOOK, false)) {
+            appDataRepository.updateSettings { saved ->
+                saved.copy(
+                    designSystem = me.kavishdevar.librepods.data.app.DesignSystem.Apple,
+                    iconStyle = me.kavishdevar.librepods.data.app.IconStyle.Apple,
+                    fontSettings = saved.fontSettings.copy(fontFamilyOption = me.kavishdevar.librepods.data.app.FontFamilyOption.Inter),
+                    overrideMaterialColor = if (saved.overrideMaterialColor == androidx.compose.ui.graphics.Color(0xFF007AFF)) androidx.compose.ui.graphics.Color(0xFF1A7F45) else saved.overrideMaterialColor,
+                )
+            }
+            looks.edit().putBoolean(GARDEN_LOOK, true).apply()
         }
 
         islandWindow = IslandWindow(applicationContext, appDataRepository.settings.value)

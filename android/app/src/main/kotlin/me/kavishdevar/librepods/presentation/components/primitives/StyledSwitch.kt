@@ -101,10 +101,11 @@ fun StyledSwitch(
     val design = LocalDesign.current
 
     val onColor =
-        if (design.colorStyle == ColorStyle.Default) if (enabled) Color(0xFF34C759) else if (isDarkTheme) Color(0xFF5B5B5E) else Color(0xFFD1D1D6)
+        // The garden's own switch: its green on, its grey track off (dev.opengarden.ui.Toggle).
+        if (design.colorStyle == ColorStyle.Default) if (enabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
         else if (enabled) SwitchDefaults.colors().checkedTrackColor else SwitchDefaults.colors().disabledCheckedTrackColor
     val offColor =
-        if (design.colorStyle == ColorStyle.Default) if (enabled) if (isDarkTheme) Color(0xFF5B5B5E) else Color(0xFFD1D1D6) else if (isDarkTheme) Color(0x805B5B5E) else Color(0xFFD1D1D6)
+        if (design.colorStyle == ColorStyle.Default) if (enabled) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
         else if (enabled) SwitchDefaults.colors().uncheckedTrackColor else SwitchDefaults.colors().disabledUncheckedTrackColor
 
     val thumbColor =
