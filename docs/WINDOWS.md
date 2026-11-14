@@ -17,22 +17,25 @@ that the app starts and speaks to in lines of JSON, with the same commands (`pas
 
 ## Installing
 
-A release has `OpenGarden-<version>-windows-x64.zip`. Unzip it anywhere (your own
-`AppData\Local\Programs` is a good place) and open `OpenGarden\OpenGarden.exe`. It carries its
-own Java, so nothing else needs installing.
+A release has `OpenGarden-<version>-windows-x64.exe`, an installer. Open it: it installs
+OpenGarden for you alone, with no administrator, in `%LOCALAPPDATA%\OpenGarden App`, and adds it to
+the Start menu and the desktop. It carries its own Java, so nothing else needs installing. A
+later version's installer updates it in place; it is removed from Settings, Apps, which leaves the
+garden itself (`%LOCALAPPDATA%\OpenGarden`) where it is.
 
 Windows asks two things the first time, once each:
 
-- **SmartScreen** ("Windows protected your PC"): the app isn't signed, which needs a code-signing
-  certificate. *More info*, then *Run anyway*.
+- **SmartScreen** ("Windows protected your PC"), for the installer: it isn't signed, which needs a
+  code-signing certificate. *More info*, then *Run anyway*.
 - **Windows Firewall**: allow OpenGarden on **private** networks. Phones and Macs then connect to
   the PC as well as the PC to them. (If it is refused, the PC still reaches them itself, but a
   device that comes back later has to wait for the PC to find it.)
 
 Then, on a phone in the garden: **Add a device**, **A Mac or PC**, and scan the code on the PC.
-The phone needs the phone app from a release that has the Windows app: an older one says the
-code isn't an OpenGarden code, and every device in the garden should be on that release (an
-older one leaves a PC out of its list). To start a garden on the PC instead, *Start one on this PC*.
+The phone needs a phone app built with Windows support (commit 0f5b687 or later): an older one
+says the code isn't an OpenGarden code. Every device in the garden should have it, the Mac too
+(an older one leaves a PC out of its list). 0.1.0-beta.1's phone and Mac apps were built before
+it; its Windows installer was added afterwards, from 0f5b687. To start a garden on the PC instead, *Start one on this PC*.
 
 With its window closed, OpenGarden stays in the notification area; a click on its mark opens the
 panel. **Open at login** is on This PC's page (it puts OpenGarden in your own Startup list, as
@@ -85,7 +88,7 @@ without it the build leaves the phone app out.
 ```bat
 gradlew :windows:run                     :: from source (builds the native layer first)
 gradlew :windows:snapshots               :: every screen to windows\build\snapshots, and icon.ico
-powershell -File windows\package.ps1     :: the release zip, into build\release
+powershell -File windows\package.ps1     :: the release installer, into build\release
 ```
 
 To try it beside a garden you use: `set OPENGARDEN_JVM_ARGS=-Dopengarden.folder=C:/temp/pc
@@ -99,7 +102,9 @@ On 14 Nov 2026, on an ASUS Zephyrus G14 with Windows 11 (build 26200):
 - The native layer: this PC's name, model, Windows, laptop; its Wi-Fi address chosen over the WSL
   one; Bluetooth LE able to listen and advertise; mDNS hearing the real phone and Mac in a garden
   on the same Wi-Fi; a beacon advertised (not yet heard by another device).
-- The app from source and the packaged app from the release zip: joining a garden by its code
+- The installer: installing for one person, the installed app starting, and uninstalling (the
+  app and its shortcuts gone, the garden kept).
+- The app from source and the packaged app: joining a garden by its code
   (`tools/peer` letting it in, as a phone would), linking, the device list, the garden kept and
   opened again after a restart, a second copy handing over to the first.
 - The clipboard both ways with `tools/peer`: text, an image, a file, a password manager's copy

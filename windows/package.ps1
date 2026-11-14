@@ -1,19 +1,21 @@
-# Builds the Windows app for a release, on a Windows PC: build\release\OpenGarden-<version>-windows-x64.zip,
-# named by the version in version.properties, with its SHA-256 beside it.
+# Builds the Windows app for a release, on a Windows PC: build\release\OpenGarden-<version>-windows-x64.exe,
+# one installer, named by the version in version.properties, with its SHA-256 beside it.
 #
 #   windows\package.ps1           build it (the shared core's tests first)
-#   windows\package.ps1 upload    add that zip to the GitHub release of this version, and its checksum
-#                                 to the release's SHA256SUMS.txt. The release is made on the Mac by
-#                                 ./release.sh publish, which builds the phone and Mac apps; upload
-#                                 after it, since publishing again replaces every file. Needs the gh
-#                                 tool signed in.
+#   windows\package.ps1 upload    add that installer to the GitHub release of this version, and its
+#                                 checksum to the release's SHA256SUMS.txt. The release is made on the
+#                                 Mac by ./release.sh publish, which builds the phone and Mac apps;
+#                                 upload after it, since publishing again replaces every file. Needs
+#                                 the gh tool signed in.
 #
-# The zip holds an OpenGarden folder: OpenGarden.exe, a Java runtime of its own, the app and its
-# native layer. Unzip it anywhere and open OpenGarden.exe. It isn't signed (that needs a code-signing
-# certificate), so Windows SmartScreen asks once whether to run it. See docs/WINDOWS.md.
+# The installer puts OpenGarden in the person's own %LOCALAPPDATA%\Programs\OpenGarden, with no
+# administrator, and adds it to the Start menu and the desktop; a later one updates it in place, and
+# it is removed from Settings, Apps. It isn't signed (that needs a code-signing certificate), so
+# Windows SmartScreen asks once whether to run it. See docs/WINDOWS.md.
 #
 # Needs a JDK 17 or later with jpackage (JAVA_HOME, or one in ~\.jdks) and Visual Studio's C++ tools
-# for the native layer (windows\native\build.cmd finds them).
+# for the native layer (windows\native\build.cmd finds them). The build fetches the WiX Toolset,
+# which jpackage makes the installer with, the first time.
 param([string]$Do = "build")
 $ErrorActionPreference = "Stop"
 Set-Location (Split-Path $PSScriptRoot -Parent)
@@ -23,8 +25,8 @@ Get-Content version.properties | ForEach-Object { if ($_ -match '^(\w+)=(.*)$') 
 $version = "$($props.major).$($props.minor).$($props.patch)"
 if ($props.stage -ne "stable") { $version += "-$($props.stage).$($props.build)" }
 $out = "build\release"
-$name = "OpenGarden-$version-windows-x64.zip"
-$zip = Join-Path $out $name
+$name = "OpenGarden-$version-windows-x64.exe"
+$installer = Join-Path $out $name
 
 if ($Do -ne "upload") {
     if (-not $env:JAVA_HOME) {
@@ -41,23 +43,29 @@ if ($Do -ne "upload") {
     if ($LASTEXITCODE -ne 0) { throw "The core's tests failed." }
 
     Write-Host "==> Windows app"
-    & .\gradlew.bat -q :windows:createDistributable
+    $made = "windows\build\compose\binaries\main\exe"
+    Remove-Item -Recurse -Force $made -ErrorAction SilentlyContinue
+    & .\gradlew.bat -q :windows:packageExe
     if ($LASTEXITCODE -ne 0) { throw "The Windows app didn't build." }
-    $app = "windows\build\compose\binaries\main\app\OpenGarden"
-    if (-not (Test-Path "$app\app\resources\opengarden-native.exe")) { throw "The native layer is missing from the app." }
+    if (-not (Test-Path "windows\build\compose\binaries\main\app\OpenGarden\app\resources\opengarden-native.exe")) { throw "The native layer is missing from the app." }
+    $exe = Get-ChildItem $made -Filter "*.exe" | Select-Object -First 1
+    if (-not $exe) { throw "jpackage made no installer." }
 
     New-Item -ItemType Directory -Force $out | Out-Null
-    Remove-Item $zip, "$zip.sha256" -ErrorAction SilentlyContinue
-    Compress-Archive -Path $app -DestinationPath $zip
-    $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
-    "$hash  $name" | Set-Content -Encoding ascii "$zip.sha256"
-    Write-Host ("==> Built {0}: {1:N1} MB" -f $name, ((Get-Item $zip).Length / 1MB))
+    # jpackage makes its installer read-only, and a copy keeps that.
+    Remove-Item $installer, "$installer.sha256" -Force -ErrorAction SilentlyContinue
+    if (Test-Path $installer) { throw "Couldn't replace the installer already in $out." }
+    Copy-Item $exe.FullName $installer
+    Set-ItemProperty $installer -Name IsReadOnly -Value $false
+    $hash = (Get-FileHash $installer -Algorithm SHA256).Hash.ToLower()
+    "$hash  $name" | Set-Content -Encoding ascii "$installer.sha256"
+    Write-Host ("==> Built {0}: {1:N1} MB" -f $name, ((Get-Item $installer).Length / 1MB))
     exit 0
 }
 
-if (-not (Test-Path $zip)) { throw "Nothing built for $version in $out." }
-$hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
-if ((Get-Content "$zip.sha256" -Raw).Split(" ")[0] -ne $hash) { throw "$name is not the file that was built." }
+if (-not (Test-Path $installer)) { throw "Nothing built for $version in $out." }
+$hash = (Get-FileHash $installer -Algorithm SHA256).Hash.ToLower()
+if ((Get-Content "$installer.sha256" -Raw).Split(" ")[0] -ne $hash) { throw "$name is not the file that was built." }
 & gh release view "v$version" *> $null
 if ($LASTEXITCODE -ne 0) { throw "There is no release v$version yet: publish it from the Mac with ./release.sh publish first." }
 
@@ -72,7 +80,7 @@ try {
     $lines += "$hash  $name"
     # One line each, as shasum writes them, so `shasum -a 256 -c` still reads it.
     [System.IO.File]::WriteAllText($sums, ($lines -join "`n") + "`n")
-    & gh release upload "v$version" $zip $sums --clobber
+    & gh release upload "v$version" $installer $sums --clobber
     if ($LASTEXITCODE -ne 0) { throw "The upload failed." }
 } finally {
     Remove-Item -Recurse -Force $work -ErrorAction SilentlyContinue

@@ -74,7 +74,7 @@ phone app (and `:ui`'s tests) out.
 mac/bundle.sh install                        # OpenGarden.app, into ~/Applications
 ./release.sh                                 # both apps, into build/release/ (see the script's first lines)
 gradlew :windows:run                         # the Windows app, from source (on Windows, with Visual Studio's C++ tools)
-powershell -File windows\package.ps1         # the Windows app's release zip (see docs/WINDOWS.md)
+powershell -File windows\package.ps1         # the Windows app's installer (see docs/WINDOWS.md)
 ```
 
 ## Licence

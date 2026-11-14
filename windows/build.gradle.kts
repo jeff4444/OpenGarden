@@ -69,12 +69,16 @@ compose.desktop {
         jvmArgs += (System.getenv("OPENGARDEN_JVM_ARGS") ?: "").split(" ").filter { it.isNotBlank() }
 
         nativeDistributions {
-            // createDistributable makes the app as a folder (OpenGarden.exe, a Java runtime of its
-            // own, the app and its native layer), which windows/package.ps1 puts in a zip.
-            targetFormats(TargetFormat.Msi)
+            // The release is one installer, OpenGarden-<version>-windows-x64.exe (packageExe, which
+            // windows/package.ps1 runs): the app (OpenGarden.exe, a Java runtime of its own, the
+            // app and its native layer), installed for the person alone, with no administrator.
+            targetFormats(TargetFormat.Exe)
             packageName = "OpenGarden"
-            // Windows wants three numbers; the stage and build go in the zip's name.
-            packageVersion = appVersionName.substringBefore('-')
+            // Windows wants three numbers, each later version's higher so an installer updates
+            // the app in place: major.minor, then patch, stage and build as one (0.1.0-beta.1 is
+            // 0.1.101, 0.1.0 stable 0.1.3xx, 0.1.1-beta.1 0.1.1101).
+            val code = rootProject.extra["appVersionCode"] as Int
+            packageVersion = "${code / 100_000_000}.${code / 1_000_000 % 100}.${code / 10_000 % 100 * 1000 + code % 10_000}"
             description = "One garden for your phones, computers and earbuds"
             vendor = "OpenGarden contributors"
             copyright = "GPL-3.0-or-later"
@@ -85,6 +89,10 @@ compose.desktop {
             windows {
                 iconFile.set(layout.buildDirectory.file("snapshots/icon.ico"))
                 menuGroup = "OpenGarden"
+                // %LOCALAPPDATA%\OpenGarden App: beside, not in, the folder the garden is kept in
+                // (%LOCALAPPDATA%\OpenGarden), which updating or removing the app must never touch.
+                // (One folder deep: jpackage's installer can't be checked for Programs\OpenGarden.)
+                installationPath = "OpenGarden App"
                 perUserInstall = true
                 shortcut = true
                 menu = true

@@ -142,7 +142,9 @@ kind it doesn't know.
 
 Checked on 14 Nov 2026 on a Windows 11 laptop: joining, linking, the list, the garden kept over
 a restart, one copy at a time, and the clipboard both ways (text, image, file, a password,
-through another member) against `tools/peer`; the release zip runs. See WINDOWS.md.
+through another member) against `tools/peer`; the installer installs, runs and uninstalls. The
+installer was added to 0.1.0-beta.1, whose phone and Mac apps predate Windows support. See
+WINDOWS.md.
 
 Then: a real phone scanning the PC's code; a Mac and a PC in one garden; hand-off with AirPods;
 signing the app, and an installer.
