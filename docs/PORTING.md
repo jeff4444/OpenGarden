@@ -96,3 +96,7 @@ ClipBridge (`~/Documents/projects/clipbridge`) and the hand-off work in the Libr
   hears when the device list changes and asks again.
 - **Shizuku is not needed.** The helper is the shell already, so it holds the virtual head
   tracker; one one-time step covers the clipboard and spatial audio.
+- **"Nearby" is not "sharing".** The first copy on the Mac after the switch-over never reached the
+  Pixel 6a, and the Mac said "Shared with Pixel 6a" all the while: the phone had been updated in
+  place, so it was never shown the one-time clipboard step, and nothing said it was still to do.
+  A member now says whether it shares, and the screens say who doesn't.

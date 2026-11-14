@@ -165,7 +165,11 @@ sealed interface Place {
 }
 
 /** The shared clipboard as the garden window shows it: on or off, with whom, and the last thing shared. */
-class MacClipboardView(val on: Boolean, val with: String, val last: String?)
+/** [waiting] says which nearby devices a copy won't reach, and why; null when it reaches them all. */
+class MacClipboardView(val on: Boolean, val with: String, val last: String?, val waiting: String? = null) {
+    /** Someone is taking this Mac's copies: the line under "Clipboard" is good news. */
+    val live: Boolean get() = on && with.startsWith("Shared with")
+}
 
 /**
  * The AirPods this Mac knows, as the garden window shows them: where they are, and the one thing
@@ -334,11 +338,12 @@ private fun ClipboardCard(view: MacClipboardView, onChange: (Boolean) -> Unit, m
                 }
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Say("Clipboard", look.type.cardTitle)
-                    if (view.on) Say(view.with, look.type.smallStrong, color = look.colors.accent, lines = 1)
+                    if (view.on) Say(view.with, look.type.smallStrong, color = if (view.live) look.colors.accent else look.colors.quiet, lines = 1)
                     else Say("Not shared", look.type.small, color = look.colors.quiet)
                 }
                 Toggle(view.on, "Share the clipboard", onChange)
             }
+            if (view.on && view.waiting != null) Say(view.waiting, look.type.small, color = look.colors.quiet)
             if (view.last != null) {
                 Column(
                     Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(look.colors.well).padding(horizontal = 14.dp, vertical = 12.dp),

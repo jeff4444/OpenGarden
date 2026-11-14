@@ -132,7 +132,8 @@ fun MenuPanel(
                         }
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
                             Say(if (clipboard.on) "Clipboard shared" else "Clipboard not shared", look.type.bodyStrong, lines = 1)
-                            Say(clipboard.last ?: if (clipboard.on) clipboard.with else "Copies stay on this Mac", look.type.small, color = look.colors.quiet, lines = 1)
+                            // What a copy won't reach comes first: it is the thing the person would otherwise have to guess.
+                            Say((clipboard.waiting.takeIf { clipboard.on }) ?: clipboard.last ?: if (clipboard.on) clipboard.with else "Copies stay on this Mac", look.type.small, color = look.colors.quiet, lines = 1)
                         }
                         Toggle(clipboard.on, "Share the clipboard", onClipboard)
                     }

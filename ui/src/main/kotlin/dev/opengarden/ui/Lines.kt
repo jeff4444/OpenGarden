@@ -32,8 +32,9 @@ object Lines {
     /** The members this device can't reach right now, by name. */
     fun away(state: Member.State): List<String> = members(state).filter { it.id != state.selfId && it.id !in state.linked }.map { it.name }
 
-    fun member(record: DeviceRecord, state: Member.State): DeviceLine = when {
-        record.id == state.selfId -> DeviceLine(record.id, PictureOf(record), record.name, detail = if (record.kind == DeviceKind.MAC) "This Mac" else "This phone")
+    /** [toDo] is something still to be set up on this device, said on its own row ("Clipboard not set up"). */
+    fun member(record: DeviceRecord, state: Member.State, toDo: String? = null): DeviceLine = when {
+        record.id == state.selfId -> DeviceLine(record.id, PictureOf(record), record.name, detail = listOfNotNull(if (record.kind == DeviceKind.MAC) "This Mac" else "This phone", toDo).joinToString(" · "))
         record.id in state.linked -> DeviceLine(record.id, PictureOf(record), record.name, live = "Nearby · Wi-Fi")
         else -> DeviceLine(record.id, PictureOf(record), record.name, detail = Wording.lastHere(state.lastHere[record.id]))
     }

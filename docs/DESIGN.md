@@ -72,6 +72,10 @@ Dark mode and the states in between (connecting, taking the earbuds, errors) are
 - **This phone's page has a Clipboard section,** above what it allows: the switch and who it is
   shared with; before the one-time step, "Needs a one-time step" and Set up; when it has
   stopped, why, and Reconnect.
+- **A copy that won't arrive is said before it is missed.** "Shared with" names only the devices
+  that really share; a device that is nearby but not sharing (a phone whose one-time step isn't
+  done, a Mac with the switch off) is named under it, with what to do. A phone's own row on its
+  garden screen says "Clipboard not set up" until the step is done.
 - **Hand-off's choices on the phone are the Mac's three,** in the same words (on the AirPods'
   "Configure automatic connections" page, still in LibrePods' look).
 - **No "Adding a Mac instead?" on the join screen.** A phone that isn't in a garden can't let a

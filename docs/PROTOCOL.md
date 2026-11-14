@@ -119,7 +119,7 @@ Each message is one byte saying what it is, then its body (JSON unless said othe
 
 | # | Name | Body |
 |---|---|---|
-| 1 | HOLD | `{id, time, has, awake}`: the stamp of what this member holds, whether it still has the contents, and whether it is awake (a phone with its screen off is not) |
+| 1 | HOLD | `{id, time, has, awake, sharing}`: the stamp of what this member holds, whether it still has the contents, whether it is awake (a phone with its screen off is not), and whether it shares its clipboard at all (a phone that hasn't done its one-time step doesn't; absent means yes). Screens say "shared with" only of members that do |
 | 2 | WANT | `{id}`: send me that |
 | 3 | CLIP | `{stamp: {id, time}, items: [{kind, mime, name, size}], sensitive, digest}`: a copy is coming |
 | 4 | DATA | stamp id (8 bytes), item number (4 bytes), then up to 256 KiB of that item's bytes |

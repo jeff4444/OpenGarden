@@ -83,6 +83,8 @@ fun main(args: Array<String>) {
         var state by remember { mutableStateOf(Member.State()) }
         val member = remember { Member(platform) { state = it } }
         var lastShared by remember { mutableStateOf<ClipboardSync.Shared?>(null) }
+        // Who really shares their clipboard, which is not everyone who is nearby.
+        var sharingWith by remember { mutableStateOf(emptySet<String>()) }
         var sharing by remember { mutableStateOf(settings.clipboard) }
         var airPods by remember { mutableStateOf<MacHandoff.Status?>(null) }
         var choices by remember { mutableStateOf(listOf(settings.handoff, settings.takeFromBusy, settings.follow)) }
@@ -93,6 +95,7 @@ fun main(args: Array<String>) {
             native?.let { MacClipboard(it, member, platform.folder) }?.also { board ->
                 board.sync.enabled = settings.clipboard
                 board.sync.onShared = { lastShared = it }
+                board.sync.onSharingWith = { sharingWith = board.sync.sharingWith() }
             }
         }
         // Pictures of the garden's devices, as their owners drew them: this Mac's, and those other Macs gave.
@@ -129,7 +132,11 @@ fun main(args: Array<String>) {
         val clipboardView = clipboard?.let {
             MacClipboardView(
                 on = sharing,
-                with = Wording.sharedWith(state.linked.mapNotNull(::name).sorted()),
+                // "Nobody nearby" would be wrong when a device is nearby and only isn't sharing.
+                with = state.linked.filter { it in sharingWith }.mapNotNull(::name).sorted().let { names ->
+                    if (names.isEmpty() && state.linked.isNotEmpty()) "Not shared with anyone yet" else Wording.sharedWith(names)
+                },
+                waiting = Wording.notSharing(state.devices.filter { it.id in state.linked && it.id !in sharingWith && it.kind != DeviceKind.EARBUDS }),
                 last = lastShared?.let { shared -> Wording.lastShared(shared.clip, shared.from?.let { from -> name(from) ?: "another device" }, shared.at, here = "this Mac", now = now) },
             )
         }

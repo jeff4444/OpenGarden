@@ -348,8 +348,11 @@ private fun rememberClipboardView(state: Member.State): ClipboardView {
         HelperState.NotSetUp -> ClipboardView(on = null, line = "Needs a one-time step", action = "Set up")
         HelperState.WaitingForCode, HelperState.Pairing, HelperState.Starting -> ClipboardView(on = null, line = "Setting up…")
         is HelperState.Running -> {
-            val with = state.linked.mapNotNull { id -> state.devices.firstOrNull { it.id == id }?.name }.sorted()
-            if (share) ClipboardView(on = true, line = Wording.sharedWith(with), live = with.isNotEmpty())
+            val sharing by host.sharingWith.collectAsState()
+            val with = state.linked.filter { it in sharing }.mapNotNull { id -> state.devices.firstOrNull { it.id == id }?.name }.sorted()
+            // A nearby device that isn't sharing is said, so a copy that doesn't arrive there is no mystery.
+            val waiting = Wording.notSharing(state.devices.filter { it.id in state.linked && it.id !in sharing && it.kind != DeviceKind.EARBUDS })
+            if (share) ClipboardView(on = true, line = if (with.isEmpty() && waiting != null) waiting else Wording.sharedWith(with), live = with.isNotEmpty())
             else ClipboardView(on = false, line = "Off. What you copy stays on this phone.")
         }
         is HelperState.Failed -> ClipboardView(on = null, line = "Not set up", problem = now.message, action = "Set up again")
@@ -485,10 +488,18 @@ fun GardenRoute(
     val records = state.devices.filter { it.kind == DeviceKind.EARBUDS }.associateBy { it.id }
     val earbuds = (records.keys + local.keys).map { id -> earbudsLine(records[id], local[id], state) }.sortedBy { it.name.lowercase() }
     val members = Lines.members(state)
+    // The one-time clipboard step is optional and easy to miss (a phone updated from an earlier
+    // build was never shown it): until it is done, this phone's own row says so.
+    val helper by host.helper.state.collectAsState()
+    val toDo = when (helper) {
+        is HelperState.Running, HelperState.Starting -> null
+        HelperState.NotSetUp, HelperState.WaitingForCode, HelperState.Pairing, is HelperState.Failed -> "Clipboard not set up"
+        is HelperState.Stopped -> "Clipboard not running"
+    }
 
     GardenSurface {
         GardenScreen(
-            view = GardenView(Wording.summary(earbuds.size + members.size, Lines.away(state)), earbuds, members.map { Lines.member(it, state) }),
+            view = GardenView(Wording.summary(earbuds.size + members.size, Lines.away(state)), earbuds, members.map { Lines.member(it, state, toDo) }),
             onSettings = onSettings,
             onDevice = { id ->
                 if (local[id]?.connection == ConnectionState.CONNECTED) onEarbudsPage(MacAddress(id)) else onDevice(id)

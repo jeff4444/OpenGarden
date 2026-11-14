@@ -84,6 +84,17 @@ object Wording {
         else -> "Shared with ${counted(names.size).lowercase()} devices"
     }
 
+    /**
+     * Why a copy won't reach devices that are nearby: they aren't sharing their clipboard. Null
+     * when every nearby device is. A phone usually hasn't done its one-time step yet.
+     */
+    fun notSharing(devices: List<DeviceRecord>): String? = when {
+        devices.isEmpty() -> null
+        devices.size > 1 -> "${counted(devices.size)} nearby devices aren’t sharing their clipboard yet"
+        devices[0].kind == DeviceKind.PHONE -> "${devices[0].name} isn’t sharing yet: set up Clipboard on its own page"
+        else -> "${devices[0].name} has clipboard sharing switched off"
+    }
+
     /** The last thing shared: "An image, 2 minutes ago, from this Mac". [from] is null when it was copied here. */
     fun lastShared(clip: Clipboard.Clip, from: String?, at: Long, here: String, now: Long = System.currentTimeMillis()): String {
         val files = clip.items.filter { it.kind == Clipboard.Kind.FILE }

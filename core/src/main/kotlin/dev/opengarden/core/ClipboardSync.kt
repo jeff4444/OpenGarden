@@ -40,8 +40,9 @@ import java.util.concurrent.Executors
  *
  * On the link's channel [CHANNEL], each message is one byte saying what it is, then its body:
  *
- *   HOLD  {id, time, has, awake}  what this member holds now, whether it still has the contents,
- *                                 and whether it is awake (a phone with its screen off is not)
+ *   HOLD  {id, time, has, awake, sharing}  what this member holds now, whether it still has the
+ *                                 contents, whether it is awake (a phone with its screen off is
+ *                                 not), and whether it shares its clipboard at all
  *   WANT  {id}                  send me that
  *   CLIP  {stamp, items, ...}   here comes a copy: what it is made of
  *   DATA  id, item, bytes       part of one item of it
@@ -89,6 +90,18 @@ class ClipboardSync(private val member: Member, private val local: Local) : Memb
 
     /** Called (on any thread) each time a copy is shared to or from this device. */
     @Volatile var onShared: (Shared) -> Unit = {}
+
+    /**
+     * The linked members that share their clipboard right now. A member that is linked but not
+     * in here takes no copies and sends none: a phone that hasn't done its one-time step yet, or
+     * a device whose switch is off. Screens say "shared with" only of these.
+     */
+    fun sharingWith(): Set<String> = synchronized(this) { HashSet(sharing) }
+
+    /** Called (on any thread) when [sharingWith] changes. */
+    @Volatile var onSharingWith: () -> Unit = {}
+
+    private val sharing = HashSet<String>()
 
     private class Held(val clip: Clipboard.Clip, val files: List<File>)
     private class Incoming(val clip: Clipboard.Clip, val files: List<File>, val outputs: List<OutputStream>, val received: LongArray, val digest: MessageDigest)
@@ -138,6 +151,7 @@ class ClipboardSync(private val member: Member, private val local: Local) : Memb
     override fun unlinked(member: String) {
         incoming.remove(member)?.let(::discard)
         asleep.remove(member)
+        if (sharing.remove(member)) onSharingWith()
         sending.keys.filter { it.first == member }.forEach { sending[it] = false }
     }
 
@@ -160,6 +174,7 @@ class ClipboardSync(private val member: Member, private val local: Local) : Memb
     private fun heardHold(from: String, hold: Hold) {
         clock.saw(hold.time)
         if (hold.awake) asleep.remove(from) else asleep.add(from)
+        if (if (hold.sharing) sharing.add(from) else sharing.remove(from)) onSharingWith()
         if (!enabled) return
         // What is on its way in counts as held: no asking a second member for the same copy.
         if (incoming.values.any { it.clip.stamp.id == hold.id }) return
@@ -275,10 +290,11 @@ class ClipboardSync(private val member: Member, private val local: Local) : Memb
     private fun tellAll() = member.state.linked.forEach(::tell)
 
     private fun tell(to: String) {
-        member.send(to, CHANNEL, message(HOLD, json.encodeToString(Hold(stamp.id, stamp.time, enabled && held != null, awake))))
+        member.send(to, CHANNEL, message(HOLD, json.encodeToString(Hold(stamp.id, stamp.time, enabled && held != null, awake, enabled))))
     }
 
-    @Serializable private data class Hold(val id: Long, val time: Long, val has: Boolean, val awake: Boolean = true)
+    // (A member from before "sharing" was said is taken to be sharing.)
+    @Serializable private data class Hold(val id: Long, val time: Long, val has: Boolean, val awake: Boolean = true, val sharing: Boolean = true)
     @Serializable private data class Id(val id: Long)
 
     companion object {

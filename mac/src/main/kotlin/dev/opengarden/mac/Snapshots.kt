@@ -99,6 +99,13 @@ object Samples {
                 MacEarbudsView("AA:BB:CC:DD:EE:01", "AirPods Pro", PictureOf(DeviceKind.EARBUDS, "AirPods Pro 3"), "On Pixel 10 Pro · Playing", live = true, here = false, choices = listOf(true, true, true)),
             )
         },
+        // A phone that is nearby but hasn't done its one-time clipboard step: the card says so.
+        Sample("mac-garden-not-sharing", 1080, 700) {
+            MacGardenScreen(
+                garden, Place.Garden, {}, noAdd, {},
+                MacClipboardView(true, "Not shared with anyone yet", null, waiting = "Pixel 6a isn’t sharing yet: set up Clipboard on its own page"), {},
+            )
+        },
         Sample("mac-garden-dark", 1080, 700, dark = true) {
             MacGardenScreen(garden, Place.Garden, {}, noAdd, {}, MacClipboardView(false, "", null))
         },

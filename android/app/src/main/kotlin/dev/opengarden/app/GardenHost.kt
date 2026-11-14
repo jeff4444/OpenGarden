@@ -89,6 +89,11 @@ class GardenHost(private val context: Context) {
         },
     )
 
+    private val _sharingWith = MutableStateFlow(emptySet<String>())
+
+    /** The linked members that really share their clipboard, which is not everyone who is nearby. */
+    val sharingWith: StateFlow<Set<String>> = _sharingWith.asStateFlow()
+
     private val settings = context.getSharedPreferences("opengarden", Context.MODE_PRIVATE)
     private val _shareClipboard = MutableStateFlow(settings.getBoolean(SHARE_CLIPBOARD, true))
 
@@ -115,6 +120,7 @@ class GardenHost(private val context: Context) {
         clipboard.enabled = false
         helper.setSharing(_shareClipboard.value)
         member.add(clipboard)
+        clipboard.onSharingWith = { _sharingWith.value = clipboard.sharingWith() }
         helper.onCopied = { items, files, sensitive -> clipboard.copied(items, files, sensitive) }
         helper.onAwake = { clipboard.awake = it }
         helper.onRunning = {

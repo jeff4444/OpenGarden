@@ -172,4 +172,17 @@ class ClipboardSyncTest {
         assertEquals("hunter2", pixel.text)
         assertEquals(0, mac.written.size)
     }
+
+    @Test
+    fun `everyone knows who is really sharing, not only who is nearby`() {
+        val (mac, pixel, sixA) = garden("Mac", "Pixel", "Pixel 6a")
+        val six = sixA.member.state.selfId
+        eventually("the Mac counts both phones") { mac.clipboard.sharingWith() == setOf(pixel.member.state.selfId, six) }
+        // The 6a hasn't done its one-time step (or its switch is off): still nearby, not sharing.
+        sixA.clipboard.enabled = false
+        eventually("the Mac no longer counts the 6a") { six !in mac.clipboard.sharingWith() && six in mac.member.state.linked }
+        assertTrue(pixel.member.state.selfId in mac.clipboard.sharingWith())
+        sixA.clipboard.enabled = true
+        eventually("and counts it again once it shares") { six in mac.clipboard.sharingWith() }
+    }
 }
