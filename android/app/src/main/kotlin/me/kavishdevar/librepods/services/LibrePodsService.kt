@@ -132,6 +132,9 @@ private const val DEBUG_SENSORS = "me.kavishdevar.librepods.DEBUG_SENSORS"
 // saves it to files/mic-probe.wav:
 //   adb shell am broadcast -a me.kavishdevar.librepods.DEBUG_MIC --ei seconds 8 -p dev.opengarden.dev
 private const val DEBUG_MIC = "me.kavishdevar.librepods.DEBUG_MIC"
+// Two-slot experiments by hand (the AirPods keep two devices linked; only one has the sound):
+//   adb shell am broadcast -a me.kavishdevar.librepods.DEBUG_SLOT --es op state|link|drop|audio -p dev.opengarden.dev
+private const val DEBUG_SLOT = "me.kavishdevar.librepods.DEBUG_SLOT"
 // Sets or lifts the disconnect hold without connecting:
 //   adb shell am broadcast -a me.kavishdevar.librepods.DEBUG_HOLD --ez on false -p me.kavishdevar.librepods.dev2
 private const val DEBUG_HOLD = "me.kavishdevar.librepods.DEBUG_HOLD"
@@ -373,6 +376,45 @@ class LibrePodsService: Service() {
             delay(seconds.seconds)
             sensorManager.unregisterListener(listener)
             Log.i(tag, "stopped after $count events in $seconds s")
+        }
+    }
+
+    private fun debugSlot(op: String) {
+        val tag = "SlotProbe"
+        val device = devices.value.values.filterIsInstance<AppleDevice>().firstOrNull()
+        if (device == null) {
+            Log.w(tag, "no AirPods known")
+            return
+        }
+        val bt = getSystemService(BluetoothManager::class.java).adapter
+        fun state(): String {
+            val a2dp = runCatching { bt.getProfileConnectionState(BluetoothProfile.A2DP) }.getOrDefault(-1)
+            val hfp = runCatching { bt.getProfileConnectionState(BluetoothProfile.HEADSET) }.getOrDefault(-1)
+            return "link ${if (isAclConnected(device.bluetoothDevice)) "up" else "down"}, control ${device.connectionState.value}, " +
+                "a2dp $a2dp, hfp $hfp, sound ${if (soundHere(device)) "here" else "not here"}"
+        }
+        val started = SystemClock.elapsedRealtime()
+        serviceCoroutineScope.launch(Dispatchers.IO) {
+            Log.i(tag, "$op: before: ${state()}")
+            when (op) {
+                "link" -> Log.i(tag, "control link: ${device.connect()} after ${SystemClock.elapsedRealtime() - started} ms")
+                "drop" -> device.disconnectAudio()
+                "wake-audio", "audio" -> {
+                    if (op == "wake-audio") {
+                        // A little traffic on the control link first, to bring the link out of sniff.
+                        repeat(3) { device.aacp.requestSensorDescriptors(); delay(40) }
+                        Log.i(tag, "woke the link in ${SystemClock.elapsedRealtime() - started} ms")
+                    }
+                    device.connectA2dp()
+                    while (!soundHere(device) && SystemClock.elapsedRealtime() - started < 10_000) delay(20)
+                    Log.i(tag, "sound ${if (soundHere(device)) "here" else "still not here"} after ${SystemClock.elapsedRealtime() - started} ms")
+                }
+            }
+            // How things settle over the next seconds.
+            for (at in listOf(500L, 1_500L, 4_000L, 10_000L)) {
+                delay(at - (SystemClock.elapsedRealtime() - started).coerceAtMost(at))
+                Log.i(tag, "$op: +${at / 1000.0} s: ${state()}")
+            }
         }
     }
 
@@ -722,6 +764,10 @@ class LibrePodsService: Service() {
             }
             if (intent.action == DEBUG_SENSORS) {
                 debugSensors(intent)
+                return
+            }
+            if (intent.action == DEBUG_SLOT) {
+                debugSlot(intent.getStringExtra("op") ?: "state")
                 return
             }
             if (intent.action == DEBUG_MIC) {
@@ -1138,6 +1184,7 @@ class LibrePodsService: Service() {
                 addAction(DEBUG_SYSTEM_HEAD)
                 addAction(DEBUG_HANDOFF)
                 addAction(DEBUG_MIC)
+                addAction(DEBUG_SLOT)
             }, Manifest.permission.DUMP, null, RECEIVER_EXPORTED)
         }
 
