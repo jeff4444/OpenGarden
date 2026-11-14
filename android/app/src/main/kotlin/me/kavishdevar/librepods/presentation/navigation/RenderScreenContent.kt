@@ -17,6 +17,7 @@ import me.kavishdevar.librepods.core.devices.Device
 import me.kavishdevar.librepods.data.updates.updates
 import dev.opengarden.app.AddDeviceRoute
 import dev.opengarden.app.AllowRoute
+import dev.opengarden.app.ClipboardSetupRoute
 import dev.opengarden.app.DevicePageRoute
 import dev.opengarden.app.GardenRoute
 import dev.opengarden.app.JoinScanRoute
@@ -128,12 +129,24 @@ fun RenderScreenContent(
             onBack = { backStack.remove(screen) },
         )
 
-        is Screen.Allow -> AllowRoute(
+        is Screen.Allow -> {
+            val context = androidx.compose.ui.platform.LocalContext.current
+            AllowRoute(
+                joined = screen.joined,
+                onDone = {
+                    onboardingComplete()
+                    // The last step is optional and one-time: offered once, here.
+                    val setUp = dev.opengarden.helper.HelperLink.of(context).isSetUp()
+                    restartAt(if (setUp) Screen.Garden else Screen.ClipboardSetup(inSetup = true, joined = screen.joined))
+                },
+            )
+        }
+
+        is Screen.ClipboardSetup -> ClipboardSetupRoute(
+            inSetup = screen.inSetup,
             joined = screen.joined,
-            onDone = {
-                onboardingComplete()
-                restartAt(Screen.Garden)
-            },
+            onDone = { if (screen.inSetup) restartAt(Screen.Garden) else backStack.remove(screen) },
+            onBack = if (screen.inSetup) null else ({ backStack.remove(screen) }),
         )
 
         Screen.Garden -> GardenRoute(
@@ -165,6 +178,7 @@ fun RenderScreenContent(
                 }
             },
             onLeft = { restartAt(Screen.Welcome) },
+            onClipboardSetup = { navigate(Screen.ClipboardSetup(inSetup = false)) },
         )
 
         is Screen.PixelBudsScreen -> {

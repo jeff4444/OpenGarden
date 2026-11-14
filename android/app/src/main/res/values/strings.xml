@@ -369,8 +369,8 @@
     <string name="call_rejected">Call rejected</string>
     <string name="call_accepted">Call accepted</string>
     <string name="waiting_ellipsis">Waiting…</string>
-    <string name="service_running">Service Running</string>
-    <string name="foreground_notification_description">Useless notification, disable it by clicking on it.</string>
+    <string name="service_running">OpenGarden is running</string>
+    <string name="foreground_notification_description">It keeps your earbuds and your garden connected. Tap to hide this notification.</string>
     <string name="foreground_service_status">Foreground Service Status</string>
     <string name="high_heart_rate_notification_text">Your heart rate is above the set threshold. (currently: %d bpm)</string>
     <string name="high_heart_rate">High heart rate</string>

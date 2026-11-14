@@ -23,6 +23,13 @@ sealed interface Screen: NavKey {
     @Serializable
     data class Allow(val joined: Boolean): Screen
 
+    /**
+     * "Share what you copy": the one-time step for the background clipboard. [inSetup] when it
+     * follows "Allow what it needs" on a new phone; [joined] as for [Allow].
+     */
+    @Serializable
+    data class ClipboardSetup(val inSetup: Boolean, val joined: Boolean = false): Screen
+
     /** Home: every device in the garden. */
     @Serializable
     data object Garden: Screen

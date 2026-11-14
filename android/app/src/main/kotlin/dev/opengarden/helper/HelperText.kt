@@ -25,9 +25,9 @@ package dev.opengarden.helper
  */
 object HelperText {
     // The setup notification.
-    const val CHANNEL_NAME = "Setting up the helper"
+    const val CHANNEL_NAME = "Setting up the shared clipboard"
     const val CHANNEL_DESCRIPTION = "Takes the pairing code while OpenGarden is being set up"
-    const val TYPE_CODE_TITLE = "Type the pairing code here"
+    const val TYPE_CODE_TITLE = "Type the six digits from the pairing screen"
     const val HOW = "In Settings › Developer options › Wireless debugging, tap “Pair device with pairing code”. " +
         "Then swipe down and type the 6-digit code here."
     const val REPLY_LABEL = "6-digit code"
@@ -54,7 +54,7 @@ object HelperText {
     const val CODE_REFUSED = "That code wasn’t accepted. Open “Pair device with pairing code” again and type the new code."
 
     @JvmStatic
-    fun pairedButNotStarted(what: String) = "Paired, but OpenGarden couldn’t start its helper ($what). Check that " +
+    fun pairedButNotStarted(what: String) = "Paired, but OpenGarden couldn’t start sharing in the background ($what). Check that " +
         "Wireless debugging is still on, then start pairing again. No new code is needed."
 
     @JvmStatic
@@ -63,15 +63,15 @@ object HelperText {
     // Why the helper isn't running.
     const val STOPPED_WIRELESS_OFF = "Wireless debugging is off. Turn it on in Developer options, then reconnect. " +
         "There is no need to pair again."
-    const val STOPPED_NOT_FOUND = "The helper stops when the phone restarts, and Wireless debugging wasn’t found to " +
+    const val STOPPED_NOT_FOUND = "Sharing in the background stops when the phone restarts, and Wireless debugging wasn’t found to " +
         "start it again. Make sure Wireless debugging is on, then reconnect. There is no need to pair again."
     const val STOPPED_NOT_ALLOWED = "OpenGarden isn’t allowed to find devices on your network, so it can’t find this " +
-        "phone’s Wireless debugging to start the helper. Allow nearby devices for OpenGarden, then reconnect."
+        "phone’s Wireless debugging to start sharing in the background. Allow nearby devices for OpenGarden, then reconnect."
     const val STOPPED_KEY_REFUSED = "This phone no longer accepts OpenGarden’s debugging key (pairings can be " +
-        "removed in Wireless debugging). Set the helper up again."
-    const val STOPPED_FOREIGN = "The helper on this phone belongs to another copy of OpenGarden. Reconnect to take it over."
+        "removed in Wireless debugging). Set it up again."
+    const val STOPPED_FOREIGN = "Another copy of OpenGarden on this phone is sharing its clipboard. Reconnect to take over."
 
     @JvmStatic
-    fun stoppedBecause(what: String) = "The helper couldn’t be started ($what). Check that Wireless debugging is on, " +
-        "then reconnect. If it keeps failing, set the helper up again."
+    fun stoppedBecause(what: String) = "Sharing in the background couldn’t be started ($what). Check that Wireless debugging is on, " +
+        "then reconnect. If it keeps failing, set it up again."
 }

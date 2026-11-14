@@ -66,8 +66,14 @@ Dark mode and the states in between (connecting, taking the earbuds, errors) are
 
 - **Four things to allow, not three.** Phone calls is asked for too: without it earbuds can't
   answer a call, and hand-off can't tell that a call is on.
-- **Two setup steps, not three,** until the shared clipboard is in the app. The third (the
-  one-time step for the background clipboard) comes back with it.
+- **The clipboard step has one thing the drawing didn't:** on a phone whose Developer options
+  are still off (every new phone), it says so first and its button opens About phone, where
+  they are turned on. A phone that started the garden gets the step too, without the step bar.
+- **This phone's page has a Clipboard section,** above what it allows: the switch and who it is
+  shared with; before the one-time step, "Needs a one-time step" and Set up; when it has
+  stopped, why, and Reconnect.
+- **Hand-off's choices on the phone are the Mac's three,** in the same words (on the AirPods'
+  "Configure automatic connections" page, still in LibrePods' look).
 - **No "Adding a Mac instead?" on the join screen.** A phone that isn't in a garden can't let a
   Mac into one; adding a Mac is on the add-a-device screen.
 - **A Mac is a plain drawing of a laptop** until its picture arrives: a Mac gives the garden

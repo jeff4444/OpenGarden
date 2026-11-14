@@ -216,6 +216,46 @@ fun AllowRows(allowances: List<Allowance>) {
     }
 }
 
+/** What a phone's own page says about its shared clipboard. */
+class ClipboardView(
+    /** Whether the person wants it shared; null while there is nothing to switch yet (not set up). */
+    val on: Boolean?,
+    /** One line: who it is shared with, or why it isn't. */
+    val line: String,
+    /** The line is good news. */
+    val live: Boolean = false,
+    /** What went wrong and what to do, in full, when something did. */
+    val problem: String? = null,
+    /** The one thing to do about it ("Set up", "Reconnect"), if there is one. */
+    val action: String? = null,
+)
+
+/** The shared clipboard on a phone's own page: the switch, how it is doing, and the way out when it isn't. */
+@Composable
+fun ClipboardRows(view: ClipboardView, onChange: (Boolean) -> Unit, onAction: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 72.dp).padding(start = 16.dp, end = 14.dp, top = 14.dp, bottom = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Say("Share what you copy", look.type.bodyStrong)
+            Say(view.line, look.type.small, color = if (view.live) look.colors.accent else look.colors.quiet)
+        }
+        when {
+            view.on != null -> Toggle(view.on, "Share what you copy", onChange)
+            view.action != null && view.problem == null -> PillButton(view.action, onAction, strong = true)
+        }
+    }
+    if (view.problem != null) {
+        Hairline(inset = 16.dp)
+        Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 14.dp, top = 12.dp, bottom = 14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Say(view.problem, look.type.small, color = look.colors.quiet)
+            if (view.action != null) PillButton(view.action, onAction, strong = true)
+        }
+    }
+}
+
 private fun counted(n: Int): String = listOf("No", "One", "Two", "Three", "Four", "Five", "Six").getOrElse(n) { n.toString() }
 
 /** Where the one-time step that lets the clipboard be shared in the background has got to. */
@@ -238,7 +278,16 @@ sealed interface HelperStep {
  * and the notification shade is the one place to type without leaving.
  */
 @Composable
-fun ClipboardSetupScreen(step: Step?, at: HelperStep, onBegin: () -> Unit, onSkip: () -> Unit, onDone: () -> Unit, onBack: (() -> Unit)?) {
+fun ClipboardSetupScreen(
+    step: Step?,
+    at: HelperStep,
+    onBegin: () -> Unit,
+    onSkip: () -> Unit,
+    onDone: () -> Unit,
+    onBack: (() -> Unit)?,
+    /** Developer options are still off on this phone (they are on every new phone): that comes first, and [onBegin] goes there. */
+    developerOptionsOff: Boolean = false,
+) {
     Ground {
         if (step != null || onBack != null) StepBar(step, onBack, Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp))
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
@@ -254,6 +303,15 @@ fun ClipboardSetupScreen(step: Step?, at: HelperStep, onBegin: () -> Unit, onSki
                     is HelperStep.Working -> Banner(at.what, "This takes a few seconds.")
                     is HelperStep.Problem -> Say(at.what, look.type.body, Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(look.colors.card).padding(16.dp))
                     else -> Unit
+                }
+                if (developerOptionsOff && at != HelperStep.Done) {
+                    // Not a banner: those say that something worked.
+                    Card {
+                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Say("First, turn on Developer options", look.type.bodyStrong)
+                            Say("They’re off on this phone. In About phone, tap Build number seven times, then come back here.", look.type.small, color = look.colors.quiet)
+                        }
+                    }
                 }
                 if (at != HelperStep.Done) {
                     Card {
@@ -290,10 +348,11 @@ fun ClipboardSetupScreen(step: Step?, at: HelperStep, onBegin: () -> Unit, onSki
             }
         }
         Column(Modifier.padding(start = 20.dp, end = 20.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            when (at) {
-                HelperStep.Done -> MainButton("Continue", onDone)
-                is HelperStep.Working -> MainButton("Open Developer options", onBegin, enabled = false)
-                HelperStep.ToDo -> MainButton("Open Developer options", onBegin)
+            when {
+                at == HelperStep.Done -> MainButton("Continue", onDone)
+                developerOptionsOff -> MainButton("Open About phone", onBegin)
+                at is HelperStep.Working -> MainButton("Open Developer options", onBegin, enabled = false)
+                at == HelperStep.ToDo -> MainButton("Open Developer options", onBegin)
                 else -> MainButton("Open Developer options again", onBegin)
             }
             if (at != HelperStep.Done) LinkButton("Skip for now. Everything else works without it", onSkip)

@@ -54,6 +54,12 @@ import dev.opengarden.core.Member
 import dev.opengarden.core.Qr
 import dev.opengarden.ui.AddDeviceScreen
 import dev.opengarden.ui.AddView
+import dev.opengarden.helper.HelperLink
+import dev.opengarden.helper.HelperState
+import dev.opengarden.ui.ClipboardRows
+import dev.opengarden.ui.ClipboardSetupScreen
+import dev.opengarden.ui.ClipboardView
+import dev.opengarden.ui.HelperStep
 import dev.opengarden.ui.AllowRows
 import dev.opengarden.ui.AllowScreen
 import dev.opengarden.ui.Allowance
@@ -117,8 +123,9 @@ fun GardenSurface(content: @Composable () -> Unit) {
 }
 
 /** The steps a phone goes through when it joins. One more comes with the shared clipboard. */
-private val SCAN_STEP = Step(1, 2)
-private val ALLOW_STEP = Step(2, 2)
+private val SCAN_STEP = Step(1, 3)
+private val ALLOW_STEP = Step(2, 3)
+private val CLIPBOARD_STEP = Step(3, 3)
 
 @Composable
 fun WelcomeRoute(onStarted: () -> Unit, onJoin: () -> Unit) {
@@ -268,6 +275,93 @@ fun AllowRoute(joined: Boolean, onDone: () -> Unit) {
     }
 }
 
+/**
+ * "Share what you copy": the one-time step that starts the phone's background clipboard. The
+ * person turns on Wireless debugging and types its pairing code into a notification; this
+ * screen says how, and what has happened so far.
+ */
+@Composable
+fun ClipboardSetupRoute(inSetup: Boolean, joined: Boolean, onDone: () -> Unit, onBack: (() -> Unit)?) {
+    val context = LocalContext.current
+    val helper = context.app.garden.helper
+    val state by helper.state.collectAsState()
+    // The code is typed into a notification, so notifications come first.
+    val notifications = rememberAsk(listOf(Manifest.permission.POST_NOTIFICATIONS))
+    var begun by remember { mutableStateOf(false) }
+    // Developer options are off on a phone that has never used them, and the step can't begin without them.
+    fun developerOptionsOff() = Settings.Global.getInt(context.contentResolver, Settings.Global.DEVELOPMENT_SETTINGS_ENABLED, 0) == 0
+    var developerOptionsOff by remember { mutableStateOf(developerOptionsOff()) }
+    LifecycleResumeEffect(Unit) {
+        developerOptionsOff = developerOptionsOff()
+        onPauseOrDispose {}
+    }
+    fun begin() {
+        helper.startPairing()
+        HelperLink.openDeveloperOptions(context)
+    }
+    // Asked to begin before notifications were allowed: begin as soon as they are.
+    LaunchedEffect(notifications.granted, begun) {
+        if (begun && notifications.granted) {
+            begun = false
+            begin()
+        }
+    }
+    val at = when (val now = state) {
+        HelperState.NotSetUp -> HelperStep.ToDo
+        HelperState.WaitingForCode -> HelperStep.WaitingForCode
+        HelperState.Pairing -> HelperStep.Working("Pairing with this phone…")
+        HelperState.Starting -> HelperStep.Working("Starting…")
+        is HelperState.Running -> HelperStep.Done
+        is HelperState.Failed -> HelperStep.Problem(now.message)
+        is HelperState.Stopped -> HelperStep.Problem(now.reason ?: "It isn’t running. Open Developer options and make sure Wireless debugging is on.")
+    }
+    GardenSurface {
+        ClipboardSetupScreen(
+            step = CLIPBOARD_STEP.takeIf { inSetup && joined },
+            at = at,
+            onBegin = {
+                when {
+                    developerOptionsOff -> runCatching { context.startActivity(Intent(Settings.ACTION_DEVICE_INFO_SETTINGS)) }
+                        .onFailure { runCatching { context.startActivity(Intent(Settings.ACTION_SETTINGS)) } }
+                    notifications.granted -> begin()
+                    else -> {
+                        begun = true
+                        notifications.ask()
+                    }
+                }
+            },
+            onSkip = onDone,
+            onDone = onDone,
+            onBack = onBack,
+            developerOptionsOff = developerOptionsOff,
+        )
+    }
+}
+
+/** What this phone's page says about its shared clipboard, from where the background step has got to. */
+@Composable
+private fun rememberClipboardView(state: Member.State): ClipboardView {
+    val host = LocalContext.current.app.garden
+    val helper by host.helper.state.collectAsState()
+    val share by host.shareClipboard.collectAsState()
+    return when (val now = helper) {
+        HelperState.NotSetUp -> ClipboardView(on = null, line = "Needs a one-time step", action = "Set up")
+        HelperState.WaitingForCode, HelperState.Pairing, HelperState.Starting -> ClipboardView(on = null, line = "Setting up…")
+        is HelperState.Running -> {
+            val with = state.linked.mapNotNull { id -> state.devices.firstOrNull { it.id == id }?.name }.sorted()
+            if (share) ClipboardView(on = true, line = Wording.sharedWith(with), live = with.isNotEmpty())
+            else ClipboardView(on = false, line = "Off. What you copy stays on this phone.")
+        }
+        is HelperState.Failed -> ClipboardView(on = null, line = "Not set up", problem = now.message, action = "Set up again")
+        is HelperState.Stopped -> ClipboardView(
+            on = null,
+            line = "Not running",
+            problem = now.reason ?: "It stopped. It starts again by itself when it can; Reconnect tries now.",
+            action = "Reconnect",
+        )
+    }
+}
+
 /** A permission the person is asked for: whether they've said yes, and the asking. */
 private class Asking(val granted: Boolean, val ask: () -> Unit)
 
@@ -412,6 +506,7 @@ fun DevicePageRoute(
     onBack: () -> Unit,
     onEarbudsPage: (MacAddress) -> Unit,
     onLeft: () -> Unit,
+    onClipboardSetup: () -> Unit,
 ) {
     val context = LocalContext.current
     val host = context.app.garden
@@ -466,6 +561,15 @@ fun DevicePageRoute(
             onRemove = { confirming = true },
         ) {
             if (own) {
+                val clipboard = rememberClipboardView(state)
+                Section("Clipboard") {
+                    ClipboardRows(
+                        clipboard,
+                        onChange = host::setShareClipboard,
+                        // "Reconnect" tries with the pairing this phone already has; anything else is the setup step.
+                        onAction = { if (clipboard.action == "Reconnect") host.helper.reconnect() else onClipboardSetup() },
+                    )
+                }
                 val (allowances, nearby) = rememberAllowances()
                 LaunchedEffect(nearby) { if (nearby) host.allowed() }
                 Section("What this phone allows") { AllowRows(allowances) }
