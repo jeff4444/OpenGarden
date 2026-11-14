@@ -723,6 +723,21 @@ class LibrePodsService: Service() {
     // Ear states last acted on per device, from the live connection only (reset on disconnect).
     private val lastEarState = mutableMapOf<MacAddress, Set<DeviceComponentState>>()
 
+    /**
+     * AirPods whose sound this phone switched off itself because both buds came out. Only these
+     * get their sound back here when a bud goes in again: AirPods whose sound is with another
+     * device stay there (hand-off decides when they move, not an ear).
+     */
+    private val audioOffForEars = java.util.Collections.synchronizedSet(mutableSetOf<MacAddress>())
+
+    /** Android is sending sound to these AirPods now: this phone has them, not just a link to them. */
+    private fun soundHere(device: Device<*, *, *>): Boolean = runCatching {
+        getSystemService(AudioManager::class.java).getDevices(AudioManager.GET_DEVICES_OUTPUTS).any {
+            (it.type == android.media.AudioDeviceInfo.TYPE_BLUETOOTH_A2DP || it.type == android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO) &&
+                it.address.equals(device.macAddress.value, ignoreCase = true)
+        }
+    }.getOrDefault(false)
+
     // Hands the AirPods' keys to the scanner. They arrive over the control link the first time the
     // AirPods connect; the scanner used to get them only when the service started, so after a
     // fresh setup it couldn't read the AirPods' broadcasts (no lid, no case card) until a restart.
@@ -866,7 +881,7 @@ class LibrePodsService: Service() {
         override fun bringOver(device: AppleDevice, resume: Boolean, done: (Boolean) -> Unit) = this@LibrePodsService.bringOver(device, resume, done)
 
         override fun letGo(device: AppleDevice) {
-            Log.i(TAG, "letting ${device.macAddress.toRedactedString()} go to another device")
+            phoneHandoff?.log("letting them go to another device")
             device.disconnectAudio()
             device.disconnect()
         }
@@ -885,7 +900,7 @@ class LibrePodsService: Service() {
         val arrived = java.util.concurrent.atomic.AtomicBoolean(false)
         fun came(how: String) {
             if (!arrived.compareAndSet(false, true)) return
-            Log.i(TAG, "took ${device.macAddress.toRedactedString()} in ${SystemClock.elapsedRealtime() - started} ms ($how)")
+            phoneHandoff?.log("took them in ${SystemClock.elapsedRealtime() - started} ms ($how)")
             done(true)
             if (resume) MediaController.sendPlay(force = true)
         }
@@ -1141,6 +1156,7 @@ class LibrePodsService: Service() {
             TAG,
             "Device connected: ${device.macAddress.toRedactedString()} (${device.javaClass.simpleName})"
         )
+        if (device is AppleDevice) phoneHandoff?.log("link to the AirPods is up (${if (soundHere(device)) "with" else "without"} sound here)")
 
         _devices.update { it + (device.macAddress to device) }
     }
@@ -1349,7 +1365,9 @@ class LibrePodsService: Service() {
 
     private fun onDeviceDisconnected(mac: MacAddress) {
         Log.i(TAG, "Device disconnected: $mac")
+        audioOffForEars.remove(mac)
         val device = devices.value[mac]?: return
+        if (device is AppleDevice) phoneHandoff?.log("link to the AirPods ended")
         device.disconnect()
         updateDeviceNotification(device = device)
     }
@@ -1401,7 +1419,9 @@ class LibrePodsService: Service() {
                         onDeviceDisconnected(MacAddress(bluetoothDevice.address))
                     }
 
-                    BluetoothDevice.ACTION_UUID -> onDeviceConnected(bluetoothDevice)
+                    // Android has learnt the device's services. That isn't a link: connecting on it
+                    // pulled AirPods away from the device they were with.
+                    BluetoothDevice.ACTION_UUID -> if (isAclConnected(bluetoothDevice)) onDeviceConnected(bluetoothDevice)
 
                     BluetoothDevice.ACTION_ACL_DISCONNECT_REQUESTED ->
                         Log.i(TAG, "disconnect requested for ${bluetoothDevice.address.redactMac()}")
@@ -1573,6 +1593,8 @@ class LibrePodsService: Service() {
                     serviceCoroutineScope.launch {
                         // Let the connection's setup packets go first.
                         delay(2.seconds)
+                        // Gone again meanwhile (taken by another device): nothing here to set up.
+                        if (device.connectionState.value != ConnectionState.CONNECTED) return@launch
                         applyStemPressForwarding(device)
 
                         // If the AirPods' ear report didn't differ from what their broadcasts said,
@@ -1755,7 +1777,7 @@ class LibrePodsService: Service() {
                         if (busy != null) {
                             Log.i(TAG, "a bud left the case of ${device.macAddress.toRedactedString()}, not connecting: connected to another device ($busy)")
                         } else {
-                            Log.i(TAG, "a bud left the case of ${device.macAddress.toRedactedString()}, connecting")
+                            phoneHandoff?.log("a bud left the case, and they aren't with another device: connecting")
                             device.connect()
                         }
                     }
@@ -2503,6 +2525,16 @@ class LibrePodsService: Service() {
             islandWindow.close()
         }
 
+        // Play, pause and the sound itself are this phone's business only while the sound is here,
+        // or when this phone switched it off itself because the buds came out. Otherwise the
+        // AirPods are another device's (this phone may only have a link to them), and a bud going
+        // in, or a report after reconnecting that looks like one, moved them away from it.
+        val switchedOffHere = old == EarPresence.NONE && audioOffForEars.remove(device.macAddress)
+        if (!switchedOffHere && !soundHere(device)) {
+            if (old == EarPresence.NONE) phoneHandoff?.log("ears: a bud is in, but the sound is with another device; leaving it there")
+            return
+        }
+
         var justEnabledA2dp = false
 
         when {
@@ -2511,6 +2543,7 @@ class LibrePodsService: Service() {
                     TAG,
                     "User put in at least one component, enabling audio for device ${device.macAddress.toRedactedString()}"
                 )
+                phoneHandoff?.log("ears: a bud went back in; turning this phone's sound to them on again")
                 device.enableAudio()
                 device.connectA2dp()
                 justEnabledA2dp = true
@@ -2536,6 +2569,8 @@ class LibrePodsService: Service() {
                         TAG,
                         "Disconnecting audio for device ${device.macAddress.toRedactedString()} because user took out all components and disconnectWhenNotWearing is true"
                     )
+                    phoneHandoff?.log("ears: both buds are out; switching this phone's sound to them off")
+                    audioOffForEars.add(device.macAddress)
                     device.disableAudio()
                     device.disconnectAudio()
                 }

@@ -128,7 +128,8 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
     /** The member that says it holds the earbuds right now, and what it says; null if nobody does. */
     @Synchronized
     fun holding(now: Long): Pair<String, Beacon.State>? =
-        said.entries.filter { it.value.state != Beacon.State.TAKING && now - it.value.at <= HEARD_FOR }.maxByOrNull { it.value.at }?.let { it.key to it.value.state }
+        said.entries.filter { it.value.state != Beacon.State.TAKING && now - it.value.at <= HEARD_FOR }
+            .maxWithOrNull(compareBy<Map.Entry<String, Said>>({ rank(it.value.state) }, { it.value.at }))?.let { it.key to it.value.state }
 
     /** The person asked for the earbuds here, now. */
     @Synchronized
@@ -196,7 +197,7 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
             yieldedAt = now
             if (seen.playing) hands.pause()
             releasingUntil = now + RELEASING_FOR
-            hands.note("giving way to a device that is taking them")
+            hands.note("giving way to a device that is taking them; ${situation(now)}")
             hands.release()
         }
 
@@ -244,7 +245,7 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
                 if (!seen.here && fresh && seen.worn && armed && !explained && now - playingSince > 500) {
                     explained = true
                     last = decision.why.name
-                    hands.note("leaving them: ${decision.why}")
+                    hands.note("leaving them: ${decision.why}; ${situation(now)}")
                 }
             }
         }
@@ -261,7 +262,9 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
             here = false,
             worn = seen.worn,
             host = host(earbudsSay, holder, someoneTaking, now),
-            hostAway = holder?.state == Beacon.State.AWAY && now - holder.at <= AWAY_HEARD_FOR,
+            // Free only if everyone who says they have them says nobody is using them.
+            hostAway = holder?.state == Beacon.State.AWAY && now - holder.at <= AWAY_HEARD_FOR &&
+                said.values.none { it.state != Beacon.State.AWAY && it.state != Beacon.State.TAKING },
             soundHere = seen.playing && armed,
             soundFor = now - since,
             startedByPerson = touchedAt - since > -Handoff.STARTED_WITHIN,
@@ -285,8 +288,21 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
         else -> earbudsSay
     }
 
-    /** The member that says it holds the earbuds, if one does. */
-    private fun holder(now: Long): Said? = said.values.filter { it.state != Beacon.State.TAKING }.maxByOrNull { it.at }
+    /**
+     * The member that says it holds the earbuds, if one does. More than one can say so: AirPods
+     * stay linked to every Mac on the same Apple account, and a Mac that is linked but not playing
+     * them says "away" while the one playing them says "busy". The busiest word counts, so a Mac
+     * that only has a link can't make the earbuds look free.
+     */
+    private fun holder(now: Long): Said? =
+        said.values.filter { it.state != Beacon.State.TAKING }.maxWithOrNull(compareBy<Said>({ rank(it.state) }, { it.at }))
+
+    private fun rank(state: Beacon.State): Int = when (state) {
+        Beacon.State.BUSY -> 3
+        Beacon.State.IDLE -> 2
+        Beacon.State.AWAY -> 1
+        Beacon.State.TAKING -> 0
+    }
 
     private fun startTake(now: Long, interrupting: Boolean, why: String) {
         armed = false
@@ -298,13 +314,30 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
             say(Beacon.State.TAKING)
         }
         last = "Connecting"
-        hands.note("taking them: $why")
+        hands.note("taking them: $why${if (interrupting) ", interrupting" else ""}; ${situation(now)}")
         hands.take()
+    }
+
+    /** What the engine sees right now, in one line, for its notes. Member ids are cut short. */
+    private fun situation(now: Long): String {
+        val seen = was ?: return "nothing seen yet"
+        val others = said.entries.joinToString(", ") { (id, s) -> "${id.take(6)} (${s.kind}) says ${s.state} since ${(now - s.since) / 1000} s" }.ifEmpty { "no member says anything" }
+        return listOf(
+            if (seen.here) "here" else "not here",
+            seen.heardEarbudsAgo?.let { "earbuds heard ${it / 1000} s ago" } ?: "earbuds not heard",
+            if (seen.worn) "worn" else "not worn",
+            "earbuds say host %02x".format(seen.hostState),
+            if (seen.playing) "sound here for ${(now - playingSince) / 1000.0} s" else "silent here",
+            "touched ${seen.sinceTouched / 1000} s ago",
+            if (seen.callHere) "call here" else null,
+            others,
+        ).filterNotNull().joinToString(", ")
     }
 
     /** The earbuds left this device. If it wasn't this device's doing, don't let its sound burst out of the speakers. */
     private fun lost(seen: Seen, now: Long) {
         leftAt = now
+        hands.note("they left this device${if (now < releasingUntil) " (let go)" else ""}; ${situation(now)}")
         if (overrule.lost(now, seen.playing)) hands.note("taken straight back: not taking from a playing device for a while")
         if (now < releasingUntil) return
         armed = false

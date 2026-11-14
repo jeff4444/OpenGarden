@@ -45,6 +45,7 @@ import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
 import dev.opengarden.core.ClipboardSync
 import dev.opengarden.core.DeviceKind
+import dev.opengarden.core.HandoffLog
 import dev.opengarden.core.Member
 import dev.opengarden.core.PictureShare
 import dev.opengarden.core.Qr
@@ -105,7 +106,7 @@ fun desktopApp(host: Host, args: Array<String>) {
         var airPods by remember { mutableStateOf<DesktopHandoff.Status?>(null) }
         var choices by remember { mutableStateOf(listOf(settings.handoff, settings.takeFromBusy, settings.follow)) }
         val handoff = remember {
-            radio?.let { DesktopHandoff(it, member, settings, desktop.kind, describe = desktop.kind == DeviceKind.PC) }?.also { h -> h.onChange = { airPods = h.status } }
+            radio?.let { DesktopHandoff(it, member, settings, desktop.kind, describe = desktop.kind == DeviceKind.PC, log = HandoffLog(java.io.File(platform.folder, "handoff.log"))) }?.also { h -> h.onChange = { airPods = h.status } }
         }
         val clipboard = remember {
             native?.let { DesktopClipboard(it, member, platform.folder) }?.also { board ->

@@ -262,4 +262,36 @@ class HandoffEngineTest {
         pass(300)
         assertEquals(3, did.count { it == "take" })
     }
+
+    @Test
+    fun `a Mac that only has a link to them can't make them look free while another device plays them`() = with(Device(DeviceKind.PHONE)) {
+        // AirPods stay linked to every Mac on the account: the one playing says busy, the other away.
+        host = PLAYING
+        val busyMac = { engine.heard("mac playing", DeviceKind.MAC, Beacon.State.BUSY, now) }
+        val linkedMac = { engine.heard("mac linked", DeviceKind.MAC, Beacon.State.AWAY, now) }
+        pass(3_000, during = { busyMac(); linkedMac() })
+        // This phone is being used, with nothing playing: following would take them. It mustn't.
+        touch()
+        pass(30_000, during = { busyMac(); linkedMac(); touch() })
+        assertFalse(took())
+        assertEquals("mac playing" to Beacon.State.BUSY, engine.holding(now))
+    }
+
+    @Test
+    fun `nor while another device that has them is in use`() = with(Device(DeviceKind.PHONE)) {
+        host = IDLE
+        pass(3_000, during = { engine.heard("mac in use", DeviceKind.MAC, Beacon.State.IDLE, now); engine.heard("mac linked", DeviceKind.MAC, Beacon.State.AWAY, now) })
+        touch()
+        pass(30_000, during = { engine.heard("mac in use", DeviceKind.MAC, Beacon.State.IDLE, now); engine.heard("mac linked", DeviceKind.MAC, Beacon.State.AWAY, now); touch() })
+        assertFalse(took())
+    }
+
+    @Test
+    fun `when everyone that has them says nobody is using them, they follow the device in use`() = with(Device(DeviceKind.PHONE)) {
+        host = IDLE
+        pass(3_000, during = { engine.heard("mac a", DeviceKind.MAC, Beacon.State.AWAY, now); engine.heard("mac b", DeviceKind.MAC, Beacon.State.AWAY, now) })
+        touch()
+        pass(1_000, during = { engine.heard("mac a", DeviceKind.MAC, Beacon.State.AWAY, now); engine.heard("mac b", DeviceKind.MAC, Beacon.State.AWAY, now); touch() })
+        assertTrue(took())
+    }
 }

@@ -110,3 +110,16 @@ ClipBridge (`~/Documents/projects/clipbridge`) and the hand-off work in the Libr
   Pixel 6a, and the Mac said "Shared with Pixel 6a" all the while: the phone had been updated in
   place, so it was never shown the one-time clipboard step, and nothing said it was still to do.
   A member now says whether it shares, and the screens say who doesn't.
+- **A phone grabbed the AirPods' sound whenever its link to them came back.** LibrePods' ear
+  detection turns the sound on and presses play when a bud goes in. After any reconnect (and two
+  seconds after connecting, even if the link had dropped again) the first ear report looked like a
+  bud going in, so a phone took the AirPods from a Mac playing music, the Mac took them back, and
+  round it went every few seconds. Ear detection now only touches this phone's own sound, or sound
+  it switched off itself when the buds came out; an SDP answer is no longer taken for a connection.
+- **AirPods stay linked to every Mac on the same Apple account.** The Mac that isn't playing them
+  still sees them connected and said "away", and a phone that heard it last took the AirPods as
+  free. The busiest word now wins. Each Mac still counts a link as "here"; telling the Mac that has
+  their sound from one that is only linked is left for the hand-off work.
+- **Taking two screens off at once left the phone's window blank** (the screen switcher slides one
+  at a time). After a scan the phone goes back one screen.
+- **The scanner took the app down when there was no camera to be had.**

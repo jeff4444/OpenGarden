@@ -60,7 +60,22 @@ fun CodeCamera(modifier: Modifier, onCode: (String) -> Unit) {
     val main = remember { ContextCompat.getMainExecutor(context) }
 
     DisposableEffect(Unit) {
+        // Debug builds only: a code can be handed to the camera from a computer, as if it had seen
+        // it, to test what follows a scan without pointing a phone at a screen. Only senders holding
+        // DUMP may (adb's shell has it; apps can't get it):
+        //   adb shell am broadcast -a dev.opengarden.DEBUG_CODE --es code '<the code>' -p <app id>
+        val handed = object : android.content.BroadcastReceiver() {
+            override fun onReceive(context: android.content.Context, intent: android.content.Intent) {
+                intent.getStringExtra("code")?.let { report(it) }
+            }
+        }
+        if (me.kavishdevar.librepods.BuildConfig.DEBUG) {
+            ContextCompat.registerReceiver(
+                context, handed, android.content.IntentFilter(DEBUG_CODE), android.Manifest.permission.DUMP, null, ContextCompat.RECEIVER_EXPORTED,
+            )
+        }
         onDispose {
+            if (me.kavishdevar.librepods.BuildConfig.DEBUG) runCatching { context.unregisterReceiver(handed) }
             runCatching { ProcessCameraProvider.getInstance(context).get().unbindAll() }
             reading.shutdown()
         }
@@ -76,7 +91,9 @@ fun CodeCamera(modifier: Modifier, onCode: (String) -> Unit) {
             }
             val pending = ProcessCameraProvider.getInstance(viewContext)
             pending.addListener({
-                val provider = pending.get()
+                // No camera to be had (none at all, or another app holding it): the box stays dark
+                // and says what to do; it mustn't take the app down.
+                val provider = runCatching { pending.get() }.getOrNull() ?: return@addListener
                 val preview = Preview.Builder().build().also { it.surfaceProvider = view.surfaceProvider }
                 val analysis = ImageAnalysis.Builder()
                     .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
@@ -121,3 +138,5 @@ private fun read(image: ImageProxy, reader: MultiFormatReader): String? {
         reader.reset()
     }
 }
+
+private const val DEBUG_CODE = "dev.opengarden.DEBUG_CODE"

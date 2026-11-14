@@ -45,7 +45,14 @@ working with each other as before.
 - On a phone with AirPods connected, spatial audio: the AirPods' page, "System-wide spatial
   audio". It needs the same one-time step as the clipboard, and nothing else installed.
 
-If something is off, `adb shell am broadcast -a me.kavishdevar.librepods.DEBUG_HANDOFF -p dev.opengarden.dev`
-writes what hand-off sees and last decided to the phone's log (`adb logcat -s LibrePodsService`),
-and `adb shell cat /data/local/tmp/opengarden/daemon.log` is the helper's own log (kinds and
+If something is off, every device keeps what hand-off did, and why, in a small file (device ids cut
+short, nothing private):
+
+- a phone: `adb shell run-as dev.opengarden.dev cat no_backup/handoff.log`, or
+  `adb shell am broadcast -a me.kavishdevar.librepods.DEBUG_HANDOFF -p dev.opengarden.dev`, which
+  writes what hand-off sees now and the log's last lines to `adb logcat -s LibrePodsService`;
+- a Mac: `~/Library/Application Support/OpenGarden/handoff.log`;
+- a PC: `%LOCALAPPDATA%\OpenGarden\handoff.log` (from a Windows build made after this was written).
+
+`adb shell cat /data/local/tmp/opengarden/daemon.log` is the phone helper's own log (kinds and
 sizes only, never what was copied).

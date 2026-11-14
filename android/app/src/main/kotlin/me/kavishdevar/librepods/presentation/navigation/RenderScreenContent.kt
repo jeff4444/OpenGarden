@@ -163,7 +163,9 @@ fun RenderScreenContent(
         )
 
         Screen.MacScan -> MacScanRoute(
-            onDone = { backStack.removeAll { it == Screen.MacScan || it == Screen.AddDevice } },
+            // Back to "Add a device", which says who just joined. (Taking both screens off at once
+            // left the window blank: the screen switcher only slides one screen away at a time.)
+            onDone = { backStack.remove(screen) },
             onBack = { backStack.remove(screen) },
         )
 

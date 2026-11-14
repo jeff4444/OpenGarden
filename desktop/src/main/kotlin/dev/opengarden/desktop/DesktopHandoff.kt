@@ -23,6 +23,7 @@ import dev.opengarden.core.DeviceKind
 import dev.opengarden.core.Handoff
 import dev.opengarden.core.HandoffChannel
 import dev.opengarden.core.HandoffEngine
+import dev.opengarden.core.HandoffLog
 import dev.opengarden.core.Member
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.add
@@ -47,6 +48,8 @@ class DesktopHandoff(
     private val settings: Settings,
     kind: DeviceKind,
     private val describe: Boolean = false,
+    /** Where what hand-off did, and why, is kept (the garden's folder, "handoff.log"). */
+    private val log: HandoffLog? = null,
 ) {
 
     /** What the garden window shows about the AirPods this computer knows. */
@@ -72,7 +75,10 @@ class DesktopHandoff(
             channel.say(earbuds, state)
             native.tell("beacon.say") { state?.let { member.beacon(earbuds, it) }?.let { put("uuid", it.toString()) } }
         }
-        override fun note(text: String) { println("hand-off: $text") }
+        override fun note(text: String) {
+            println("hand-off: $text")
+            log?.write(text)
+        }
     }
 
     val engine: HandoffEngine = HandoffEngine(kind, hands, wanted())

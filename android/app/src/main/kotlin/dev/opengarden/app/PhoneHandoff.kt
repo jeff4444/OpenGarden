@@ -135,9 +135,7 @@ class PhoneHandoff(private val context: Context, private val garden: GardenHost,
                 beacon(state?.let { garden.member.beacon(address, it) }, slow = state == Beacon.State.AWAY)
             }
 
-            override fun note(text: String) {
-                Log.i(TAG, text)
-            }
+            override fun note(text: String) = log(text)
         }
 
         val engine: HandoffEngine = HandoffEngine(DeviceKind.PHONE, hands, wanted())
@@ -178,6 +176,15 @@ class PhoneHandoff(private val context: Context, private val garden: GardenHost,
     }
 
     private val pairs = HashMap<String, Pair>()
+
+    /** What hand-off did and why, kept on the phone: adb shell run-as <app id> cat no_backup/handoff.log */
+    private val file = dev.opengarden.core.HandoffLog(java.io.File(context.noBackupFilesDir, "handoff.log"))
+
+    /** Writes [text] to the log and the hand-off log file. The earbuds service says here what it does with the AirPods' sound, too. */
+    fun log(text: String) {
+        Log.i(TAG, text)
+        file.write(text)
+    }
 
     private val channel: HandoffChannel = HandoffChannel(garden.member) { from, kind, about, state ->
         synchronized(pairs) { pairs[about] }?.engine?.heard(from, kind, state, System.currentTimeMillis())
@@ -315,8 +322,8 @@ class PhoneHandoff(private val context: Context, private val garden: GardenHost,
         }.onFailure { Log.w(TAG, "couldn't listen for beacons", it) }
     }
 
-    /** A line about each pair for a debugging command: what it sees, says and last decided. Nothing private. */
-    fun report(): String = synchronized(pairs) { pairs.values.toList() }.joinToString("\n") { pair ->
+    /** A line about each pair for a debugging command: what it sees, says and last decided, then the log's last lines. Nothing private. */
+    fun report(): String = synchronized(pairs) { pairs.values.toList() }.joinToString("\n", postfix = "\n" + file.tail(12).joinToString("\n")) { pair ->
         val holder = pair.engine.holding(System.currentTimeMillis())
         val seen = pair.seen
         val sees = if (seen == null) "not looked yet" else listOf(

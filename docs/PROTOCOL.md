@@ -163,6 +163,12 @@ about to take them from one that is playing, and absent for "nothing to say any 
 member repeats what it is saying once a second; one not heard for three seconds is taken to
 have stopped. The same four words go out as beacons (below) for devices with no link.
 
+More than one member can say it has the earbuds at once: AirPods stay linked to every Mac on
+the same Apple account, and a Mac that is only linked says AWAY while the one playing them says
+BUSY. A listener goes by the busiest word it hears (BUSY over IDLE over AWAY), and takes the
+earbuds as free, to follow the device in use, only when every member that says it has them
+says AWAY.
+
 ## Pictures of devices (channel 5)
 
 A Mac knows what it looks like (macOS has a picture of every model); a phone doesn't know what a
