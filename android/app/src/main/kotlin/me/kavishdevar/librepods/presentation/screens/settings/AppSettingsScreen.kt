@@ -117,7 +117,10 @@ fun AppSettingsScreen(
 
             Spacer(modifier = Modifier.height(20.dp))
 
-            if (state.state.hasConnectedToAACP) {
+            // The same page on every phone. (LibrePods showed most of it only once AirPods had
+            // connected to the phone; OpenGarden is used without earbuds too, and a phone whose
+            // earbuds hadn't connected yet looked like a different app.)
+            run {
                 StyledListItem(
                     contentText = stringResource(R.string.appearance),
                     onClick = navigateToAppAppearanceScreen
@@ -155,7 +158,7 @@ fun AppSettingsScreen(
                 onClick = navigateToAppAccessibilityScreen
             )
 
-            if (state.state.hasConnectedToAACP) {
+            run {
                 Spacer(modifier = Modifier.height(16.dp))
 
                 StyledListItem(
