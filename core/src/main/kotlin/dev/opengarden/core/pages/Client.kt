@@ -121,17 +121,18 @@ internal class Client(
         val id = ids.getAndIncrement()
         val waiting = Pending(device, timeoutMs, onAnswer)
         pending[id] = waiting
-        if (!link.send(device, Wire.ASK, Wire.header("id" to id, "op" to op, "a" to args))) {
-            pending.remove(id)
+        link.post(device, Wire.ASK, Wire.header("id" to id, "op" to op, "a" to args)).thenAccept { sent ->
+            if (sent || pending.remove(id) == null) return@thenAccept
             // Linked, yet the garden won't carry pages to it: an older app, which hasn't proven who it is.
-            return failed(if (link.linked(device)) ServiceError(ServiceError.Code.NOT_OFFERED, "${link.name(device)} needs a newer OpenGarden for its page to show here.") else away(device))
+            val why = if (link.linked(device)) ServiceError(ServiceError.Code.NOT_OFFERED, "${link.name(device)} needs a newer OpenGarden for its page to show here.") else away(device)
+            answers.execute { waiting.future.completeExceptionally(why) }
         }
         // Nothing ticks while nothing is asked: each ask has a timer of its own, until it is answered.
         val timeout = if (timeoutMs > 0) timer.schedule({ runCatching { expire(id) } }, timeoutMs, TimeUnit.MILLISECONDS) else null
         // A page that stops waiting (it scrolled away) stops the work there too.
         waiting.future.whenComplete { _, error ->
             timeout?.cancel(false)
-            if (error is CancellationException && pending.remove(id) != null) link.send(device, Wire.CANCEL, Wire.header("id" to id))
+            if (error is CancellationException && pending.remove(id) != null) link.post(device, Wire.CANCEL, Wire.header("id" to id))
         }
         return waiting.future
     }
@@ -200,7 +201,7 @@ internal class Client(
             return
         }
         if (pending.remove(id) == null) return
-        link.send(waiting.device, Wire.CANCEL, Wire.header("id" to id))
+        link.post(waiting.device, Wire.CANCEL, Wire.header("id" to id))
         waiting.future.completeExceptionally(ServiceError(ServiceError.Code.BUSY, "${link.name(waiting.device)} didn't answer. Try again in a moment."))
     }
 
@@ -389,10 +390,10 @@ internal class Client(
 
     override fun watch(device: String, category: Category): Closeable {
         val count = watching.computeIfAbsent(device to category) { AtomicInteger() }
-        if (count.incrementAndGet() == 1) link.send(device, Wire.WATCH, Wire.header("c" to category.wire))
+        if (count.incrementAndGet() == 1) link.post(device, Wire.WATCH, Wire.header("c" to category.wire))
         val closed = AtomicBoolean(false)
         return Closeable {
-            if (closed.compareAndSet(false, true) && count.decrementAndGet() == 0) link.send(device, Wire.UNWATCH, Wire.header("c" to category.wire))
+            if (closed.compareAndSet(false, true) && count.decrementAndGet() == 0) link.post(device, Wire.UNWATCH, Wire.header("c" to category.wire))
         }
     }
 
@@ -614,7 +615,7 @@ internal class Client(
         }
         val stop = { why: Stopped.Why ->
             if (!asked.isDone) asked.cancel(true)
-            link.send(device, Wire.CANCEL, Wire.header("s" to s, "keep" to (if (why == Stopped.Why.PAUSED) true else null)))
+            link.post(device, Wire.CANCEL, Wire.header("s" to s, "keep" to (if (why == Stopped.Why.PAUSED) true else null)))
             flow.get()?.halt(why) ?: done.completeExceptionally(Stopped(why))
             Unit
         }

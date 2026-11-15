@@ -40,6 +40,16 @@ internal class Link(private val member: Member) {
     fun send(to: String, kind: Int, header: JsonObject, content: ByteArray = NOTHING, from: Int = 0, length: Int = content.size - from): Boolean =
         runCatching { member.send(to, DeviceServices.CHANNEL, Wire.encode(kind, header, content, from, length)) }.getOrDefault(false)
 
+    /**
+     * Writes to the network on a thread of its own, in the order asked, and says how it went. For
+     * whatever a screen starts: its thread may not write to the network (Android forbids it, and a
+     * slow link would stall the screen everywhere else).
+     */
+    private val outbox = java.util.concurrent.Executors.newSingleThreadExecutor { Thread(it, "pages-out").apply { isDaemon = true } }
+
+    fun post(to: String, kind: Int, header: JsonObject): java.util.concurrent.CompletableFuture<Boolean> =
+        java.util.concurrent.CompletableFuture.supplyAsync({ send(to, kind, header) }, outbox)
+
     fun linked(to: String): Boolean = to in here
 
     /** What the person calls [device]: "Pixel 10 Pro". */

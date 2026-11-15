@@ -417,7 +417,7 @@ internal class Engine(
     private fun stopper(run: Run, device: String, flow: Outflow) {
         run.stop = { why ->
             flow.halt(why)
-            link.send(device, Wire.CANCEL, Wire.header("s" to flow.s, "keep" to (if (why == Stopped.Why.PAUSED) true else null)))
+            link.post(device, Wire.CANCEL, Wire.header("s" to flow.s, "keep" to (if (why == Stopped.Why.PAUSED) true else null)))
         }
         run.stopped?.let { run.stop?.invoke(it) }
     }
