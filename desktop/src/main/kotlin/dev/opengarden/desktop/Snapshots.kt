@@ -85,9 +85,13 @@ fun main(args: Array<String>) {
         // Twice: pictures and fonts load on the first pass.
         scene.render()
         // A device's page asks for its lists and thumbnails as it draws, and decodes them on
-        // other threads: a few frames, a moment apart, let them all arrive.
-        for (frame in 1..14) {
-            Thread.sleep(20)
+        // other threads: frames, a moment apart, until a few in a row change nothing.
+        var frame = 0L
+        var still = 0
+        while (frame < 80 && still < 4) {
+            Thread.sleep(15)
+            frame++
+            if (scene.hasInvalidations()) still = 0 else still++
             scene.render(frame * 16_000_000L)
         }
         // With the pointer resting somewhere, to see what being pointed at looks like.
@@ -95,7 +99,7 @@ fun main(args: Array<String>) {
             // As a window does it: the pointer comes in, then moves to where it rests.
             scene.sendPointerEvent(PointerEventType.Enter, pointer * scale)
             scene.sendPointerEvent(PointerEventType.Move, pointer * scale)
-            for (frame in 15..46) scene.render(frame * 16_000_000L)
+            for (more in 1..32) scene.render((frame + more) * 16_000_000L)
         }
         val picture = scene.render(1_000_000_000L)
         return picture.encodeToData(EncodedImageFormat.PNG)!!.bytes.also { scene.close() }

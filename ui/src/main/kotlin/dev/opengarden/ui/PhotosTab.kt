@@ -169,7 +169,7 @@ private fun Grid(model: DevicePageModel, nav: PageNavigation, list: Paged<Photo>
             flush()
         }
         LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(gap)) {
-            items(lines.size) { index ->
+            items(lines.size) { index -> Column {
                 when (val line = lines[index]) {
                     is GridLine.Day -> GroupHead(line.words, Modifier.padding(top = if (index == 0) 0.dp else 10.dp, bottom = 2.dp, start = if (compact) 6.dp else 0.dp))
                     is GridLine.Pictures -> Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
@@ -177,12 +177,20 @@ private fun Grid(model: DevicePageModel, nav: PageNavigation, list: Paged<Photo>
                         repeat(across - line.photos.size) { Spacer(Modifier.weight(1f)) }
                     }
                 }
-                if (index == lines.lastIndex && list.hasMore) LaunchedEffect(list.items.size) { list.loadMore() }
-            }
-            val more = list.more
-            if (more is Load.Failed) item {
-                Say(if (more.away) "Older photos show when ${model.name} is back." else more.words, look.type.small, Modifier.padding(start = 2.dp, top = 2.dp), color = look.colors.quiet)
-            }
+                if (index == lines.lastIndex) {
+                    if (list.hasMore) LaunchedEffect(list.items.size) { list.loadMore() }
+                    // Under the last row: why there are no more yet.
+                    val more = list.more
+                    if (more is Load.Failed) {
+                        Say(
+                            if (more.away) "Older photos show when ${model.name} is back." else more.words,
+                            look.type.small,
+                            Modifier.padding(start = 2.dp, top = 8.dp),
+                            color = look.colors.quiet,
+                        )
+                    }
+                }
+            } }
             if (nav.selecting) item { Spacer(Modifier.height(84.dp)) }
         }
     }
