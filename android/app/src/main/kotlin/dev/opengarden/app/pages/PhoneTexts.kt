@@ -26,6 +26,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.database.ContentObserver
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
@@ -292,6 +293,28 @@ class PhoneTexts(private val phone: PhoneSources) : MessagesSource {
         val stream = ParcelFileDescriptor.AutoCloseInputStream(file)
         if (offset > 0) stream.channel.position(offset)
         return phone.locks.holding(stream)
+    }
+
+    /**
+     * A picture sent in an MMS, made small here so only that crosses Wi-Fi. Null for anything
+     * else. (Core's MessagesSource gains this with a default; the merge adds `override`.)
+     */
+    fun attachmentThumbnail(id: String, size: Int): ByteArray? {
+        phone.need(this)
+        val number = id.removePrefix("p").toLongOrNull() ?: return null
+        val uri = Uri.parse("content://mms/part/$number")
+        val mime = resolver.query(uri, arrayOf("ct"), null, null, null)?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
+        if (mime?.startsWith("image/") != true) return null
+        return phone.thumbnail {
+            runCatching {
+                // Decoded at about the size asked for, never in full.
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+                var sample = 1
+                while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= size) sample *= 2
+                resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = sample }) }
+            }.getOrNull()?.fit(size)?.jpeg()
+        }
     }
 
     override fun markRead(conversation: String) {

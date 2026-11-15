@@ -118,6 +118,11 @@ class PagesProbe : BroadcastReceiver() {
                 val (ready, needs) = source.readiness()
                 say("catalogue: ${category.name.lowercase()} $ready needs=${needs ?: "-"} abilities=${source.abilities().sorted()}")
             }
+            "garden" -> {
+                // Counts only: whether the phone is still in its garden, and with what.
+                val state = (context.applicationContext as LibrePodsApplication).garden.state.value
+                say("garden: inGarden=${state.inGarden} devices=${state.devices.size} kinds=${state.devices.groupingBy { it.kind }.eachCount()} linked=${state.linked.size} self=${state.selfId.isNotEmpty()}")
+            }
             "tap" -> {
                 pages.tap = Tap()
                 say("tap: listening to changes")
@@ -214,6 +219,7 @@ class PagesProbe : BroadcastReceiver() {
             }
             "markread" -> pages.messages.markRead(a!!)
             "attachment" -> stream(pages.messages.attachment(a!!, b?.toLong() ?: 0))
+            "athumb" -> image("attachment.jpg", pages.messages.attachmentThumbnail(a!!, b?.toInt() ?: 256))
             "rcs" -> say("rcs: ${pages.messages.rcs()}")
 
             "rawmms" -> {
