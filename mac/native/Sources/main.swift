@@ -81,6 +81,15 @@ Bridge.on("hello") { _, answer in
 Pasteboard.register()
 Bonjour.register()
 Earbuds.register()
+// What this Mac shows on its device page in the rest of the garden.
+Facts.register()
+Thumbnails.register()
+PhotoLibrary.register()
+AddressBook.register()
+Database.register()
+Watch.register()
+MessagesApp.register()
+SystemSettings.register()
 
 Bridge.listen()
 // Frameworks such as the pasteboard and Bluetooth deliver on the main run loop.

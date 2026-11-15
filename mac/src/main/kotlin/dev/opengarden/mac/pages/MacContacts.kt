@@ -1,0 +1,159 @@
+/*
+    OpenGarden: one garden for your Android phones, Macs and earbuds.
+    Copyright (C) 2026 OpenGarden contributors
+
+    This program is free software: you can redistribute it and/or modify
+    it under the terms of the GNU General Public License as published by
+    the Free Software Foundation, either version 3 of the License, or
+    any later version.
+
+    This program is distributed in the hope that it will be useful,
+    but WITHOUT ANY WARRANTY; without even the implied warranty of
+    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+    GNU General Public License for more details.
+
+    You should have received a copy of the GNU General Public License
+    along with this program.  If not, see <https://www.gnu.org/licenses/>.
+*/
+
+package dev.opengarden.mac.pages
+
+import dev.opengarden.core.pages.Contact
+import dev.opengarden.core.pages.ContactsSource
+import dev.opengarden.core.pages.Labeled
+import dev.opengarden.core.pages.Page
+import dev.opengarden.core.pages.Readiness
+import dev.opengarden.core.pages.ServiceError
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.put
+import kotlin.concurrent.thread
+
+/**
+ * The Contacts app's people, read only, in the order the person sorts them there. The whole list
+ * is read once and kept until Contacts says something changed; pages and searches are cut from it.
+ * It also gives the Messages tab its names, so a conversation says "Sam", not a number.
+ */
+class MacContacts(private val layer: Layer, private val pages: MacPages) : ContactsSource {
+    @Volatile private var kept: List<Contact>? = null
+    @Volatile private var names: Map<String, String>? = null
+
+    init {
+        layer.on("contacts.changed") {
+            kept = null
+            names = null
+        }
+        thread(name = "pages-contacts", isDaemon = true) { if (status() == "allowed") layer.ask("contacts.watch") }
+    }
+
+    private fun status(): String = layer.ask("contacts.status", 3)?.str("status") ?: "unknown"
+
+    override fun readiness(): Pair<Readiness, String?> = when (status()) {
+        "allowed" -> Readiness.READY to null
+        "denied", "restricted" -> Readiness.NEEDS_PERMISSION to pages.words.allowIn("Contacts", "Contacts")
+        else -> Readiness.NEEDS_PERMISSION to pages.words.needs("Contacts")
+    }
+
+    /** macOS's own question the first time; after a no, Contacts in System Settings. */
+    internal fun ask() {
+        when (status()) {
+            "allowed" -> pages.changes.catalogueChanged()
+            "unasked" -> {
+                layer.ask("contacts.ask", 600)
+                if (status() == "allowed") layer.ask("contacts.watch")
+                pages.changes.catalogueChanged()
+            }
+            else -> {
+                pages.openSettings("Privacy_Contacts")
+                pages.watchUntilReady(this)
+            }
+        }
+    }
+
+    override fun list(query: String?, cursor: String?, limit: Int): Page<Contact> {
+        val wanted = query?.trim().orEmpty()
+        val all = everyone().let { people -> if (wanted.isEmpty()) people else people.filter { matches(it, wanted) } }
+        val from = cursor?.toIntOrNull()?.coerceIn(0, all.size) ?: 0
+        val take = limit.coerceIn(1, 500)
+        return Page(all.subList(from, minOf(all.size, from + take)), (from + take).takeIf { it < all.size }?.toString(), all.size)
+    }
+
+    override fun photo(id: String, size: Int): ByteArray? {
+        val answer = layer.ask("contacts.photo", 15) {
+            put("id", id)
+            put("size", size)
+        } ?: throw failed(pages.words.noNative(), ServiceError.Code.BUSY)
+        return when (answer.error) {
+            null -> answer.bytes("data")
+            "denied" -> throw failed(readiness().second ?: pages.words.needs("Contacts"), ServiceError.Code.NEEDS_PERMISSION)
+            "missing" -> throw failed(pages.words.gone("contact"), ServiceError.Code.NOT_FOUND)
+            else -> null
+        }
+    }
+
+    /** The name Contacts has for a phone number or an address; null if none, or if Contacts may not be read. */
+    fun nameFor(address: String): String? {
+        var index = names
+        // Without leave to read Contacts there are no names; it is looked at again a minute later.
+        if (index == null || (index.isEmpty() && System.currentTimeMillis() - namesAt > 60_000)) {
+            index = runCatching { if (status() == "allowed") index(everyone()) else emptyMap() }.getOrDefault(emptyMap())
+            names = index
+            namesAt = System.currentTimeMillis()
+        }
+        return index[key(address) ?: return null]
+    }
+
+    @Volatile private var namesAt = 0L
+
+    private fun everyone(): List<Contact> = kept ?: load().also { kept = it }
+
+    private fun load(): List<Contact> {
+        val answer = layer.ask("contacts.all", 60) ?: throw failed(pages.words.noNative(), ServiceError.Code.BUSY)
+        when (answer.error) {
+            null -> {}
+            "denied" -> throw failed(readiness().second ?: pages.words.needs("Contacts"), ServiceError.Code.NEEDS_PERMISSION)
+            else -> throw failed(pages.words.wrong())
+        }
+        return answer.list("people").mapNotNull { (it as? JsonObject)?.let(::contact) }
+    }
+
+    companion object {
+        internal fun contact(found: JsonObject): Contact? {
+            val phones = found.list("phones").mapNotNull { labeled(it as? JsonObject) }
+            val emails = found.list("emails").mapNotNull { labeled(it as? JsonObject) }
+            val name = found.str("name").orEmpty().ifBlank { found.str("organization").orEmpty() }.ifBlank {
+                emails.firstOrNull()?.value ?: phones.firstOrNull()?.value ?: "No name"
+            }
+            return Contact(id = found.str("id") ?: return null, name = name.trim(), phones = phones, emails = emails, photo = found.bool("photo") == true)
+        }
+
+        private fun labeled(found: JsonObject?): Labeled? {
+            val value = found?.str("value")?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+            return Labeled(value, found.str("label"))
+        }
+
+        internal fun matches(contact: Contact, query: String): Boolean {
+            if (contact.name.contains(query, ignoreCase = true)) return true
+            if (contact.emails.any { it.value.contains(query, ignoreCase = true) }) return true
+            val digits = query.filter(Char::isDigit)
+            return digits.length >= 3 && contact.phones.any { it.value.filter(Char::isDigit).contains(digits) }
+        }
+
+        /**
+         * How an address is matched across Contacts and Messages: an email in lower case; a number
+         * by its last nine digits, so "+44 7700 900123" and "07700 900123" are the same person.
+         */
+        internal fun key(address: String): String? {
+            val trimmed = address.trim()
+            if ('@' in trimmed) return trimmed.lowercase()
+            val digits = trimmed.filter(Char::isDigit)
+            return if (digits.length >= 5) digits.takeLast(9) else trimmed.lowercase().takeIf { it.isNotEmpty() }
+        }
+
+        internal fun index(people: List<Contact>): Map<String, String> = buildMap {
+            for (person in people) {
+                for (phone in person.phones) key(phone.value)?.let { putIfAbsent(it, person.name) }
+                for (email in person.emails) key(email.value)?.let { putIfAbsent(it, person.name) }
+            }
+        }
+    }
+}

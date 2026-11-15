@@ -38,4 +38,14 @@ enum Media {
 
     @discardableResult
     static func play() -> Bool { send?(playCommand, nil) ?? false }
+
+    /// Whether the Mac can be asked to play, pause and skip at all.
+    static var available: Bool { send != nil }
+
+    /// Play, pause, next or previous, for a device page's buttons. False if it couldn't ask.
+    static func command(_ action: String) -> Bool {
+        let commands: [String: UInt32] = ["play": playCommand, "pause": pauseCommand, "next": 4, "previous": 5]
+        guard let command = commands[action] else { return false }
+        return send?(command, nil) ?? false
+    }
 }
