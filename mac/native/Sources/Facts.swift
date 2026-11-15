@@ -25,31 +25,27 @@ import Network
 /// the sound output and what is playing. It reports what it finds; the app decides what to show,
 /// and which apps playing sound count.
 enum Facts {
-    private static let network = NWPathMonitor()
-    private static var path: NWPath?
+    private static var network: NWPathMonitor?
+    private static var path: String?
+    private static let heardPath = DispatchSemaphore(value: 0)
+    private static let networkTurn = DispatchQueue(label: "opengarden.native.network")
     private static var watching = false
     private static var saying = false
     private static var followed: AudioObjectID = 0
     private static let system = AudioObjectID(kAudioObjectSystemObject)
 
     static func register() {
-        network.pathUpdateHandler = { update in
-            let before = path.map(kind)
-            path = update
-            if watching, before != kind(update) { changedSoon() }
-        }
-        network.start(queue: .main)
-
         Bridge.on("device.info") { _, answer in
+            startNetwork()
             // What only the main thread may read, then what may take a moment elsewhere.
             var facts: Message = [:]
-            facts["network"] = path.map(kind) ?? "unknown"
             facts["power"] = power() ?? NSNull()
             facts["disk"] = disk()
             facts["system"] = ProcessInfo.processInfo.operatingSystemVersion.majorVersion
             facts["output"] = output() ?? NSNull()
             facts["apps"] = playingApps()
             Pages.work.async {
+                facts["network"] = networkKind() ?? "unknown"
                 facts["nowPlaying"] = NowPlaying.info() ?? NSNull()
                 answer(facts)
             }
@@ -62,6 +58,28 @@ enum Facts {
             answer(["sent": Media.command(Pages.string(ask, "action") ?? "")])
         }
         Bridge.on("media.available") { _, answer in answer(["available": Media.available]) }
+    }
+
+    /// Starts following the network, the first time a page asks (the clipboard's process never does).
+    private static func startNetwork() {
+        guard network == nil else { return }
+        let monitor = NWPathMonitor()
+        monitor.pathUpdateHandler = { update in
+            let before = path
+            path = kind(update)
+            if before == nil { heardPath.signal() }
+            if before != nil, before != path { DispatchQueue.main.async { if watching { changedSoon() } } }
+        }
+        monitor.start(queue: networkTurn)
+        network = monitor
+    }
+
+    /// The network in use; waits a moment for the first word after starting.
+    private static func networkKind() -> String? {
+        if networkTurn.sync(execute: { path }) == nil {
+            if heardPath.wait(timeout: .now() + 0.5) == .success { heardPath.signal() }
+        }
+        return networkTurn.sync { path }
     }
 
     private static func kind(_ path: NWPath) -> String {
@@ -127,6 +145,7 @@ enum Facts {
     private static func watch() {
         guard !watching else { return }
         watching = true
+        startNetwork()
         if let source = IOPSNotificationCreateRunLoopSource({ _ in DispatchQueue.main.async { Facts.changedSoon() } }, nil)?.takeRetainedValue() {
             CFRunLoopAddSource(CFRunLoopGetMain(), source, .defaultMode)
         }

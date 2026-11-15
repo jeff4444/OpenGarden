@@ -134,7 +134,8 @@ class MacContacts(private val layer: Layer, private val pages: MacPages) : Conta
         internal fun matches(contact: Contact, query: String): Boolean {
             if (contact.name.contains(query, ignoreCase = true)) return true
             if (contact.emails.any { it.value.contains(query, ignoreCase = true) }) return true
-            val digits = query.filter(Char::isDigit)
+            // A whole number is matched by its last nine digits, so a country code or a leading 0 doesn't matter.
+            val digits = query.filter(Char::isDigit).let { if (it.length > 9) it.takeLast(9) else it }
             return digits.length >= 3 && contact.phones.any { it.value.filter(Char::isDigit).contains(digits) }
         }
 

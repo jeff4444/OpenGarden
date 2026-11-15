@@ -58,10 +58,13 @@ object MacHost : Host {
      * never holds up the clipboard and finding the garden's members.
      */
     override fun sources(native: Native?, platform: DesktopPlatform): Sources {
-        val own = Native.start() ?: native
+        val own = Native.start()?.also { started -> Runtime.getRuntime().addShutdownHook(Thread { started.close() }) } ?: native
+        // For trying the pages out on made-up files and a made-up Messages database:
+        // -Dopengarden.pages.home=<folder>. Never set in a build people use.
+        val home = System.getProperty("opengarden.pages.home")?.let(::File) ?: File(System.getProperty("user.home"))
         val made = MacPages(
             layer = own?.let(::NativeLayer),
-            home = File(System.getProperty("user.home")),
+            home = home,
             folder = platform.folder,
             name = computerName(platform),
         )
