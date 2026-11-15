@@ -81,8 +81,10 @@ object WindowsHost : Host {
         WindowsSources(native, platform as? WindowsPlatform ?: WindowsPlatform(native)).also { pages = it }.sources
 
     /**
-     * Once the device's services run: where the sources say what changed. To be marked override
-     * (and called by DesktopApp) once Host has it; asked for in the device-pages requests.
+     * Once the device's services run: where the sources say what changed. It overrides Host's
+     * serving once that is merged in (pages-screens has it); then, with the core's
+     * DeviceServices.downloads, copies fetched here also go to the real Downloads:
+     * `pages?.downloads?.let { services.downloads = it }`.
      */
     fun serving(services: DeviceServices) {
         pages?.serving(services.changes)

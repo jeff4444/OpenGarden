@@ -46,6 +46,9 @@ class WindowsSources(native: Native?, platform: WindowsPlatform, folders: UserFo
     val photos = WindowsPhotos(folders, thumbnails, watch, platform.name)
     val sources = Sources(overview = overview, files = files, photos = photos)
 
+    /** The person's Downloads, where Windows keeps it (often in OneDrive, or on another drive): where copies from other devices go. */
+    val downloads: File? = folders.downloads?.toFile()
+
     @Volatile private var changes: Changes? = null
 
     /** Where the sources say what changed, once the device's services run. */
