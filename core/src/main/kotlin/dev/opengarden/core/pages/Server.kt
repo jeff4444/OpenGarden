@@ -104,10 +104,11 @@ internal class Server(
 
     @Volatile private var lastCatalogue: String? = null
 
-    fun sendCatalogue(to: String) {
+    /** False if it couldn't go: the link isn't one pages may travel on yet. */
+    fun sendCatalogue(to: String): Boolean {
         val text = Wire.json.encodeToString(catalogue())
         lastCatalogue = text
-        link.send(to, Wire.CATALOGUE, Wire.json.parseToJsonElement(text) as JsonObject)
+        return link.send(to, Wire.CATALOGUE, Wire.json.parseToJsonElement(text) as JsonObject)
     }
 
     /** Sends the catalogue to everyone linked, if it is not what they last heard. */
@@ -148,17 +149,22 @@ internal class Server(
         }
     }
 
-    /** A new link hears the catalogue and the overview as they are now. */
-    fun linked(member: String) {
-        sendCatalogue(member)
-        val overview = sources.overview ?: return
-        if (!offered(Category.OVERVIEW)) return
+    /**
+     * A new link hears the catalogue and the overview as they are now. False if the catalogue
+     * couldn't go yet (the link is an older app's, about to be replaced by one pages may use):
+     * the caller tries again.
+     */
+    fun linked(member: String): Boolean {
+        if (!sendCatalogue(member)) return false
+        val overview = sources.overview ?: return true
+        if (!offered(Category.OVERVIEW)) return true
         runCatching {
             workers.execute {
                 val now = runCatching { overview.overview().stamped() }.getOrNull() ?: return@execute
                 link.send(member, Wire.EVENT, Wire.header("e" to "overview"), Wire.json.encodeToString(now).toByteArray(Charsets.UTF_8))
             }
         }
+        return true
     }
 
     fun unlinked(member: String) {

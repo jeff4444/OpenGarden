@@ -93,6 +93,11 @@ class DeviceServices(
      * every second, and a difference seen twice running is taken as true.
      */
     private fun reconcile() {
+        // A link pages couldn't travel on yet (an older app's) can be replaced by one they can,
+        // with no coming or going in between: the hello that didn't go is said again.
+        for (id in unheard.toList()) {
+            if (id !in link.here) unheard -= id else if (server.linked(id)) unheard -= id
+        }
         val linked = member.state.linked
         val seen = HashSet<String>()
         for (id in link.here + linked) {
@@ -132,15 +137,19 @@ class DeviceServices(
     /** What this device offers now, made from its sources and switches. */
     fun catalogue(): Catalogue = server.catalogue()
 
+    /** Linked members that haven't heard this device's catalogue yet. */
+    private val unheard: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+
     override fun linked(member: String) {
         link.here += member
-        server.linked(member)
+        if (server.linked(member)) unheard -= member else unheard += member
         client.linked(member)
         engine.linked(member)
     }
 
     override fun unlinked(member: String) {
         link.here -= member
+        unheard -= member
         client.unlinked(member)
         streams.gone(member)
         server.unlinked(member)
