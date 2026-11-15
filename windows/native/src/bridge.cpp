@@ -322,5 +322,6 @@ int wmain() {
     registerClipboard();
     registerDiscovery();
     registerEarbuds();
+    registerPages();
     return bridge::run();
 }

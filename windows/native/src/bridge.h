@@ -99,3 +99,4 @@ void registerSystem();
 void registerClipboard();
 void registerDiscovery();
 void registerEarbuds();
+void registerPages();
