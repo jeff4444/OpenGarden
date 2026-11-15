@@ -183,6 +183,12 @@ interface MessagesSource : Source {
     /** An attachment's bytes from [offset] on. */
     fun attachment(id: String, offset: Long): InputStream
 
+    /**
+     * A JPEG or PNG of an attachment no wider or taller than [size], where the system makes one.
+     * Null leaves it to the core, which sends a small picture's own bytes and nothing for the rest.
+     */
+    fun attachmentThumbnail(id: String, size: Int): ByteArray? = null
+
     /** Where RCS stands, on a phone; null elsewhere. */
     fun rcs(): RcsPairing? = null
 

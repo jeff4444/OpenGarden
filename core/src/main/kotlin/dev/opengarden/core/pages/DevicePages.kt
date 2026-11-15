@@ -165,7 +165,21 @@ interface DevicePages {
     fun setRcs(device: String, on: Boolean): CompletableFuture<RcsPairing?>
 
     val transfers: Transfers
+
+    // What was last heard, for a page to draw at once and while the device is away ("as it was at
+    // 14:05"). Only first pages are kept. Lists of files, photos and contacts are kept on disk;
+    // conversations and notifications in memory only. Null when nothing is kept.
+    fun keptRoots(device: String): Kept<List<Root>>? = null
+    fun keptList(device: String, path: String, sort: Sort = Sort.NAME): Kept<Page<FileEntry>>? = null
+    fun keptAlbums(device: String): Kept<List<Album>>? = null
+    fun keptPhotos(device: String, album: String? = null): Kept<Page<Photo>>? = null
+    fun keptContacts(device: String): Kept<Page<Contact>>? = null
+    fun keptConversations(device: String): Kept<Page<Conversation>>? = null
+    fun keptNotifications(device: String): Kept<List<Note>>? = null
 }
+
+/** Something kept from an earlier look at a device, and when it was heard, by this device's clock. */
+data class Kept<T>(val value: T, val at: Long)
 
 /**
  * This device's own switches: what it shares with the rest of the garden, and who has looked.

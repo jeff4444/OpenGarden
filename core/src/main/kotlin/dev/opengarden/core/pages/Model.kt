@@ -184,6 +184,8 @@ data class Photo(
     val name: String? = null,
     val size: Long? = null,
     val mime: String? = null,
+    /** Its original is only in iCloud (a Mac's Photos library): opening it full size fetches it first. */
+    val inCloud: Boolean = false,
 )
 
 // ---- Contacts ------------------------------------------------------------------------------------
@@ -261,6 +263,11 @@ data class Message(
     /** For the person's own messages. */
     val delivery: Delivery? = null,
     val service: Service = Service.SMS,
+    /**
+     * The stand-in id this message had while it was being sent (a phone says `pending:…` until
+     * Android files the text): a page showing that one shows this in its place.
+     */
+    val replaces: String? = null,
 )
 
 /** Where RCS stands on a phone. */

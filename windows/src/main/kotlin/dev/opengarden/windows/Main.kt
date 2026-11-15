@@ -81,13 +81,12 @@ object WindowsHost : Host {
         WindowsSources(native, platform as? WindowsPlatform ?: WindowsPlatform(native)).also { pages = it }.sources
 
     /**
-     * Once the device's services run: where the sources say what changed. It overrides Host's
-     * serving once that is merged in (pages-screens has it); then, with the core's
-     * DeviceServices.downloads, copies fetched here also go to the real Downloads:
-     * `pages?.downloads?.let { services.downloads = it }`.
+     * Once the device's services run: where the sources say what changed, and where copies
+     * fetched here go (the PC's real Downloads, wherever the person moved it).
      */
     override fun serving(services: DeviceServices) {
         pages?.serving(services.changes)
+        pages?.downloads?.let { services.downloads = it }
     }
 
     override fun atLogin(): AtLogin? = WindowsAtLogin.takeIf { it.app != null }

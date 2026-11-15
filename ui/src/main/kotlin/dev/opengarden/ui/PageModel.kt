@@ -106,25 +106,16 @@ internal fun failure(error: Throwable, device: String): Load.Failed {
 
 /**
  * What this device kept of another's lists, so a page draws at once and still shows something
- * while that device is away. The core's contract grows `DevicePages.keptRoots`, `keptPhotos` and
- * the rest (pages-core, contract-changes.md); until that is merged each answers null, and a page
- * waits for the device. THE MERGE: make each return `pages.keptX(...)?.value`, as named below.
+ * while that device is away: the first page of each, as the core last heard it.
  */
 internal object Kept {
-    /** `pages.keptRoots(device)?.value` */
-    fun roots(pages: DevicePages, device: String): List<Root>? = null
-    /** `pages.keptList(device, path, sort)?.value` */
-    fun list(pages: DevicePages, device: String, path: String, sort: Sort): Page<FileEntry>? = null
-    /** `pages.keptAlbums(device)?.value` */
-    fun albums(pages: DevicePages, device: String): List<Album>? = null
-    /** `pages.keptPhotos(device, album)?.value` */
-    fun photos(pages: DevicePages, device: String, album: String?): Page<Photo>? = null
-    /** `pages.keptContacts(device)?.value` */
-    fun contacts(pages: DevicePages, device: String): Page<Contact>? = null
-    /** `pages.keptConversations(device)?.value` */
-    fun conversations(pages: DevicePages, device: String): Page<Conversation>? = null
-    /** `pages.keptNotifications(device)?.value` */
-    fun notes(pages: DevicePages, device: String): List<Note>? = null
+    fun roots(pages: DevicePages, device: String): List<Root>? = pages.keptRoots(device)?.value
+    fun list(pages: DevicePages, device: String, path: String, sort: Sort): Page<FileEntry>? = pages.keptList(device, path, sort)?.value
+    fun albums(pages: DevicePages, device: String): List<Album>? = pages.keptAlbums(device)?.value
+    fun photos(pages: DevicePages, device: String, album: String?): Page<Photo>? = pages.keptPhotos(device, album)?.value
+    fun contacts(pages: DevicePages, device: String): Page<Contact>? = pages.keptContacts(device)?.value
+    fun conversations(pages: DevicePages, device: String): Page<Conversation>? = pages.keptConversations(device)?.value
+    fun notes(pages: DevicePages, device: String): List<Note>? = pages.keptNotifications(device)?.value
 }
 
 /**

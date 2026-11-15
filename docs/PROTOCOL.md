@@ -200,7 +200,7 @@ older apps.
 | 4 | Joining | Written: used only on a link keyed by a join request's one-time key |
 | 5 | Pictures of devices | Written: see "Pictures of devices" |
 | 6 | Who each end is, and the garden's keys | Written: see "The encrypted link" and "Keys" |
-| 16 | Device pages | Being written: the shapes are in core/pages (Model.kt), the messages follow here |
+| 16 | Device pages | Written: see "Device pages (channel 16)" |
 | 17 and up | Future features | |
 
 Channels 16 and up carry what only a proven member may see: they go only over a link whose
@@ -313,6 +313,146 @@ picture is kept only for a device in the garden, never for the receiving device 
 draws a device better than it does), and it goes when the device is taken out. A device that has
 just joined is offered pictures a moment before it learns who is in the garden, so it remembers
 what each linked member offered and asks again when its device list changes.
+
+## Device pages (channel 16)
+
+What one device shows of another: its overview, files, photos, contacts, notifications and
+messages, and copies between them. Each device serves what its sources hold and asks the others
+for theirs. The shapes (catalogue, overview, file entries, photos and the rest) are the JSON of
+`core/pages/Model.kt`; a field is only ever added, with a default, and one a device doesn't know
+is ignored.
+
+**Frames.** One byte saying what a frame is, two bytes (big endian) giving the length of a JSON
+header, the header, and then raw bytes when there is content: a result, a picture, a piece of a
+file. A frame is never more than the link's 1 MiB.
+
+| # | Name | Header | Content |
+|---|---|---|---|
+| 1 | CATALOGUE | the catalogue itself: `{version, offers: [{category, readiness, needs, abilities}]}` | none |
+| 2 | ASK | `{id, op, a: {arguments}}` | none |
+| 3 | ANSWER | `{id}`; `{id, e, w}` for an error; `bin: true` when the content is a picture; `none: true` for "there is none"; `size` when the content goes on in MORE frames | the result as JSON, or the picture |
+| 4 | MORE | `{id, at}` | the next part of a long answer, from byte `at` |
+| 5 | CANCEL | `{id}`: stop working on that ask. `{s, keep, e, w}`: stop that stream; `keep` means it will be carried on later (paused), so what arrived stays; `e` and `w` say why | none |
+| 6 | WATCH | `{c}`: this device's page of that category is open; send its changes | none |
+| 7 | UNWATCH | `{c}` | none |
+| 8 | EVENT | `{e, c}`: what changed | the change as JSON |
+| 9 | PIECE | `{s, at}`: part of stream `s`, from byte `at` of the file | up to 256 KiB of the file |
+| 10 | WINDOW | `{s, n, from}`: the sender may send `n` more pieces; the first window of a stream this device receives says `from`, where to start | none |
+| 11 | END | `{s, size, sha}`: that was all of stream `s`: the file's whole size and the SHA-256 (hex) of all of it, from byte 0 | none |
+
+A kind a device doesn't know is ignored. `id` numbers an ask; `s` numbers a stream, chosen at
+random by the device that asks for it. A device answers only the asks it was sent, and takes
+pieces only for streams it set up with the device they come from.
+
+**The catalogue** goes to every member as each link is made, and again to all whenever it
+changes: a sharing switch, a permission granted or withdrawn (the source says so), a page opening
+(a good moment to notice). A category the device can't offer, or the person switched off there,
+isn't in it at all; one that needs a permission is there with `readiness: "needs-permission"` and
+`needs`, the words to show ("Contacts need a permission on Pixel 10 Pro"). The overview goes as an
+EVENT `overview` to every linked member on linking and when it changes, at most once every three
+seconds (the last word wins). Every other change goes only to members watching its category.
+
+**Asks.** `a` holds the arguments. Lists come 200 at a time with an opaque `cursor`; the answer
+is `{items, next, total}`, and `next` is null at the end. Pictures are answered with their bytes
+(`bin`) or `none`.
+
+| Op | Arguments | Answer |
+|---|---|---|
+| `overview.get` | | the overview |
+| `media.control` | `action`: `play`, `pause`, `next`, `previous` | nothing |
+| `device.ring` | | nothing |
+| `permission.ask` | `c` | nothing: the person on that device is asked (a notification that opens the setting) |
+| `files.roots` | | `[{path, name}]` |
+| `files.list` | `path`, `sort` (`name`, `modified`, `size`), `cursor` | a page of file entries, folders first |
+| `files.search` | `query`, `cursor` | a page of file entries |
+| `files.stat` | `path` | a file entry |
+| `files.thumb` | `path`, `size` (pixels) | a JPEG or PNG |
+| `photos.albums` | | `[{id, name, count}]` |
+| `photos.list` | `album` (none: everything), `cursor` | a page of photos, newest first |
+| `photos.thumb` | `id`, `size` | a JPEG |
+| `photos.preview` | `id`, `max` (the longer side, in pixels) | a JPEG; may be several frames long |
+| `photos.stat` | `id` | a photo |
+| `contacts.list` | `query`, `cursor` | a page of contacts, A to Z |
+| `contacts.photo` | `id`, `size` | a JPEG or PNG |
+| `notifications.list` | | the notifications showing now, newest first |
+| `notifications.icon` | `app` | a PNG |
+| `notifications.dismiss` | `key` | nothing |
+| `notifications.reply` | `key`, `action`, `text` | nothing |
+| `notifications.action` | `key`, `action` | nothing |
+| `messages.conversations` | `cursor` | a page of conversations, newest first |
+| `messages.thread` | `conversation`, `before` | a page of messages, newest first |
+| `messages.send` | `conversation` or `to: [addresses]`, `text`, `attachments: [ids from stream.write]` | the message as it now stands |
+| `messages.markRead` | `conversation` | nothing |
+| `messages.attachmentThumb` | `id`, `size`, `mime`, `bytes` | a picture; a small image's own bytes where the system makes none |
+| `messages.rcs` | | where RCS stands, or null |
+| `messages.setRcs` | `on` | where RCS stands now |
+| `stream.read` | `what: {kind: "file" \| "photo" \| "attachment", key}`, `offset`, `size`, `modified`, `s`, `w` | `{size, modified, from}`, then the stream (below) |
+| `stream.write` | `transfer`, `name`, `size`, `mime`, `to` (`GALLERY`, `DOWNLOADS`, `FOLDER`), `folder`, `purpose` (`attachment` for a message), `restart`, `s` | when the stream has ended: the file entry as it is now listed there |
+| `copy.start` | `transfer`, `what`, `name`, `size`, `to` (a device), `destination`, `folder` | `{transfer, state, done, size, problem}` |
+| `copy.control` | `transfer`, `action`: `pause`, `resume`, `cancel` | nothing |
+
+An op a device doesn't know is answered `not-offered`. Errors are `e`, one of `not-offered`,
+`switched-off`, `needs-permission`, `not-found`, `away`, `too-large`, `busy` or `failed`, and `w`,
+words the asking page shows as they are ("Photos are switched off on Pixel 10 Pro."). Anything
+that goes wrong on the device that isn't one of these is answered `failed` with plain words, never
+the system's own message. Every path handed back is checked to lie inside one of the device's roots
+(no `..`, and no link that leads out of a root) before its source sees it. The device answers on a
+pool of its own, four asks at a time, thumbnails four at a time, eight streams; one that is full
+answers `busy`. A device that isn't linked is answered `away` by the asking device itself, at once;
+one that doesn't answer within 20 seconds (thumbnails 30, previews and sends 60) is `busy`.
+
+**Streams.** A file's bytes go in pieces of up to 256 KiB, each with its offset, then END with the
+size and the SHA-256 of the whole file. The receiver says how many pieces may be on their way
+(WINDOW): 16 to start; then, as it writes them, enough to keep about 100 ms of pieces on the link
+at the rate it is taking them in (never fewer than 4), and never more than 16 in all, counting
+those that arrived and wait to be written. So a slow receiver is never flooded, and a small frame
+on another channel (the clipboard, hand-off) waits behind no more than about 100 ms of pieces.
+
+- Fetching (`stream.read`): the asker gives the window (`w`) and, to carry on from where an
+  earlier go got to, the `offset` it holds and the `size` and `modified` time the file had then.
+  The device starts from `offset` only if the file is still that size and modified time;
+  otherwise it says `from: 0` and the asker starts again. A file whose SHA-256 doesn't match at
+  END is fetched once more from the start.
+- Sending (`stream.write`): the device makes somewhere to put the file and answers with a WINDOW
+  saying `from`, how much of it it already has from an earlier go of the same `transfer` that
+  stopped part way (the link dropped, or it was paused); it keeps such a part for an hour. The
+  sender sends from there. At END the device checks the size and SHA-256, puts the file in place,
+  and answers the ask; if they don't match the answer says `again: true` and the sender starts
+  over. A `transfer` put in place in the last hour is answered at once if asked for again (the
+  link dropped before the sender heard), so nothing arrives twice.
+- Either side may CANCEL a stream; a receiver that is sent more than the window allows, or pieces
+  out of order, cancels it.
+
+**Copies between two other devices.** A device arranging a copy from one device to another (a Mac
+copying from a phone to a PC) asks the one with the file, `copy.start`. That device sends it to
+the other with `stream.write`, as it would its own, keeping it in its own queue until done, and
+tells the arranging device how it goes as EVENT `transfer`, `{transfer, state, done, size,
+problem}`, a few times a second at most. Asking `copy.start` again for the same `transfer` (after
+the arranging device was away) only gets the latest word.
+
+**Events**
+
+| `e` | Category | Content |
+|---|---|---|
+| `overview` | (all) | the overview |
+| `note.posted` | notifications | the notification |
+| `note.removed` | notifications | `{key}` |
+| `message` | messages | the message |
+| `conversation` | messages | the conversation |
+| `rcs` | messages | where RCS stands |
+| `photos.changed` | photos | none: pages ask what changed |
+| `folder.changed` | files | `{path}` |
+| `transfer` | (the arranging device) | `{transfer, state, done, size, problem}` |
+
+**What viewers keep.** Catalogues, overviews, the first page of lists of files, photos and
+contacts, and thumbnails are kept on disk in the app's own folder, so a page opens at once and a
+device that is away still shows what it had; the lists and thumbnails share a cache of 500 MB,
+the least lately used going first. Message and notification text is held in memory only. A device
+taken out of the garden has everything kept of it deleted, on every other device.
+
+**Not yet:** bulk pieces on a second connection of their own, as the plan has it. Until then
+pieces share the link with the clipboard and hand-off, and the window keeps what queues ahead of
+a small frame to about 100 ms of the link's time.
 
 ## Beacons
 
