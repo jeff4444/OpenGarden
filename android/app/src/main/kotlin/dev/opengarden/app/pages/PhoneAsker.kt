@@ -51,7 +51,9 @@ class PhoneAsker(private val phone: PhoneSources) : PermissionAsker {
     private val notifications = context.getSystemService(NotificationManager::class.java)
 
     override fun ask(category: Category) {
-        if (phone.sources.of(category)?.readiness()?.first == Readiness.READY && category != Category.OVERVIEW) return
+        // Already allowed: nothing to ask. (The overview is always ready; what it asks for is what is playing.)
+        val allowed = if (category == Category.OVERVIEW) phone.notifications.allowed() else phone.sources.of(category)?.readiness()?.first == Readiness.READY
+        if (allowed) return
         if (!phone.granted(Manifest.permission.POST_NOTIFICATIONS) || !notifications.areNotificationsEnabled()) {
             throw ServiceError(ServiceError.Code.FAILED, "OpenGarden can’t show notifications on ${phone.name()}. Open OpenGarden there to allow this.")
         }
@@ -149,7 +151,7 @@ class PermissionActivity : ComponentActivity() {
     }
 
     private val setting = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
-        val ready = pages.sources.of(category)?.readiness()?.first == Readiness.READY
+        val ready = if (category == Category.OVERVIEW) pages.notifications.allowed() else pages.sources.of(category)?.readiness()?.first == Readiness.READY
         when {
             // Back from App info: ask straight away. With restricted settings allowed, Android asks properly this time.
             allowingRestricted -> {
