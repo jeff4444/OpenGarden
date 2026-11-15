@@ -19,9 +19,12 @@
 package dev.opengarden.core.pages
 
 import dev.opengarden.core.Member
+import kotlinx.serialization.KSerializer
+import kotlinx.serialization.json.JsonObject
 import java.io.Closeable
 import java.io.File
-import java.util.concurrent.CompletableFuture
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 /**
  * Device pages on the garden's links, channel [CHANNEL]: this device serves what its [sources]
@@ -37,9 +40,9 @@ import java.util.concurrent.CompletableFuture
  * [folder] holds what is kept between runs: the transfer queue, the lists and thumbnails kept of
  * other devices, this device's sharing switches and who looked.
  *
- * THE CONTRACT: this class's public shape is what the platforms and screens are written against.
- * Its workings (the messages on the channel, paging, the cache, the transfer engine) are filled in
- * by the core work; until then it answers every request with "not built yet".
+ * The messages on the channel are in docs/PROTOCOL.md, "Device pages". Everything here answers
+ * at once: [received] only reads a frame and hands it on, so the clipboard and hand-off, which
+ * share the link and the features' thread, never wait behind a page.
  */
 class DeviceServices(
     private val member: Member,
@@ -49,86 +52,189 @@ class DeviceServices(
 
     override val channel: Int get() = CHANNEL
 
-    /** The viewing side: what this device's screens use to look at the others. */
-    val pages: DevicePages = NotBuilt
+    /** Where [Transfers.fetch] puts what it fetches when it isn't told where. A phone sets its own. */
+    @Volatile var downloads: File = File(System.getProperty("user.home") ?: ".", "Downloads")
 
-    /** This device's own switches. */
-    val sharing: Sharing = object : Sharing {
-        private val off = java.util.concurrent.ConcurrentHashMap.newKeySet<Category>()
-        override val offerable: Set<Category> get() = Category.entries.filter { sources.of(it) != null }.toSet()
-        override fun shared(category: Category) = category in offerable && category !in off
-        override fun setShared(category: Category, on: Boolean) { if (on) off -= category else off += category }
-        override fun recent(): List<Access> = emptyList()
-        override fun clearKept() {}
+    private val timer = Executors.newSingleThreadScheduledExecutor { Thread(it, "pages-timer").apply { isDaemon = true } }
+    private val writers = Executors.newCachedThreadPool { Thread(it, "pages-write").apply { isDaemon = true } }
+    private val link = Link(member)
+    private val streams = StreamTable()
+    private val kept = KeptStore(File(folder, "kept"))
+    private val store: SharingStore = SharingStore(folder, sources, switched = { server.catalogueChanged(link.here) }, clear = { client.clearKept() })
+    private val server = Server(link, sources, store, streams, timer, writers, folder)
+    private val client = Client(link, kept, streams, timer, writers, File(folder, "opened"))
+    private val engine = Engine(link, client, server, File(folder, "transfers"), timer, { link.here.toSet() }, { downloads })
+
+    init {
+        folder.mkdirs()
+        client.engine = engine
+        server.relays = engine
+        // A device this one takes out of the garden isn't told to features as a change of the
+        // list, so the list is looked at now and then as well.
+        timer.scheduleWithFixedDelay({ runCatching { sweep() } }, 2, SWEEP_EVERY_S, TimeUnit.SECONDS)
+        timer.scheduleWithFixedDelay({ runCatching { reconcile() } }, 1, 1, TimeUnit.SECONDS)
     }
 
-    /** Where this device's sources say what changed. */
+    private val differs = HashMap<String, Int>()
+
+    /**
+     * Features can miss a link coming or going: the garden works out who came and went by
+     * comparing with what it last published, and a change to the device list published in
+     * between hides it. So what this feature believes is checked against the garden's own state
+     * every second, and a difference seen twice running is taken as true.
+     */
+    private fun reconcile() {
+        val linked = member.state.linked
+        val seen = HashSet<String>()
+        for (id in link.here + linked) {
+            if ((id in link.here) == (id in linked)) continue
+            seen += id
+            val times = (differs[id] ?: 0) + 1
+            if (times < 2) {
+                differs[id] = times
+                continue
+            }
+            differs.remove(id)
+            val now = member.state.linked
+            if (id in now && id !in link.here) linked(id) else if (id !in now && id in link.here) unlinked(id)
+        }
+        differs.keys.retainAll(seen)
+    }
+
+    /** The viewing side: what this device's screens use to look at the others. */
+    val pages: DevicePages get() = client
+
+    /** This device's own switches. */
+    val sharing: Sharing get() = store
+
+    /** Where this device's sources say what changed. Any thread. */
     val changes: Changes = object : Changes {
-        override fun catalogueChanged() {}
-        override fun overviewChanged(overview: Overview) {}
+        override fun catalogueChanged() = server.catalogueChanged(link.here)
+        override fun overviewChanged(overview: Overview) = server.overviewChanged(overview) { link.here.toList() }
+        override fun notePosted(note: Note) = server.event(Category.NOTIFICATIONS, "note.posted", encode(Note.serializer(), note))
+        override fun noteRemoved(key: String) = server.event(Category.NOTIFICATIONS, "note.removed", Wire.header("key" to key).bytes())
+        override fun messageChanged(message: Message) = server.event(Category.MESSAGES, "message", encode(Message.serializer(), message))
+        override fun conversationChanged(conversation: Conversation) = server.event(Category.MESSAGES, "conversation", encode(Conversation.serializer(), conversation))
+        override fun photosChanged() = server.event(Category.PHOTOS, "photos.changed", ByteArray(0))
+        override fun folderChanged(path: String) = server.event(Category.FILES, "folder.changed", Wire.header("path" to path).bytes())
+        override fun rcsChanged(pairing: RcsPairing) = server.event(Category.MESSAGES, "rcs", encode(RcsPairing.serializer(), pairing))
     }
 
     /** What this device offers now, made from its sources and switches. */
-    fun catalogue(): Catalogue = Catalogue(
-        offers = Category.entries.mapNotNull { category ->
-            val source = sources.of(category) ?: return@mapNotNull null
-            if (!sharing.shared(category)) return@mapNotNull null
-            val (readiness, needs) = source.readiness()
-            Offer(category, readiness, needs, source.abilities())
-        },
-    )
+    fun catalogue(): Catalogue = server.catalogue()
 
-    override fun received(member: String, body: ByteArray) {}
+    override fun linked(member: String) {
+        link.here += member
+        server.linked(member)
+        client.linked(member)
+        engine.linked(member)
+    }
 
-    override fun close() {}
+    override fun unlinked(member: String) {
+        link.here -= member
+        client.unlinked(member)
+        streams.gone(member)
+        server.unlinked(member)
+        engine.unlinked(member)
+        // A device taken out of the garden goes from the links a moment after it goes from the list.
+        devicesChanged()
+    }
 
-    private object NotBuilt : DevicePages {
-        private fun <T> no(): CompletableFuture<T> = CompletableFuture.failedFuture(ServiceError(ServiceError.Code.FAILED, "Not built yet."))
-        override fun catalogue(device: String): Catalogue? = null
-        override fun overview(device: String): Overview? = null
-        override fun listen(listener: PageListener) = Closeable {}
-        override fun watch(device: String, category: Category) = Closeable {}
-        override fun ring(device: String) = no<Unit>()
-        override fun media(device: String, action: MediaAction) = no<Unit>()
-        override fun askPermission(device: String, category: Category) = no<Unit>()
-        override fun roots(device: String) = no<List<Root>>()
-        override fun list(device: String, path: String, sort: Sort, cursor: String?) = no<Page<FileEntry>>()
-        override fun search(device: String, query: String, cursor: String?) = no<Page<FileEntry>>()
-        override fun fileThumbnail(device: String, entry: FileEntry, size: Int) = no<ByteArray?>()
-        override fun open(device: String, entry: FileEntry) = no<File>()
-        override fun albums(device: String) = no<List<Album>>()
-        override fun photos(device: String, album: String?, cursor: String?) = no<Page<Photo>>()
-        override fun photoThumbnail(device: String, photo: Photo, size: Int) = no<ByteArray?>()
-        override fun preview(device: String, photo: Photo, maxSide: Int) = no<ByteArray>()
-        override fun contacts(device: String, query: String?, cursor: String?) = no<Page<Contact>>()
-        override fun contactPhoto(device: String, contact: Contact, size: Int) = no<ByteArray?>()
-        override fun notifications(device: String) = no<List<Note>>()
-        override fun appIcon(device: String, app: String) = no<ByteArray?>()
-        override fun dismiss(device: String, key: String) = no<Unit>()
-        override fun reply(device: String, key: String, action: Int, text: String) = no<Unit>()
-        override fun action(device: String, key: String, action: Int) = no<Unit>()
-        override fun conversations(device: String, cursor: String?) = no<Page<Conversation>>()
-        override fun thread(device: String, conversation: String, before: String?) = no<Page<Message>>()
-        override fun send(device: String, conversation: String?, to: List<String>, text: String?, attachments: List<File>) = no<Message>()
-        override fun markRead(device: String, conversation: String) = no<Unit>()
-        override fun attachmentThumbnail(device: String, attachment: Attachment, size: Int) = no<ByteArray?>()
-        override fun rcs(device: String) = no<RcsPairing?>()
-        override fun setRcs(device: String, on: Boolean) = no<RcsPairing?>()
-        override val transfers: Transfers = object : Transfers {
-            override val all: List<Transfer> = emptyList()
-            override fun send(device: String, files: List<File>, to: Destination, folder: String?): List<Transfer> = emptyList()
-            override fun fetch(device: String, what: Remote, name: String, size: Long, into: File?) = Transfer("", device, false, name, size, state = Transfer.State.FAILED, problem = "Not built yet.")
-            override fun copy(from: String, what: Remote, name: String, size: Long, to: String, destination: Destination, folder: String?) =
-                Transfer("", to, true, name, size, state = Transfer.State.FAILED, problem = "Not built yet.", from = from)
-            override fun pause(id: String) {}
-            override fun resume(id: String) {}
-            override fun cancel(id: String) {}
-            override fun retry(id: String) {}
-            override fun clearFinished() {}
+    override fun devicesChanged() {
+        runCatching { writers.execute { runCatching { sweep() } } }
+    }
+
+    override fun received(member: String, body: ByteArray) {
+        val frame = Wire.decode(body) ?: return
+        runCatching { route(member, frame) }
+    }
+
+    private fun route(from: String, frame: Wire.Frame) {
+        when (frame.kind) {
+            Wire.CATALOGUE -> client.catalogueHeard(from, frame)
+            Wire.ASK -> server.ask(from, frame)
+            Wire.ANSWER -> client.answer(from, frame)
+            Wire.MORE -> client.more(from, frame)
+            Wire.CANCEL -> {
+                val s = frame.long("s")
+                if (s != null) {
+                    val error = frame.string("e")?.let { ServiceError(Wire.code(it), frame.string("w") ?: "It stopped on ${link.name(from)}.") }
+                    streams.of(from, s)?.cancel(frame.bool("keep"), error)
+                } else {
+                    frame.long("id")?.let { server.cancel(from, it) }
+                }
+            }
+            Wire.WATCH -> Wire.category(frame.string("c"))?.let {
+                server.watch(from, it)
+                // A page opening is a good moment to notice a permission granted since.
+                server.catalogueChanged(link.here)
+            }
+            Wire.UNWATCH -> Wire.category(frame.string("c"))?.let { server.unwatch(from, it) }
+            Wire.EVENT -> client.event(from, frame)
+            Wire.PIECE -> {
+                piecesHeard.incrementAndGet()
+                val s = frame.long("s") ?: return
+                val at = frame.long("at") ?: return
+                streams.of(from, s)?.piece(at, frame)
+            }
+            Wire.WINDOW -> frame.long("s")?.let { streams.of(from, it)?.window(frame.int("n") ?: 0, frame.long("from")) }
+            Wire.END -> frame.long("s")?.let { streams.of(from, it)?.end(frame.long("size") ?: -1, frame.string("sha") ?: "") }
+            // A kind from a newer version: nothing to do with it.
+            else -> Unit
         }
     }
 
+    /** Everything kept of a device taken out of the garden is deleted, here and in memory. */
+    private fun sweep() {
+        val state = member.state
+        when (state.inGarden) {
+            null -> return
+            false -> {
+                for (id in known()) forget(id)
+                kept.forgetOthers(emptySet())
+                return
+            }
+            true -> Unit
+        }
+        val devices = state.devices.map { it.id }.toSet()
+        if (devices.isEmpty()) return
+        val keep = devices + link.here
+        for (id in known()) if (id !in keep) forget(id)
+        kept.forgetOthers(keep)
+    }
+
+    private fun known(): Set<String> = client.known() + engine.known() + store.known()
+
+    private fun forget(device: String) {
+        client.forget(device)
+        engine.forget(device)
+        store.forget(device)
+        kept.forget(device)
+    }
+
+    override fun close() {
+        engine.close()
+        server.close()
+        client.close()
+        timer.shutdownNow()
+        writers.shutdownNow()
+    }
+
+    private fun <T> encode(serializer: KSerializer<T>, value: T) = Wire.json.encodeToString(serializer, value).toByteArray(Charsets.UTF_8)
+    private fun JsonObject.bytes() = toString().toByteArray(Charsets.UTF_8)
+
+    /** For tests: how much the cache of lists and thumbnails may hold, and holds. */
+    internal var keptCap: Long
+        get() = kept.cap
+        set(value) { kept.cap = value }
+
+    internal fun keptHeld(): Long = kept.held()
+
+    /** For tests: how many pieces of streams have come to this device. */
+    internal val piecesHeard = java.util.concurrent.atomic.AtomicLong()
+
     companion object {
         const val CHANNEL = 16
+        private const val SWEEP_EVERY_S = 15L
     }
 }
