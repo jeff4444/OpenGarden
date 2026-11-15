@@ -25,6 +25,8 @@ import java.awt.RenderingHints
 import java.awt.image.BufferedImage
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.util.UUID
 import java.util.concurrent.Semaphore
@@ -37,7 +39,9 @@ import kotlin.math.roundToInt
  * Thumbnails and previews of this PC's files, as JPEGs. The shell's own, through the native layer:
  * from Windows' thumbnail cache, or made by each file type's own thumbnail maker, so videos, HEIC
  * photos and PDFs have one too. Without the native layer, made here from JPEG, PNG, GIF and BMP
- * files, which Java reads itself.
+ * files, which Java reads itself, but never from a file that is only in OneDrive: reading it would
+ * download it. (The shell asks OneDrive for a thumbnail instead; with OneDrive not running, such a
+ * file has none.)
  *
  * [folder] is where the native layer writes each one for a moment; it is read and deleted at once.
  */
@@ -55,10 +59,14 @@ class Thumbnails(private val native: Native?, private val folder: File) {
     fun canMake(name: String): Boolean =
         if (native != null) Kinds.isMedia(name) || Kinds.extension(name) == "pdf" else Kinds.extension(name) in Kinds.readable
 
-    /** A JPEG of [path] no wider or taller than [size]; null when there's none. */
-    fun of(path: Path, size: Int): ByteArray? {
+    /**
+     * A JPEG of [path] no wider or taller than [size]; null when there's none. [mayDownload]: for
+     * one picture someone asked to see (a preview), a file only in OneDrive may be downloaded to
+     * make it; for thumbnails, never.
+     */
+    fun of(path: Path, size: Int, mayDownload: Boolean = false): ByteArray? {
         val side = size.coerceIn(16, 4096)
-        return fromShell(path, side) ?: fromJava(path, side)
+        return fromShell(path, side) ?: fromJava(path, side, mayDownload)
     }
 
     private fun fromShell(path: Path, side: Int): ByteArray? {
@@ -78,8 +86,11 @@ class Thumbnails(private val native: Native?, private val folder: File) {
         }
     }
 
-    private fun fromJava(path: Path, side: Int): ByteArray? {
+    private fun fromJava(path: Path, side: Int, mayDownload: Boolean): ByteArray? {
         if (Kinds.extension(path.fileName.toString()) !in Kinds.readable) return null
+        // Reading a file that is only in OneDrive downloads all of it; a page of thumbnails would
+        // download every photo in it. Only the shell, which asks OneDrive for a thumbnail, may.
+        if (!mayDownload && onlyInCloud(path)) return null
         fromJavaAtOnce.acquire()
         try {
             return runCatching { scaled(path, side)?.let(::jpeg) }.getOrNull()
@@ -89,6 +100,17 @@ class Thumbnails(private val native: Native?, private val folder: File) {
     }
 
     companion object {
+        // The file attributes Windows gives a file that isn't on the disk (OneDrive's "online-only").
+        private const val OFFLINE = 0x1000
+        private const val RECALL_ON_OPEN = 0x40000
+        private const val RECALL_ON_DATA_ACCESS = 0x400000
+
+        /** Whether [path] is only in the cloud, so that reading it would download it first. */
+        internal fun onlyInCloud(path: Path): Boolean = runCatching {
+            val attributes = Files.getAttribute(path, "dos:attributes", LinkOption.NOFOLLOW_LINKS) as Int
+            (attributes and (OFFLINE or RECALL_ON_OPEN or RECALL_ON_DATA_ACCESS)) != 0
+        }.getOrDefault(false)
+
         /** The picture at [path], fitted inside [side] by [side] and laid on white. */
         internal fun scaled(path: Path, side: Int): BufferedImage? {
             val input = ImageIO.createImageInputStream(path.toFile()) ?: return null

@@ -233,22 +233,35 @@ std::pair<UINT, UINT> writeJpeg(HBITMAP bitmap, std::wstring const& out) {
     return {width, height};
 }
 
+/** Why a step failed: Windows' own words where it has any, and the code either way (the shell's
+ *  and the imaging component's codes have no words). */
+std::wstring reason(wchar_t const* step, winrt::hresult_error const& e) {
+    wchar_t code[16];
+    swprintf_s(code, L"0x%08X", static_cast<uint32_t>(e.code().value));
+    std::wstring words(e.message());
+    bool none = words.empty() || words.find(L"could not be found") != std::wstring::npos;
+    return std::wstring(step) + L": " + (none ? L"" : words + L" ") + L"(" + code + L")";
+}
+
 JsonObject thumbnail(std::wstring const& path, int size, std::wstring const& out) {
+    wchar_t const* step = L"opening the file";
     try {
         winrt::com_ptr<IShellItemImageFactory> shell;
         winrt::check_hresult(SHCreateItemFromParsingName(path.c_str(), nullptr, IID_PPV_ARGS(shell.put())));
         Bitmap bitmap;
         // A thumbnail only, fitted inside size by size: never the file type's icon.
+        step = L"making the thumbnail";
         winrt::check_hresult(shell->GetImage(SIZE{size, size}, SIIGBF_THUMBNAILONLY, &bitmap.handle));
+        step = L"writing the JPEG";
         auto [width, height] = writeJpeg(bitmap.handle, out);
         JsonObject o;
         putNumber(o, L"width", width);
         putNumber(o, L"height", height);
         return o;
     } catch (winrt::hresult_error const& e) {
-        return failed(std::wstring(e.message()));
+        return failed(reason(step, e));
     } catch (...) {
-        return failed(L"no thumbnail");
+        return failed(std::wstring(step) + L": failed");
     }
 }
 

@@ -185,7 +185,19 @@ internal fun openAt(file: Path, offset: Long, pc: String): InputStream {
         // Most often another app has it open and won't share it.
         throw ServiceError(ServiceError.Code.FAILED, "$pc couldn’t read that just now. Is it open in another app there?", e)
     }
-    return Channels.newInputStream(channel.position(offset.coerceAtLeast(0)))
+    val start = offset.coerceAtLeast(0)
+    // A file only in OneDrive is downloaded as it's read. Opening it works even when OneDrive can't
+    // fetch it (not running, or offline); the first read is what fails, so it's tried here, where it
+    // can be said plainly, rather than part way through sending it.
+    if (Thumbnails.onlyInCloud(file)) {
+        try {
+            channel.read(java.nio.ByteBuffer.allocate(1), start)
+        } catch (e: IOException) {
+            channel.close()
+            throw ServiceError(ServiceError.Code.FAILED, "That’s only in OneDrive on $pc, and OneDrive can’t fetch it just now. Is OneDrive running there?", e)
+        }
+    }
+    return Channels.newInputStream(channel.position(start))
 }
 
 /**

@@ -110,6 +110,12 @@ Nothing needs a permission, and nothing is gathered ahead of a request.
   PNG, GIF and BMP get one made in Java. Files sent to the PC go to Downloads, or the folder that
   was open, through a hidden partial file put in place under its own name or "name (2).ext",
   never over another file.
+- *Files only in OneDrive* (its "online-only" files: most of a OneDrive Pictures folder, often):
+  reading one downloads it, so nothing that only lists or shows thumbnails reads them. Their
+  thumbnails come from OneDrive through the shell, and while OneDrive isn't running they have none;
+  a photo's size isn't read from them. Opening one (a preview, or the file itself) downloads it, as
+  Explorer would; when OneDrive can't fetch it (not running, or offline) that is said at once, not
+  part way through.
 - *Photos*: what is in Pictures, and in Camera Roll and Screenshots wherever they are kept, newest
   first. Its albums are Camera Roll, Screenshots, the pictures loose in Pictures, and each folder
   in Pictures that holds any. When one was taken comes from its name where the camera or Windows
@@ -162,9 +168,13 @@ would show a title or a path, it is blanked.
    $p.StartInfo.RedirectStandardInput = $true
    $p.StartInfo.RedirectStandardOutput = $true
    [void]$p.Start()
+   # Windows PowerShell puts a byte-order mark before the first line it writes: that line is lost, so it's an empty one.
+   $p.StandardInput.WriteLine('')
    $pictures = [Environment]::GetFolderPath('MyPictures')
-   $jpg = (Get-ChildItem $pictures -Recurse -File -Include *.jpg | Select-Object -First 1).FullName
-   $mp4 = (Get-ChildItem $pictures, ([Environment]::GetFolderPath('MyVideos')) -Recurse -File -Include *.mp4 | Select-Object -First 1).FullName
+   # Files on this PC's disk, not ones only in OneDrive (attributes 0x400000 or 0x1000): those have no thumbnail while OneDrive isn't running.
+   $onDisk = { ([int]$_.Attributes -band 0x401000) -eq 0 }
+   $jpg = (Get-ChildItem $pictures -Recurse -File -Include *.jpg, *.png | Where-Object $onDisk | Select-Object -First 1).FullName
+   $mp4 = (Get-ChildItem $pictures, ([Environment]::GetFolderPath('MyVideos')) -Recurse -File -Include *.mp4 | Where-Object $onDisk | Select-Object -First 1).FullName
    @('{"id":1,"do":"power.status"}', '{"id":2,"do":"net.addresses"}', '{"id":3,"do":"media.now"}', '{"id":4,"do":"overview.watch"}',
      (@{id=5; 'do'='shell.thumbnail'; path=$jpg; size=256; out="$env:TEMP\og-jpg.jpg"} | ConvertTo-Json -Compress),
      (@{id=6; 'do'='shell.thumbnail'; path=$mp4; size=256; out="$env:TEMP\og-mp4.jpg"} | ConvertTo-Json -Compress),
@@ -183,7 +193,9 @@ would show a title or a path, it is blanked.
    `power.changed` when Windows tells the power state, and again when the charger goes in or
    out); 5 and 6 a `width` and `height` no more than 256, with `og-jpg.jpg` and `og-mp4.jpg` in
    `%TEMP%` real pictures (the photo the right way up); 7 `ok` false (an .ini file has no
-   thumbnail, and the shell's icon is never given instead). Delete the three `og-*.jpg` after.
+   thumbnail, and the shell's icon is never given instead). A failure says which step and its code:
+   `making the thumbnail: (0x8004B200)` is the shell having none, as for a file only in OneDrive
+   while OneDrive isn't running. Delete the three `og-*.jpg` after.
 3. With something you started playing yourself, sent the same way (the lines in `@( ... )`),
    `{"id":8,"do":"media.control","action":"next"}` skips to the next track (`ok` true) and
    `"previous"` goes back; with nothing playing, `ok` false. (`media.pause` is hand-off's, already
@@ -194,8 +206,11 @@ would show a title or a path, it is blanked.
    through the biggest folder and tries the three sorts; makes sure system files, AppData and
    `..` aren't offered; reads a small file from its middle; lists the albums with their counts;
    makes a thumbnail and a preview of the newest picture and a thumbnail of the newest video, with
-   how long each took; and waits for the native layer's events. It ends "Everything as it should
-   be." and BUILD SUCCESSFUL; anything else is marked WRONG, and the build fails.
+   how long each took; and waits for the native layer's events. It says how many files and photos
+   are only in OneDrive (and whether OneDrive is running), tries the reading and thumbnails with
+   ones on the disk, and makes sure a thumbnail of one only in OneDrive doesn't download it. It
+   ends "Everything as it should be." and BUILD SUCCESSFUL; anything else is marked WRONG, and the
+   build fails.
    `--args=--check-pages=write` also sends an 11-byte `OpenGarden check.txt` to Downloads,
    checks the watch told Downloads as changed, and deletes it.
 5. Look at the timings it printed: the first albums list walks all of Pictures (a library of tens

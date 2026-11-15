@@ -96,7 +96,7 @@ class WindowsPhotos internal constructor(
     override fun thumbnail(id: String, size: Int): ByteArray? = thumbnails.of(file(id), size)
 
     override fun preview(id: String, maxSide: Int): ByteArray =
-        thumbnails.of(file(id), maxSide.coerceIn(64, 4096)) ?: throw ServiceError(ServiceError.Code.FAILED, "This one can’t be shown from $pc. Save it here to look at it.")
+        thumbnails.of(file(id), maxSide.coerceIn(64, 4096), mayDownload = true) ?: throw ServiceError(ServiceError.Code.FAILED, "This one can’t be shown from $pc. Save it here to look at it.")
 
     override fun read(id: String, offset: Long): InputStream = openAt(file(id), offset, pc)
 
@@ -105,6 +105,8 @@ class WindowsPhotos internal constructor(
         val attributes = runCatching { Files.readAttributes(file, BasicFileAttributes::class.java) }.getOrNull() ?: throw gone(pc)
         val photo = photoOf(file, attributes)
         if (Kinds.extension(photo.name.orEmpty()) !in Kinds.readable) return photo
+        // Not for one only in OneDrive: reading even its first bytes would download all of it.
+        if (Thumbnails.onlyInCloud(file)) return photo
         // Its size, from its first few bytes, where Java can read them.
         val (width, height) = runCatching {
             ImageIO.createImageInputStream(file.toFile()).use { input ->

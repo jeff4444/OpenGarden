@@ -56,6 +56,10 @@ internal object PagesCheck {
         e.code
     }
 
+    private fun oneDriveRunning(): Boolean = ProcessHandle.allProcesses().anyMatch { p ->
+        p.info().command().map { it.endsWith("\\OneDrive.exe", ignoreCase = true) }.orElse(false)
+    }
+
     private fun size(bytes: ByteArray?): String = bytes?.let { b ->
         runCatching { ImageIO.read(ByteArrayInputStream(b)) }.getOrNull()?.let { "${it.width}x${it.height}, ${b.size / 1024} KB" } ?: "${b.size} bytes, not a picture"
     } ?: "none"
@@ -135,12 +139,19 @@ internal object PagesCheck {
         roots.firstOrNull()?.let { root ->
             check("nor climbing out of a root", code { files.list(root.path + "\\..\\..", Sort.NAME, null, 10) } == ServiceError.Code.NOT_FOUND)
         }
-        val small = roots.asSequence().flatMap { files.list(it.path, Sort.SIZE, null, 200).items.asSequence() }
-            .filter { !it.folder && it.size in 1..10_000_000 }.minByOrNull { it.size }
+        // A file on this PC's disk: one only in OneDrive would be downloaded, or can't be read at all
+        // while OneDrive isn't running (tried below, apart).
+        val listed = roots.asSequence().flatMap { files.list(it.path, Sort.SIZE, null, 200).items.asSequence() }.filter { !it.folder }.toList()
+        val cloudOnly = listed.filter { Thumbnails.onlyInCloud(Paths.get(it.path)) }
+        say("  of ${listed.size} files on the first pages, ${cloudOnly.size} are only in OneDrive; OneDrive running: ${oneDriveRunning()}")
+        val small = listed.filter { it.size in 1..10_000_000 && it !in cloudOnly }.minByOrNull { it.size }
         if (small != null) {
             val half = small.size / 2
-            val read = files.read(small.path, half).use { it.readBytes().size.toLong() }
+            val read = runCatching { files.read(small.path, half).use { it.readBytes().size.toLong() } }.getOrDefault(-1L)
             check("a file read from its middle: $read of ${small.size} bytes", read == small.size - half)
+        }
+        if (!oneDriveRunning()) cloudOnly.firstOrNull()?.let { away ->
+            check("one only in OneDrive, with OneDrive not running, is refused plainly", code { files.read(away.path, 0).close() } == ServiceError.Code.FAILED)
         }
         val document = roots.asSequence().flatMap { files.list(it.path, Sort.NAME, null, 200).items.asSequence() }.firstOrNull { !it.folder && !it.thumbnail }
         if (document != null) check("no thumbnail of a file that has none", files.thumbnail(document.path, 256) == null)
@@ -153,10 +164,18 @@ internal object PagesCheck {
         for (album in albums.filter { it.name in special }) say("  ${album.name}: ${album.count}")
         say("  and ${albums.count { it.name !in special }} folders in Pictures with ${albums.filter { it.name !in special }.sumOf { it.count ?: 0 }} photos and videos, looked through in $looked ms")
         val all = photos.list(null, null, 200)
-        say("  all: ${all.total}, of them videos on the first page: ${all.items.count { it.video }}")
+        val onDisk = { id: String -> !Thumbnails.onlyInCloud(Paths.get(id)) }
+        say("  all: ${all.total}, of them videos on the first page: ${all.items.count { it.video }}, only in OneDrive on the first page: ${all.items.count { !onDisk(it.id) }}")
         check("newest first", all.items.zipWithNext().all { (a, b) -> a.taken >= b.taken })
         check("albums add up to all", albums.sumOf { it.count ?: 0 } == all.total)
-        val picture = all.items.firstOrNull { !it.video }
+        all.items.firstOrNull { !it.video && !onDisk(it.id) }?.let { away ->
+            var thumb: ByteArray? = null
+            val time = measureTimeMillis { thumb = photos.thumbnail(away.id, 256) }
+            say("  newest picture only in OneDrive: thumbnail ${size(thumb)} in $time ms (none while OneDrive isn't running)")
+            check("its thumbnail didn't download it", Thumbnails.onlyInCloud(Paths.get(away.id)))
+        }
+        // The rest with ones on the disk, so what's tried is this code and not OneDrive.
+        val picture = photos.list(null, null, 1000).items.firstOrNull { !it.video && onDisk(it.id) }
         if (picture != null) {
             var thumb: ByteArray? = null
             var preview: ByteArray? = null
@@ -166,10 +185,10 @@ internal object PagesCheck {
             check("its thumbnail fits 256", thumb?.let { b -> ImageIO.read(ByteArrayInputStream(b))?.let { maxOf(it.width, it.height) <= 256 } } == true)
             val stat = photos.stat(picture.id)
             check("stat gives the same photo", stat.id == picture.id && stat.size == picture.size)
-            val head = photos.read(picture.id, 0).use { it.readNBytes(16) }
+            val head = runCatching { photos.read(picture.id, 0).use { it.readNBytes(16) } }.getOrDefault(ByteArray(0))
             check("its original starts as a picture does", head.size == 16)
         }
-        val video = photos.list(null, null, 1000).items.firstOrNull { it.video }
+        val video = photos.list(null, null, 1000).items.firstOrNull { it.video && onDisk(it.id) }
         if (video != null) {
             var thumb: ByteArray? = null
             val time = measureTimeMillis { thumb = photos.thumbnail(video.id, 256) }
