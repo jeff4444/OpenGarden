@@ -339,6 +339,7 @@ file. A frame is never more than the link's 1 MiB.
 | 9 | PIECE | `{s, at}`: part of stream `s`, from byte `at` of the file | up to 256 KiB of the file |
 | 10 | WINDOW | `{s, n, from}`: the sender may send `n` more pieces; the first window of a stream this device receives says `from`, where to start | none |
 | 11 | END | `{s, size, sha}`: that was all of stream `s`: the file's whole size and the SHA-256 (hex) of all of it, from byte 0 | none |
+| 12 | HELLO | `{}`: tell me your catalogue and overview. Sent on every new link alongside this device's own, since a catalogue sent unasked can arrive before the other end's feature is listening and be lost. Answered with CATALOGUE and the overview event; an older app ignores it | none |
 
 A kind a device doesn't know is ignored. `id` numbers an ask; `s` numbers a stream, chosen at
 random by the device that asks for it. A device answers only the asks it was sent, and takes

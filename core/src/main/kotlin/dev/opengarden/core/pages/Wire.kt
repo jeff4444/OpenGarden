@@ -47,6 +47,8 @@ internal object Wire {
     const val PIECE = 9
     const val WINDOW = 10
     const val END = 11
+    /** "Tell me your catalogue and overview": sent on every link, since one sent unasked can arrive before the other end listens. */
+    const val HELLO = 12
 
     /** How much of a file goes in one piece. */
     const val PIECE_SIZE = 256 * 1024

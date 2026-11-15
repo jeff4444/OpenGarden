@@ -96,7 +96,7 @@ class DeviceServices(
         // A link pages couldn't travel on yet (an older app's) can be replaced by one they can,
         // with no coming or going in between: the hello that didn't go is said again.
         for (id in unheard.toList()) {
-            if (id !in link.here) unheard -= id else if (server.linked(id)) unheard -= id
+            if (id !in link.here) unheard -= id else if (greet(id)) unheard -= id
         }
         val linked = member.state.linked
         val seen = HashSet<String>()
@@ -140,9 +140,16 @@ class DeviceServices(
     /** Linked members that haven't heard this device's catalogue yet. */
     private val unheard: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
 
+    /**
+     * Says this device's catalogue and overview to [member], and asks for its: one it sent when the
+     * link came up may have arrived before this feature was listening (a computer adds it a moment
+     * after the garden starts), and would be lost. False if the link can't carry pages yet.
+     */
+    private fun greet(member: String): Boolean = server.linked(member) && link.send(member, Wire.HELLO, Wire.header())
+
     override fun linked(member: String) {
         link.here += member
-        if (server.linked(member)) unheard -= member else unheard += member
+        if (greet(member)) unheard -= member else unheard += member
         client.linked(member)
         engine.linked(member)
     }
@@ -170,6 +177,7 @@ class DeviceServices(
     private fun route(from: String, frame: Wire.Frame) {
         when (frame.kind) {
             Wire.CATALOGUE -> client.catalogueHeard(from, frame)
+            Wire.HELLO -> server.linked(from)
             Wire.ASK -> server.ask(from, frame)
             Wire.ANSWER -> client.answer(from, frame)
             Wire.MORE -> client.more(from, frame)
