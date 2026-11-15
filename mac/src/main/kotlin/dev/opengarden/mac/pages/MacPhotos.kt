@@ -63,9 +63,16 @@ class MacPhotos(
 
     private class Original(val file: File, val name: String?, val mime: String?, @Volatile var used: Long)
 
+    @Volatile private var watching = false
+
     init {
         layer.on("photos.changed") { pages.changes.photosChanged() }
-        thread(name = "pages-photos", isDaemon = true) { if (status().first == "allowed") layer.ask("photos.watch") }
+        thread(name = "pages-photos", isDaemon = true) { if (status().first == "allowed") watch() }
+    }
+
+    /** Hears the library change, once it may be read (it may have been allowed in System Settings since). */
+    private fun watch() {
+        if (!watching) watching = layer.ask("photos.watch")?.bool("watching") == true
     }
 
     /** What Photos says: whether the library may be read, and whether things may be added. */
@@ -96,7 +103,7 @@ class MacPhotos(
             "unasked" -> {
                 // Waits for the person's answer.
                 layer.ask("photos.ask", 600)
-                if (status().first == "allowed") layer.ask("photos.watch")
+                if (status().first == "allowed") watch()
                 pages.changes.catalogueChanged()
             }
             else -> {
@@ -128,6 +135,12 @@ class MacPhotos(
         val photo = photo(call("photos.stat", 30) { put("id", id) }) ?: throw failed(pages.words.gone("photo"), ServiceError.Code.NOT_FOUND)
         return written[id]?.let { photo.copy(size = it.file.length()) } ?: photo
     }
+
+    /**
+     * Whether the original is only in iCloud, so fetching it means Photos downloading it first
+     * ("Getting it from iCloud on Jeff's MacBook Pro"). Null if Photos won't say.
+     */
+    fun inCloud(id: String): Boolean? = runCatching { call("photos.stat", 30) { put("id", id) }.bool("inCloud") }.getOrNull()
 
     override fun thumbnail(id: String, size: Int): ByteArray? = call("photos.picture", 30) {
         put("id", id)
@@ -221,7 +234,7 @@ class MacPhotos(
     private fun call(command: String, seconds: Long, with: kotlinx.serialization.json.JsonObjectBuilder.() -> Unit = {}): JsonObject {
         val answer = layer.ask(command, seconds, with) ?: throw failed(pages.words.noNative(), ServiceError.Code.BUSY)
         return when (answer.error) {
-            null -> answer
+            null -> answer.also { watch() }
             "denied" -> throw failed(readiness().second ?: pages.words.needs("Photos"), ServiceError.Code.NEEDS_PERMISSION)
             "missing" -> throw failed(pages.words.gone("photo"), ServiceError.Code.NOT_FOUND)
             else -> throw failed(pages.words.wrong())

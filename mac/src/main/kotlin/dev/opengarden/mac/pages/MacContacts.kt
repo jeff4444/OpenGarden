@@ -42,7 +42,7 @@ class MacContacts(private val layer: Layer, private val pages: MacPages) : Conta
             kept = null
             names = null
         }
-        thread(name = "pages-contacts", isDaemon = true) { if (status() == "allowed") layer.ask("contacts.watch") }
+        thread(name = "pages-contacts", isDaemon = true) { if (status() == "allowed") watch() }
     }
 
     private fun status(): String = layer.ask("contacts.status", 3)?.str("status") ?: "unknown"
@@ -59,7 +59,7 @@ class MacContacts(private val layer: Layer, private val pages: MacPages) : Conta
             "allowed" -> pages.changes.catalogueChanged()
             "unasked" -> {
                 layer.ask("contacts.ask", 600)
-                if (status() == "allowed") layer.ask("contacts.watch")
+                if (status() == "allowed") watch()
                 pages.changes.catalogueChanged()
             }
             else -> {
@@ -109,11 +109,18 @@ class MacContacts(private val layer: Layer, private val pages: MacPages) : Conta
     private fun load(): List<Contact> {
         val answer = layer.ask("contacts.all", 60) ?: throw failed(pages.words.noNative(), ServiceError.Code.BUSY)
         when (answer.error) {
-            null -> {}
+            null -> watch()
             "denied" -> throw failed(readiness().second ?: pages.words.needs("Contacts"), ServiceError.Code.NEEDS_PERMISSION)
             else -> throw failed(pages.words.wrong())
         }
         return answer.list("people").mapNotNull { (it as? JsonObject)?.let(::contact) }
+    }
+
+    @Volatile private var watching = false
+
+    /** Hears Contacts change, once it may be read (it may have been allowed in System Settings since). */
+    private fun watch() {
+        if (!watching) watching = layer.ask("contacts.watch")?.bool("watching") == true
     }
 
     companion object {

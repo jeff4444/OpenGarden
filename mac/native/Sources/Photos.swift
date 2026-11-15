@@ -188,8 +188,43 @@ enum PhotoLibrary {
         if detail, let (data, named) = resources(asset) {
             found["name"] = name(data, named)
             found["mime"] = Pages.mime(data.uniformTypeIdentifier) ?? NSNull()
+            if let local = onThisMac(data) { found["inCloud"] = !local }
         }
         return found
+    }
+
+    /// Whether the original is on this Mac's disk, or only in iCloud. Asks Photos for its bytes
+    /// without letting it go to the network, and stops at the first piece. Nil if Photos won't say.
+    private static func onThisMac(_ resource: PHAssetResource) -> Bool? {
+        let manager = PHAssetResourceManager.default()
+        let options = PHAssetResourceRequestOptions()
+        options.isNetworkAccessAllowed = false
+        let lock = NSLock()
+        let done = DispatchSemaphore(value: 0)
+        var local: Bool?
+        var request: PHAssetResourceDataRequestID = 0
+        func settle(_ answer: Bool?) -> Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            guard local == nil, let answer else { return false }
+            local = answer
+            return true
+        }
+        request = manager.requestData(for: resource, options: options, dataReceivedHandler: { _ in
+            if settle(true) {
+                manager.cancelDataRequest(request)
+                done.signal()
+            }
+        }, completionHandler: { error in
+            // 3164: it would need the network, so it's only in iCloud.
+            let answer: Bool? = error == nil ? true : (error as NSError?)?.code == 3164 ? false : nil
+            _ = settle(answer)
+            done.signal()
+        })
+        _ = done.wait(timeout: .now() + 3)
+        lock.lock()
+        defer { lock.unlock() }
+        return local
     }
 
     /// The original's name, with the extension of what is really sent (an edited HEIC can be a JPEG).

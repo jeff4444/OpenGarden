@@ -181,12 +181,31 @@ class MacMessages(
     /** Messages can't be told something was read from outside it; reading it in Messages on the Mac does that. */
     override fun markRead(conversation: String) {}
 
-    override fun attachment(id: String, offset: Long): InputStream {
+    /**
+     * A picture of an attachment no bigger than [size], made by QuickLook here (so a HEIC photo or
+     * a video arrives as a small JPEG). Null when it has none. For core's attachmentThumbnail.
+     */
+    fun attachmentPicture(id: String, size: Int): ByteArray? {
+        val file = attachmentFile(id)
+        if (!MacFiles.thumbnailable(file.fileName.toString())) return null
+        return layer.ask("files.thumb", 20) {
+            put("path", file.toString())
+            put("size", size)
+        }?.bytes("data")
+    }
+
+    /** Where Messages keeps an attachment: only ever inside its own folder. */
+    private fun attachmentFile(id: String): java.nio.file.Path {
         val row = query("SELECT filename AS file FROM attachment WHERE guid = ?", listOf(id)).firstOrNull()
             ?: throw failed(pages.words.gone("attachment"), ServiceError.Code.NOT_FOUND)
         val path = row.text("file")?.let(::expand) ?: throw failed(pages.words.gone("attachment"), ServiceError.Code.NOT_FOUND)
         val file = File(path).toPath().toAbsolutePath().normalize()
         if (!file.startsWith(messagesFolder)) throw failed(pages.words.gone("attachment"), ServiceError.Code.NOT_FOUND)
+        return file
+    }
+
+    override fun attachment(id: String, offset: Long): InputStream {
+        val file = attachmentFile(id)
         return try {
             val channel = FileChannel.open(file, StandardOpenOption.READ)
             channel.position(offset.coerceAtLeast(0))

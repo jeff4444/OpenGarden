@@ -153,6 +153,16 @@ class MessagesTest {
     }
 
     @Test
+    fun `an attachment's picture is made here, small`() {
+        val image = java.awt.image.BufferedImage(1200, 900, java.awt.image.BufferedImage.TYPE_INT_RGB)
+        javax.imageio.ImageIO.write(image, "jpg", File(scratch.home, "Library/Messages/Attachments/ab/01/a1/photo.jpg"))
+        val bytes = messages.attachmentPicture("a1", 160)!!
+        val picture = javax.imageio.ImageIO.read(java.io.ByteArrayInputStream(bytes))
+        assertTrue(picture.width <= 160 && picture.height <= 160)
+        assertEquals(ServiceError.Code.NOT_FOUND, assertFailsWith<ServiceError> { messages.attachmentPicture("a3", 160) }.code)
+    }
+
+    @Test
     fun `a new message is heard as it lands`() {
         messages.conversations(null, 50)
         ChatFixture.sqlite(
