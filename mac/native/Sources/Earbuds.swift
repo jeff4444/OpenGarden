@@ -79,10 +79,19 @@ final class Earbuds: NSObject {
             device = paired.first { ($0.name ?? "").contains("AirPods") }
         }
         if scanner == nil {
-            scanner = AdvertScanner(onState: { [weak self] state in self?.bluetooth = state }) { [weak self] data, _, _, name in
+            scanner = AdvertScanner(onState: { [weak self] state in self?.bluetooth = state }) { [weak self] data, _, identifier, name in
                 // macOS only knows a name for (and only decrypts) broadcasts from AirPods it is
                 // paired with, which keeps the neighbours' AirPods out.
-                guard let self, let name, let mine = self.device?.name, name == mine, let heard = ProximityAdvert(data) else { return }
+                guard let self else { return }
+                let mine = self.device?.name
+                guard let name, let mine, self.isMine(name: name, mine: mine, id: identifier), let heard = ProximityAdvert(data) else {
+                    // An AirPods-style broadcast that isn't taken as these AirPods: say what macOS
+                    // labelled it, now and then, for working out why the earbuds go unheard.
+                    // (Unlabelled ones are AirPods this Mac isn't paired with: the filter working.)
+                    if let name, ProximityAdvert(data) != nil { self.noteRefused(name: name, mine: mine) }
+                    return
+                }
+                if Date().timeIntervalSince(self.advertAt) > 10 { Self.diag("heard them again (\(name))") }
                 self.advert = heard
                 self.advertAt = Date()
             }
@@ -95,6 +104,50 @@ final class Earbuds: NSObject {
         }
         if timer == nil {
             timer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in self?.report() }
+        }
+    }
+
+    /** CoreBluetooth's ID for these AirPods' broadcasts, once one has been taken as theirs. */
+    private var theirID: UUID?
+
+    /**
+     * Whether a broadcast macOS labelled [name] is from these AirPods. macOS only labels (and
+     * decrypts) broadcasts from AirPods it is paired with, but the paired device's name and the
+     * label can differ: on 14 Nov 2026 the paired name went from "Jeff's AirPods Pro" to plain
+     * "AirPods Pro" while the broadcasts kept saying "Jeff's AirPods Pro", and the Mac stopped
+     * hearing them. So: the same name, or one name inside the other, and from then on the same
+     * CoreBluetooth ID whatever the label.
+     */
+    private func isMine(name: String, mine: String, id: UUID) -> Bool {
+        if let theirID { return id == theirID || name == mine }
+        guard name == mine || name.contains(mine) || mine.contains(name) else { return false }
+        theirID = id
+        return true
+    }
+
+    private var refusedNotedAt = Date.distantPast
+
+    private func noteRefused(name: String?, mine: String?) {
+        guard Date().timeIntervalSince(refusedNotedAt) > 5 else { return }
+        refusedNotedAt = Date()
+        Self.diag("an AirPods broadcast labelled \(name.map { "'\($0)'" } ?? "with no name"), not taken (paired AirPods: \(mine.map { "'\($0)'" } ?? "none"))")
+    }
+
+    /// A line in the garden folder's native.log, for working things out (kept short: 256 KB).
+    static func diag(_ line: String) {
+        let dir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/OpenGarden")
+        let file = dir.appendingPathComponent("native.log")
+        let stamp = ISO8601DateFormatter.string(from: Date(), timeZone: .current, formatOptions: [.withFullTime, .withFractionalSeconds])
+        guard let bytes = "\(stamp) \(line)\n".data(using: .utf8) else { return }
+        if let size = (try? FileManager.default.attributesOfItem(atPath: file.path)[.size] as? Int), size > 256 * 1024 {
+            try? FileManager.default.removeItem(at: file)
+        }
+        if let handle = try? FileHandle(forWritingTo: file) {
+            handle.seekToEndOfFile()
+            handle.write(bytes)
+            try? handle.close()
+        } else {
+            try? bytes.write(to: file)
         }
     }
 

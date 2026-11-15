@@ -102,8 +102,9 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
     private var yieldedAt = 0L
     private var explained = false
     private var ticked = 0L
-    /** The member this device is giving way to, until it has them. */
+    /** The member this device is giving way to, until it has them, and how long it waits for that. */
     private var givingTo: String? = null
+    private var givingWait = TAKE_TIMEOUT
     private var takeForSound = false
     private var takeInterrupting = false
     private var settlingUntil = 0L
@@ -213,9 +214,11 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
             // back (a pause takes a moment to land, and it would look like it is still playing).
             armed = false
             if (seen.playing) hands.pause()
-            givingTo = said.entries.firstOrNull { it.value.state == Beacon.State.TAKING }?.key
+            val taker = said.entries.firstOrNull { it.value.state == Beacon.State.TAKING }
+            givingTo = taker?.key
+            givingWait = takeTimeout(taker?.value?.kind)
             // Leaving while giving way is letting go, not being taken from.
-            releasingUntil = now + TAKE_TIMEOUT + RELEASING_FOR
+            releasingUntil = now + givingWait + RELEASING_FOR
             hands.note("giving way to a device that is taking them; ${situation(now)}")
         }
         givingTo?.let { taker ->
@@ -234,7 +237,7 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
                     hands.release()
                 }
                 // It never got them: they stay here.
-                now - yieldedAt > TAKE_TIMEOUT -> {
+                now - yieldedAt > givingWait -> {
                     givingTo = null
                     releasingUntil = 0L
                     hands.note("the device taking them didn't get them; keeping them; ${situation(now)}")
@@ -256,7 +259,7 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
         )
 
         if (taking) {
-            if (now - takeStarted > TAKE_TIMEOUT) takeEnded(false, "no answer in ${TAKE_TIMEOUT / 1000} s")
+            if (now - takeStarted > takeTimeout(self)) takeEnded(false, "no answer in ${takeTimeout(self) / 1000} s")
             return
         }
 
@@ -420,6 +423,14 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
         /** The person is using this device right now: touched within this. */
         private const val IN_USE_NOW = 2_000L
         const val TAKE_TIMEOUT = 10_000L
+        /**
+         * A PC's take: Windows connects the earbuds' sound about 10 s after it first asks (seen on
+         * a Windows 11 PC with AirPods Pro 3, however long after the old device let go it asked).
+         */
+        const val PC_TAKE_TIMEOUT = 15_000L
+
+        /** How long a take by a device of [kind] may run. */
+        fun takeTimeout(kind: DeviceKind?): Long = if (kind == DeviceKind.PC) PC_TAKE_TIMEOUT else TAKE_TIMEOUT
         /** After a take that didn't bring them, a sound doesn't try again for this long. */
         const val RETRY_AFTER = 60_000L
         /** A device about to take the earbuds from one that is playing says so for this long. */

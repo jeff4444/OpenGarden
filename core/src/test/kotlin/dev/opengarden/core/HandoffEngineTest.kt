@@ -401,4 +401,27 @@ class HandoffEngineTest {
         assertFalse("release" in did)
         assertTrue(here)
     }
+
+    @Test
+    fun `a PC's take has longer, and a device giving way to a PC waits as long`() {
+        // Windows connects the sound about 10 s after it first asks.
+        with(Device(DeviceKind.PC)) {
+            pass(1_000)
+            touch(); play()
+            pass(300)
+            assertTrue(took())
+            pass(12_000)
+            assertFalse("take ended" in engine.last)
+            connected()
+            assertEquals("Connected", engine.last)
+        }
+        with(Device(DeviceKind.PHONE)) {
+            here = true; playing = true
+            pass(1_000)
+            pass(12_000, during = { engine.heard("pc", DeviceKind.PC, Beacon.State.TAKING, now) })
+            assertFalse("release" in did)
+            pass(500, during = { engine.heard("pc", DeviceKind.PC, Beacon.State.BUSY, now) })
+            assertTrue("release" in did)
+        }
+    }
 }
