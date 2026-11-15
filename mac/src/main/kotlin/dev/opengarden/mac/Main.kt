@@ -26,7 +26,7 @@ import dev.opengarden.desktop.Host
 import dev.opengarden.desktop.Native
 import dev.opengarden.desktop.desktopApp
 import dev.opengarden.desktop.drawMark
-import dev.opengarden.core.pages.Changes
+import dev.opengarden.core.pages.DeviceServices
 import dev.opengarden.core.pages.Sources
 import dev.opengarden.mac.pages.MacPages
 import dev.opengarden.mac.pages.NativeLayer
@@ -72,9 +72,12 @@ object MacHost : Host {
         return made.sources
     }
 
-    /** Hands the sources the device services' [Changes], so other devices' open pages hear what changes here. */
-    fun started(changes: Changes) {
-        pages?.changes = changes
+    /**
+     * Hands the sources the device services' [Changes], so other devices' open pages hear what
+     * changes here. Becomes `override` once desktop's Host has `serving` (pages-screens).
+     */
+    fun serving(services: DeviceServices) {
+        pages?.changes = services.changes
     }
 
     /** What this Mac is called, read once ("Jeff's MacBook Pro"). */
