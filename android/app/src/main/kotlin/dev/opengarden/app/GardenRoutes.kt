@@ -27,6 +27,7 @@ import android.os.SystemClock
 import android.provider.Settings
 import android.util.Log
 import android.view.WindowManager
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -74,8 +75,11 @@ import dev.opengarden.ui.GardenLook
 import dev.opengarden.ui.GardenScreen
 import dev.opengarden.ui.GardenView
 import dev.opengarden.ui.Lines
+import dev.opengarden.app.pages.rememberPhonePageHost
 import dev.opengarden.ui.LocalDevicePages
+import dev.opengarden.ui.LocalPageHost
 import dev.opengarden.ui.LocalSharing
+import dev.opengarden.ui.rememberPageNavigation
 import dev.opengarden.ui.PictureOf
 import dev.opengarden.ui.ScanScreen
 import dev.opengarden.ui.Scanning
@@ -132,6 +136,7 @@ fun GardenSurface(content: @Composable () -> Unit) {
     CompositionLocalProvider(
         LocalDevicePages provides app.garden.services.pages,
         LocalSharing provides app.garden.services.sharing,
+        LocalPageHost provides rememberPhonePageHost(),
     ) {
         GardenLook(font = inter, dark = dark, pictures = PhonePictures, content = content)
     }
@@ -599,10 +604,15 @@ fun DevicePageRoute(
         else -> Lines.memberPage(record!!, state)
     }
 
+    // Back inside another device's page (a conversation, a folder, a photo) goes back there first.
+    val navigation = rememberPageNavigation(id)
+    BackHandler(navigation.canGoBack) { navigation.back() }
+
     GardenSurface {
         DevicePageScreen(
             view = view,
             onBack = onBack,
+            navigation = navigation,
             onAction = {
                 devices[MacAddress(id)]?.let { device ->
                     unreachable = false
