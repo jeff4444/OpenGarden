@@ -200,8 +200,9 @@ private fun Grid(model: DevicePageModel, nav: PageNavigation, list: Paged<Photo>
 private fun Cell(model: DevicePageModel, nav: PageNavigation, photo: Photo, list: Paged<Photo>, modifier: Modifier) {
     val picture = rememberPicture("${model.id}/photo/${photo.id}") { model.pages.photoThumbnail(model.id, photo, 256) }
     val chosen = photo.id in nav.selected
-    // An away device's picture that this device didn't keep is a plain grey square.
-    val placeholder = if (!model.device.here) look.colors.track.copy(alpha = 0.55f) else softColour(photo.id)
+    // Until its thumbnail arrives, a photo is a plain grey square (paler for an away device's that
+    // this device didn't keep): colours would look like pictures that aren't there.
+    val placeholder = if (!model.device.here) look.colors.track.copy(alpha = 0.55f) else look.colors.track
     val shape = RoundedCornerShape(10.dp)
     val says = (if (photo.video) "Video" else "Photo") + ", " + PageWords.clock(photo.taken) +
         (photo.durationMs?.let { ", " + PageWords.length(it) } ?: "") + (if (chosen) ", chosen" else "")
