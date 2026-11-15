@@ -29,6 +29,7 @@ import android.util.Log
 import android.view.WindowManager
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -73,6 +74,8 @@ import dev.opengarden.ui.GardenLook
 import dev.opengarden.ui.GardenScreen
 import dev.opengarden.ui.GardenView
 import dev.opengarden.ui.Lines
+import dev.opengarden.ui.LocalDevicePages
+import dev.opengarden.ui.LocalSharing
 import dev.opengarden.ui.PictureOf
 import dev.opengarden.ui.ScanScreen
 import dev.opengarden.ui.Scanning
@@ -112,16 +115,26 @@ private val inter = FontFamily(
 
 private val Context.app get() = applicationContext as LibrePodsApplication
 
-/** OpenGarden's own screens, in its look, light or dark as the app is set. */
+/**
+ * OpenGarden's own screens, in its look, light or dark as the app is set. Every one of them stands
+ * on this, so this is also where the device pages reach the garden ([LocalDevicePages],
+ * [LocalSharing]): the shared screens read them and never touch the garden themselves.
+ */
 @Composable
 fun GardenSurface(content: @Composable () -> Unit) {
-    val settings by LocalContext.current.app.appDataRepository.settings.collectAsState()
+    val app = LocalContext.current.app
+    val settings by app.appDataRepository.settings.collectAsState()
     val dark = when (settings.nightMode) {
         NightTheme.Dark -> true
         NightTheme.Light -> false
         NightTheme.System -> isSystemInDarkTheme()
     }
-    GardenLook(font = inter, dark = dark, pictures = PhonePictures, content = content)
+    CompositionLocalProvider(
+        LocalDevicePages provides app.garden.services.pages,
+        LocalSharing provides app.garden.services.sharing,
+    ) {
+        GardenLook(font = inter, dark = dark, pictures = PhonePictures, content = content)
+    }
 }
 
 /** The steps a phone goes through when it joins. One more comes with the shared clipboard. */

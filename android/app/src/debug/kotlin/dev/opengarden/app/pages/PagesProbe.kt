@@ -1,0 +1,245 @@
+/*
+    OpenGarden: one garden for your Android phones, Macs and earbuds.
+    Copyright (C) 2026 OpenGarden contributors
+
+    This program is free software: you can redistribute it and/or modify
+    it under the terms of the GNU General Public License as published by
+    the Free Software Foundation, either version 3 of the License, or
+    any later version.
+
+    This program is distributed in the hope that it will be useful,
+    but WITHOUT ANY WARRANTY; without even the implied warranty of
+    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+    GNU General Public License for more details.
+
+    You should have received a copy of the GNU General Public License
+    along with this program.  If not, see <https://www.gnu.org/licenses/>.
+*/
+
+package dev.opengarden.app.pages
+
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.graphics.BitmapFactory
+import android.os.Build
+import android.util.Log
+import dev.opengarden.core.pages.Category
+import dev.opengarden.core.pages.Changes
+import dev.opengarden.core.pages.Conversation
+import dev.opengarden.core.pages.Destination
+import dev.opengarden.core.pages.MediaAction
+import dev.opengarden.core.pages.Message
+import dev.opengarden.core.pages.Note
+import dev.opengarden.core.pages.Overview
+import dev.opengarden.core.pages.ServiceError
+import dev.opengarden.core.pages.Sort
+import me.kavishdevar.librepods.LibrePodsApplication
+import java.io.File
+import java.security.MessageDigest
+
+/**
+ * Debug builds only: calls this phone's device-page sources from adb, as the device services
+ * will, and logs what they answer under the tag PagesProbe.
+ *
+ *     adb shell am broadcast -n dev.opengarden.dev/dev.opengarden.app.pages.PagesProbe --es what overview
+ *     … --es what list --es a /storage/emulated/0/Download --es b modified
+ *
+ * (two dashes before "es"). On a real phone it logs only counts and shapes, never what is in
+ * them: the phone holds someone's own messages, contacts and photos. On the emulator, which holds
+ * made-up ones, it logs them in full. Sending a text works only on the emulator.
+ */
+class PagesProbe : BroadcastReceiver() {
+
+    private val emulator = Build.HARDWARE in setOf("ranchu", "goldfish") || Build.FINGERPRINT.contains("generic")
+
+    override fun onReceive(context: Context, intent: Intent) {
+        val pages = (context.applicationContext as LibrePodsApplication).garden.pages
+        val what = intent.getStringExtra("what") ?: "catalogue"
+        val a = intent.getStringExtra("a")
+        val b = intent.getStringExtra("b")
+        val c = intent.getStringExtra("c")
+        folder = intent.getStringExtra("folder")
+        val pending = goAsync()
+        Thread {
+            try {
+                run(context, pages, what, a, b, c)
+            } catch (e: ServiceError) {
+                say("$what: ServiceError ${e.code}: ${e.words}")
+            } catch (e: Throwable) {
+                say("$what: ${e.javaClass.simpleName}: ${e.message}")
+                Log.w(TAG, e)
+            } finally {
+                say("$what: done")
+                pending.finish()
+            }
+        }.start()
+    }
+
+    private fun say(line: String) {
+        Log.i(TAG, line)
+    }
+
+    /** [text] itself on the emulator; on a phone, only how long it is. */
+    private fun shown(text: String?): String = when {
+        text == null -> "null"
+        emulator -> "\"$text\""
+        else -> "<${text.length} chars>"
+    }
+
+    private fun run(context: Context, pages: PhoneSources, what: String, a: String?, b: String?, c: String?) {
+        val out = File(context.cacheDir, "probe").apply { mkdirs() }
+        fun image(name: String, bytes: ByteArray?) {
+            if (bytes == null) return say("$what: no image")
+            val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, o)
+            File(out, name).writeBytes(bytes)
+            say("$what: image ${o.outWidth}x${o.outHeight} ${o.outMimeType} ${bytes.size} bytes, in ${File(out, name).path}")
+        }
+        fun stream(s: java.io.InputStream) {
+            val digest = MessageDigest.getInstance("SHA-256")
+            var total = 0L
+            s.use { input ->
+                val buffer = ByteArray(256 * 1024)
+                while (true) {
+                    val n = input.read(buffer)
+                    if (n < 0) break
+                    digest.update(buffer, 0, n)
+                    total += n
+                }
+            }
+            say("$what: $total bytes, sha256 ${digest.digest().joinToString("") { "%02x".format(it) }.take(16)}…")
+        }
+
+        when (what) {
+            "catalogue" -> for (category in Category.entries) {
+                val source = pages.sources.of(category) ?: continue
+                val (ready, needs) = source.readiness()
+                say("catalogue: ${category.name.lowercase()} $ready needs=${needs ?: "-"} abilities=${source.abilities().sorted()}")
+            }
+            "tap" -> {
+                pages.tap = Tap()
+                say("tap: listening to changes")
+            }
+            "untap" -> pages.tap = null
+            "recheck" -> pages.recheck()
+
+            "overview" -> {
+                val o = pages.overview.overview()
+                if (emulator) say("overview: $o")
+                else say("overview: battery=${o.battery != null} charging=${o.charging} storage=${o.storageFree != null && o.storageTotal != null} system=${o.system} network=${o.network} ringer=${o.ringer != null} playing=${if (o.playing == null) "none" else "present, title=${o.playing?.title != null}"}")
+            }
+            "ring" -> pages.overview.ring()
+            "stopring" -> pages.ringing.stop()
+            "media" -> pages.overview.media(MediaAction.valueOf((a ?: "pause").uppercase()))
+
+            "roots" -> pages.files.roots().forEach { say("roots: ${it.name} ${if (emulator) it.path else ""}") }
+            "list" -> {
+                val page = pages.files.list(a!!, b?.let { Sort.valueOf(it.uppercase()) } ?: Sort.NAME, c, 200)
+                say("list: ${page.items.size} of ${page.total}, next=${page.next}")
+                page.items.forEach { say("list:  ${if (it.folder) "[folder ${it.items}]" else "${it.size} ${it.mime}"} ${shown(it.name)} thumb=${it.thumbnail} modified=${it.modified}") }
+            }
+            "stat" -> pages.files.stat(a!!).let { say("stat: ${shown(it.name)} folder=${it.folder} size=${it.size}") }
+            "search" -> pages.files.search(a!!, b, 200).let { page ->
+                say("search: ${page.items.size}, next=${page.next}")
+                page.items.forEach { say("search:  ${shown(it.path)}") }
+            }
+            "thumb" -> image("file-thumb.jpg", pages.files.thumbnail(a!!, b?.toInt() ?: 256))
+            "read" -> stream(pages.files.read(a!!, b?.toLong() ?: 0))
+            "write" -> {
+                // Writes [c] bytes of a made-up file, then puts it in place.
+                val incoming = pages.files.write(a ?: "probe.txt", c?.toLong() ?: 1000, null, Destination.valueOf((b ?: "downloads").uppercase()), folder)
+                incoming.stream.use { s -> repeat(((c?.toLong() ?: 1000) / 100).toInt()) { s.write(ByteArray(100) { 'x'.code.toByte() }) } }
+                val entry = incoming.commit()
+                say("write: put in place as ${shown(entry.path)} size=${entry.size} mime=${entry.mime}")
+            }
+            "writeabort" -> {
+                val incoming = pages.files.write(a ?: "probe-aborted.txt", 1000, null, Destination.valueOf((b ?: "downloads").uppercase()), folder)
+                incoming.stream.write(ByteArray(500))
+                incoming.abort()
+                say("writeabort: thrown away")
+            }
+
+            "albums" -> pages.photos.albums().forEach { say("albums: ${it.id} ${shown(it.name)} ${it.count}") }
+            "photos" -> {
+                val page = pages.photos.list(a, b, c?.toInt() ?: 200)
+                say("photos: ${page.items.size} of ${page.total}, next=${page.next}")
+                page.items.forEach { say("photos:  ${it.id} video=${it.video} ${it.width}x${it.height} taken=${it.taken} dur=${it.durationMs} size=${it.size} ${it.mime} ${shown(it.name)}") }
+            }
+            "pstat" -> pages.photos.stat(a!!).let { say("pstat: ${it.id} ${it.width}x${it.height} ${shown(it.name)}") }
+            "pthumb" -> image("photo-thumb.jpg", pages.photos.thumbnail(a!!, b?.toInt() ?: 256))
+            "preview" -> image("photo-preview.jpg", pages.photos.preview(a!!, b?.toInt() ?: 1600))
+            "original" -> stream(pages.photos.read(a!!, b?.toLong() ?: 0))
+            "generation" -> say("generation: ${pages.photos.generation()}")
+            "pwrite" -> {
+                // A real little JPEG, into the gallery.
+                val bitmap = android.graphics.Bitmap.createBitmap(64, 48, android.graphics.Bitmap.Config.ARGB_8888).apply { eraseColor(0xff1a7f45.toInt()) }
+                val bytes = bitmap.jpeg()
+                val incoming = pages.photos.write(a ?: "probe.jpg", bytes.size.toLong(), "image/jpeg")
+                incoming.stream.use { it.write(bytes) }
+                say("pwrite: put in place as ${shown(incoming.commit().path)}")
+            }
+
+            "contacts" -> {
+                val page = pages.contacts.list(a, b, c?.toInt() ?: 200)
+                say("contacts: ${page.items.size} of ${page.total}, next=${page.next}")
+                page.items.forEach { say("contacts:  ${it.id} ${shown(it.name)} phones=${if (emulator) it.phones else it.phones.size} emails=${if (emulator) it.emails else it.emails.size} photo=${it.photo}") }
+            }
+            "cphoto" -> image("contact.jpg", pages.contacts.photo(a!!, b?.toInt() ?: 128))
+            "name" -> say("name: ${shown(pages.contacts.nameOf(a!!))}")
+
+            "notes" -> pages.notifications.list().forEach { n ->
+                say("notes:  ${if (emulator) n.key else "<key>"} ${n.app} ${shown(n.title)} ${shown(n.text)} actions=${n.actions.map { "${it.index}:${if (emulator) it.title else "…"}${if (it.reply) "(reply)" else ""}" }} dismissable=${n.dismissable}")
+            }
+            "icon" -> image("icon.png", pages.notifications.icon(a!!))
+            "dismiss" -> pages.notifications.dismiss(a!!)
+            "reply" -> { requireEmulator(); pages.notifications.reply(a!!, b!!.toInt(), c ?: "Made-up reply") }
+            "action" -> { requireEmulator(); pages.notifications.action(a!!, b!!.toInt()) }
+
+            "convs" -> {
+                val page = pages.messages.conversations(a, b?.toInt() ?: 200)
+                say("convs: ${page.items.size}, next=${page.next}")
+                page.items.forEach { say("convs:  ${it.id} ${shown(it.title)} people=${it.people.size} group=${it.group} ${shown(it.snippet)} mine=${it.snippetMine} last=${it.last} unread=${it.unread}") }
+            }
+            "thread" -> {
+                val page = pages.messages.thread(a!!, b, c?.toInt() ?: 50)
+                say("thread: ${page.items.size}, next=${page.next}")
+                page.items.forEach { m -> say("thread:  ${m.id} from=${shown(m.from?.name ?: m.from?.address)} ${shown(m.text)} at=${m.at} delivery=${m.delivery} attachments=${m.attachments.map { "${it.id} ${it.mime}" }}") }
+            }
+            "send" -> {
+                requireEmulator()
+                val message = pages.messages.send(a?.takeIf { it.isNotEmpty() && it.all(Char::isDigit) && it.length < 6 }, if (a != null && a.length >= 6) listOf(a) else emptyList(), b, emptyList())
+                say("send: ${message.id} in ${message.conversation} ${message.delivery}")
+            }
+            "markread" -> pages.messages.markRead(a!!)
+            "attachment" -> stream(pages.messages.attachment(a!!, b?.toLong() ?: 0))
+            "rcs" -> say("rcs: ${pages.messages.rcs()}")
+
+            "ask" -> pages.asker.ask(Category.valueOf(a!!.uppercase()))
+            else -> say("unknown: $what")
+        }
+    }
+
+    /** Set with --es folder: the folder a FOLDER write goes into. */
+    private var folder: String? = null
+
+    private fun requireEmulator() {
+        if (!emulator) throw IllegalStateException("only on the emulator")
+    }
+
+    /** Logs every change the sources tell, as the device services would hear it. */
+    private inner class Tap : Changes {
+        override fun catalogueChanged() = say("change: catalogue")
+        override fun overviewChanged(overview: Overview) = say("change: overview battery=${overview.battery} charging=${overview.charging} ringer=${overview.ringer} network=${overview.network} playing=${overview.playing?.let { "${shown(it.title)} ${it.app} on ${shown(it.output)} playing=${it.playing}" }}")
+        override fun notePosted(note: Note) = say("change: note posted ${note.app} ${shown(note.title)} ${shown(note.text)} actions=${note.actions.size}")
+        override fun noteRemoved(key: String) = say("change: note removed")
+        override fun messageChanged(message: Message) = say("change: message ${message.id} in ${message.conversation} ${shown(message.text)} from=${shown(message.from?.address)} delivery=${message.delivery}")
+        override fun conversationChanged(conversation: Conversation) = say("change: conversation ${conversation.id} ${shown(conversation.title)} unread=${conversation.unread} ${shown(conversation.snippet)}")
+        override fun photosChanged() = say("change: photos")
+        override fun folderChanged(path: String) = say("change: folder")
+    }
+
+    private companion object {
+        const val TAG = "PagesProbe"
+    }
+}

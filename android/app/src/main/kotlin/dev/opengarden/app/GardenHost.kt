@@ -22,7 +22,6 @@ import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
-import android.provider.Settings
 import dev.opengarden.core.Clipboard
 import dev.opengarden.core.ClipboardSync
 import dev.opengarden.core.DeviceKind
@@ -30,6 +29,12 @@ import dev.opengarden.core.DeviceRecord
 import dev.opengarden.core.Invite
 import dev.opengarden.core.JoinRequest
 import dev.opengarden.core.Member
+import dev.opengarden.app.pages.PhoneSources
+import dev.opengarden.app.pages.ShareCopies
+import dev.opengarden.app.pages.phoneName
+import dev.opengarden.core.pages.DeviceServices
+import dev.opengarden.core.pages.PageListener
+import dev.opengarden.core.pages.Transfer
 import dev.opengarden.helper.HelperLink
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -57,7 +62,7 @@ class GardenHost(private val context: Context) {
             override fun describe(id: String, joined: Long) = DeviceRecord(
                 id = id,
                 kind = DeviceKind.PHONE,
-                name = Settings.Global.getString(context.contentResolver, Settings.Global.DEVICE_NAME)?.takeIf { it.isNotBlank() } ?: Build.MODEL,
+                name = phoneName(context),
                 model = Build.MODEL,
                 system = "Android ${Build.VERSION.RELEASE}",
                 features = setOf("earbuds"),
@@ -127,6 +132,32 @@ class GardenHost(private val context: Context) {
             helperRunning = it
             applySharing()
         }
+    }
+
+    /** What this phone shows the rest of the garden on its page, read from Android (dev.opengarden.app.pages). */
+    val pages = PhoneSources(context)
+
+    /**
+     * Device pages: this phone serves what [pages] hold to the other members, and its screens
+     * look at theirs through [DeviceServices.pages]. What it keeps between runs is in its own
+     * folder, not backed up, like the garden.
+     */
+    val services = DeviceServices(member, pages.sources, File(context.noBackupFilesDir, "pages"))
+
+    /** Files handed to OpenGarden by another app's share sheet, kept until they have gone. */
+    internal val shareCopies = ShareCopies(context)
+
+    init {
+        member.add(services)
+        pages.changes = services.changes
+        pages.start()
+        // The phone stays awake, and its Wi-Fi quick, while it is sending; never otherwise.
+        services.pages.listen(object : PageListener {
+            override fun transfersChanged(transfers: List<Transfer>) {
+                pages.locks.holdWhile(transfers.any { it.outgoing && it.state == Transfer.State.RUNNING })
+                shareCopies.settled(transfers)
+            }
+        })
     }
 
     @Synchronized
