@@ -2,4 +2,8 @@
 <paths>
     <files-path name="logs" path="logs/"/>
     <external-files-path name="recordings" path="Recordings/"/>
+    <!-- Device pages: a copy fetched from another device, opened with the app that opens it here
+         (in the app's cache, or in shared storage such as Download). -->
+    <cache-path name="pages" path="."/>
+    <external-path name="storage" path="."/>
 </paths>

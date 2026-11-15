@@ -53,9 +53,31 @@
     <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <!-- The adb library's manifest names no target Android version, which makes the build add
-         these two on its behalf. Nothing in OpenGarden touches shared storage: take them out. -->
+         these two on its behalf. They mean nothing on the Androids OpenGarden runs on: take them out. -->
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" tools:node="remove" />
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" tools:node="remove" />
+
+    <!-- Device pages (dev.opengarden.app.pages): what this phone shows your other devices. Each is
+         asked for only when another device's page needs it, and each tab can be switched off. -->
+    <!-- Files: shared storage (Download, DCIM, Documents and the rest), under All files access. -->
+    <uses-permission
+        android:name="android.permission.MANAGE_EXTERNAL_STORAGE"
+        tools:ignore="ScopedStorage" />
+    <!-- Photos: the photos and videos, with where they were taken kept in the originals. Declaring
+         the "selected photos" one makes a partial choice say so, rather than pass for all. -->
+    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
+    <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
+    <uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED" />
+    <uses-permission android:name="android.permission.ACCESS_MEDIA_LOCATION" />
+    <!-- Contacts, read only, and the names in Messages. -->
+    <uses-permission android:name="android.permission.READ_CONTACTS" />
+    <!-- Messages: texts from the phone's own store, and sending them through the phone. -->
+    <uses-permission android:name="android.permission.READ_SMS" />
+    <uses-permission android:name="android.permission.SEND_SMS" />
+    <!-- Overview: Wi-Fi or mobile data; Ring's buzz. Transfers: the phone stays awake while one runs. -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.VIBRATE" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- Reads the pairing code on another device's screen. Nothing else. -->
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
@@ -221,6 +243,57 @@
             android:exported="true"
             android:grantUriPermissions="true" />
 
+        <!-- Device pages: the notification listener (Notifications, and what is playing), the
+             ringing notification's Stop, whether a text sent from another device went, the
+             permission step a notification opens, and OpenGarden in the share sheet. -->
+        <service
+            android:name="dev.opengarden.app.pages.PagesListener"
+            android:exported="true"
+            android:label="@string/app_name"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+            <!-- Ongoing ones (music, navigation, timers) aren't shown, so the phone isn't woken for each of their updates. -->
+            <meta-data
+                android:name="android.service.notification.default_filter_types"
+                android:value="conversations|alerting|silent" />
+        </service>
+
+        <receiver
+            android:name="dev.opengarden.app.pages.RingStopReceiver"
+            android:exported="false" />
+
+        <receiver
+            android:name="dev.opengarden.app.pages.TextSentReceiver"
+            android:exported="false" />
+
+        <activity
+            android:name="dev.opengarden.app.pages.PermissionActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
+        <activity
+            android:name="dev.opengarden.app.pages.ShareActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:label="@string/app_name"
+            android:taskAffinity=""
+            android:theme="@style/Theme.LibrePods">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
+        </activity>
+
         <activity
             android:name=".presentation.activities.PrivacyPolicyActivity"
             android:exported="true">
@@ -243,5 +316,10 @@
     </application>
     <queries>
         <package android:name="com.google.android.apps.healthdata" />
+        <!-- The names and icons of the apps whose notifications and music the device pages show. -->
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
     </queries>
 </manifest>
