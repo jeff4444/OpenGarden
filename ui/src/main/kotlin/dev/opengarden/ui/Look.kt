@@ -62,6 +62,11 @@ class Palette(
      */
     val screenTop: Color,
     val screenBottom: Color,
+    /**
+     * The round faces of people and conversations that have no picture: a soft colour behind
+     * their initials, and the initials' colour. Picked by name, so a person keeps theirs.
+     */
+    val faces: List<Pair<Color, Color>> = emptyList(),
 ) {
     companion object {
         val Light = Palette(
@@ -82,6 +87,13 @@ class Palette(
             onInk = Color(0xFFE4E4EA),
             screenTop = Color(0xFF1C1C1E),
             screenBottom = Color(0xFF1C1C1E),
+            faces = listOf(
+                Color(0xFFF3E3D3) to Color(0xFF6B3E14),
+                Color(0xFFDCEBFB) to Color(0xFF0A3A75),
+                Color(0xFFEDE3F5) to Color(0xFF4B2A6B),
+                Color(0xFFDCEFE3) to Color(0xFF0F4D2A),
+                Color(0xFFE9E9EE) to Color(0xFF3F3F48),
+            ),
         )
 
         /** The same design after dark. Derived from the light one; not yet drawn and agreed. */
@@ -103,6 +115,13 @@ class Palette(
             onInk = Color(0xFFE4E4EA),
             screenTop = Color(0xFF464A56),
             screenBottom = Color(0xFF24262C),
+            faces = listOf(
+                Color(0xFF3A2C1F) to Color(0xFFF3D9BF),
+                Color(0xFF16293F) to Color(0xFFBFD9F5),
+                Color(0xFF2D2238) to Color(0xFFDCC8EE),
+                Color(0xFF14311F) to Color(0xFFBFEBCF),
+                Color(0xFF2A2A2F) to Color(0xFFD5D5DD),
+            ),
         )
     }
 }
@@ -148,6 +167,22 @@ class Type(private val family: FontFamily) {
     val tiny = style(12, 16, FontWeight.Normal)
     val tinyStrong = style(12, 16, FontWeight.Medium)
     val tinyLabel = style(12, 16, FontWeight.SemiBold)
+
+    // The sizes a device's page adds.
+    /** A tab's title, and the big numbers on an overview. */
+    val pageTitle = style(28, 34, FontWeight.Bold, -0.5)
+    /** A device's name in its side panel. */
+    val sideName = style(19, 24, FontWeight.Bold, -0.2)
+    /** The heading of a card that is the whole of a tab (pairing RCS). */
+    val cardHeading = style(24, 30, FontWeight.Bold, -0.4)
+    /** The heading of what a tab needs before it can show anything. */
+    val askHeading = style(20, 26, FontWeight.Bold, -0.2)
+    /** A name at the top of a phone's screen, beside the way back. */
+    val topName = style(17, 22, FontWeight.Bold)
+    /** A message, on a computer. */
+    val bubble = style(14, 20, FontWeight.Normal)
+    /** A badge on a picture: a video's length. */
+    val badge = style(11, 15, FontWeight.SemiBold)
 }
 
 @Immutable

@@ -325,10 +325,11 @@ fun Chip(text: String) {
 
 /**
  * A pairing code. Always dark on white whatever the theme, so any camera reads it, with
- * OpenGarden's mark in the middle (the code is made with room to lose that much).
+ * OpenGarden's mark in the middle (the code is made with room to lose that much). Another app's
+ * code (Google Messages' pairing) goes without the [mark]: its scanner is not ours to test.
  */
 @Composable
-fun QrPicture(qr: Qr, modifier: Modifier = Modifier, box: Dp = 208.dp, code: Dp = 176.dp) {
+fun QrPicture(qr: Qr, modifier: Modifier = Modifier, box: Dp = 208.dp, code: Dp = 176.dp, mark: Boolean = true) {
     val markTint = Palette.Light.accent
     val white = Color.White
     val dark = Color(0xFF111113)
@@ -343,10 +344,11 @@ fun QrPicture(qr: Qr, modifier: Modifier = Modifier, box: Dp = 208.dp, code: Dp 
                 // A hair over the module's size, so neighbours meet without a seam.
                 if (qr[x, y]) drawRect(dark, Offset(x * module, y * module), Size(module + 0.5f, module + 0.5f))
             }
-            val mark = module * Qr.markModules(qr.size)
-            val corner = (size.width - mark) / 2
-            drawRoundRect(white, Offset(corner, corner), Size(mark, mark), CornerRadius(mark * 0.22f))
-            val glyph = mark - 1.6f * module
+            if (!mark) return@Canvas
+            val hole = module * Qr.markModules(qr.size)
+            val corner = (size.width - hole) / 2
+            drawRoundRect(white, Offset(corner, corner), Size(hole, hole), CornerRadius(hole * 0.22f))
+            val glyph = hole - 1.6f * module
             val glyphOffset = (size.width - glyph) / 2
             translate(glyphOffset, glyphOffset) {
                 with(markPainter) {

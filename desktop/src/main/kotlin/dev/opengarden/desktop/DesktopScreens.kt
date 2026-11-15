@@ -39,11 +39,23 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.draganddrop.dragAndDropTarget
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draganddrop.DragAndDropEvent
+import androidx.compose.ui.draganddrop.DragAndDropTarget
+import androidx.compose.ui.draganddrop.DragData
+import androidx.compose.ui.draganddrop.dragData
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
@@ -55,7 +67,16 @@ import androidx.compose.ui.unit.dp
 import dev.opengarden.core.DeviceKind
 import dev.opengarden.core.Member
 import dev.opengarden.core.Qr
+import dev.opengarden.core.pages.Destination
 import dev.opengarden.ui.Banner
+import dev.opengarden.ui.DevicePagePane
+import dev.opengarden.ui.LocalDevicePages
+import dev.opengarden.ui.LocalPageHost
+import dev.opengarden.ui.PageHost
+import dev.opengarden.ui.PageWords
+import dev.opengarden.ui.Section
+import dev.opengarden.ui.pageDevice
+import java.io.File
 import dev.opengarden.ui.Card
 import dev.opengarden.ui.Chip
 import dev.opengarden.ui.DeviceLine
@@ -200,6 +221,21 @@ fun DesktopGardenScreen(
     val members = Lines.members(state)
     val earbuds = state.devices.filter { it.kind == DeviceKind.EARBUDS }.sortedBy { it.name.lowercase() }.map { Lines.earbudsElsewhere(it, state) }
     val others = members.map { Lines.member(it, state) }
+
+    // A phone's, Mac's or PC's page: the sidebar narrows to a rail, and the page has the rest.
+    val open = (place as? Place.Device)?.let { shown -> state.devices.firstOrNull { it.id == shown.id } }?.takeIf { it.kind != DeviceKind.EARBUDS }
+    if (open != null) {
+        Row(Modifier.fillMaxSize().background(look.colors.ground)) {
+            Rail(state, place, onPlace, airPods)
+            DevicePagePane(
+                Lines.pageDevice(open, state),
+                onRemove = { onRemove(open.id) },
+                modifier = Modifier.weight(1f),
+                sections = { if (open.id == state.selfId && atLogin != null) AtLoginCard(atLogin, onAtLogin) },
+            )
+        }
+        return
+    }
 
     Row(Modifier.fillMaxSize().background(look.colors.ground)) {
         Column(
@@ -436,18 +472,161 @@ private fun ColumnScope.DevicePane(
             }
         }
     }
-    if (atLogin != null) {
-        Card(Modifier.widthIn(max = 560.dp)) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Say("Open at login", look.type.bodyStrong)
-                    Say("In the ${desktop.tray}, with no window, so your devices are always in reach", look.type.small, color = look.colors.quiet)
+    if (atLogin != null) AtLoginCard(atLogin, onAtLogin)
+    if (view.remove != null) PlainButton(view.remove, { onRemove(id) }, Modifier.width(280.dp), color = look.colors.danger)
+}
+
+/** On this computer's own page: whether OpenGarden opens when the person logs in. */
+@Composable
+private fun AtLoginCard(atLogin: Boolean, onAtLogin: (Boolean) -> Unit) {
+    Section("This ${desktop.name}") {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Say("Open at login", look.type.bodyStrong)
+                Say("In the ${desktop.tray}, with no window, so your devices are always in reach", look.type.small, color = look.colors.quiet)
+            }
+            Toggle(atLogin, "Open at login", onAtLogin)
+        }
+    }
+}
+
+/**
+ * The garden's sidebar narrowed to a rail of device pictures, while a phone's, Mac's or PC's page
+ * is open: the garden, the earbuds, the phones and computers (a green dot on each that is here,
+ * the open one tinted), and Add. Files dropped on a device's picture go to it.
+ */
+@Composable
+private fun Rail(state: Member.State, place: Place, onPlace: (Place) -> Unit, airPods: DesktopEarbudsView?) {
+    val earbuds = state.devices.filter { it.kind == DeviceKind.EARBUDS }.sortedBy { it.name.lowercase() }
+    val members = Lines.members(state)
+    Row(Modifier.fillMaxHeight()) {
+        Column(
+            Modifier.width(76.dp).fillMaxHeight().background(look.colors.card).padding(top = desktop.buttonsAbove - 10.dp, bottom = 16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Box(Modifier.padding(bottom = 8.dp)) { Icon(Icons.Mark, look.colors.accent, 30.dp) }
+            Pressable({ onPlace(Place.Garden) }, RoundedCornerShape(14.dp), Color.Transparent, Modifier.size(width = 52.dp, height = 44.dp), gives = false, says = "Your garden") {
+                Icon(Icons.Garden, look.colors.quiet, 18.dp)
+            }
+            Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (earbuds.isNotEmpty()) {
+                    RailLine()
+                    for (record in earbuds) {
+                        val live = airPods?.id == record.id && airPods.live
+                        RailDevice(record.id, PictureOf(record), "${record.name}${if (live) ", ${airPods?.line}" else ""}", place == Place.Device(record.id), live, takesDrops = false) { onPlace(Place.Device(record.id)) }
+                    }
                 }
-                Toggle(atLogin, "Open at login", onAtLogin)
+                RailLine()
+                for (record in members) {
+                    val here = record.id in state.linked
+                    val words = when {
+                        record.id == state.selfId -> "${record.name}, ${desktop.self}"
+                        here -> "${record.name}, here"
+                        else -> "${record.name}, away"
+                    }
+                    RailDevice(record.id, PictureOf(record), words, place == Place.Device(record.id), here, takesDrops = record.id != state.selfId) { onPlace(Place.Device(record.id)) }
+                }
+            }
+            Pressable({ onPlace(Place.Add) }, CircleShape, look.colors.well, Modifier.size(44.dp), says = "Add a device") {
+                Icon(Icons.Plus, look.colors.text, 16.dp)
+            }
+        }
+        Box(Modifier.width(1.dp).fillMaxHeight().background(look.colors.hairline))
+    }
+}
+
+@Composable
+private fun RailLine() = Box(Modifier.padding(vertical = 4.dp).size(width = 32.dp, height = 1.dp).background(look.colors.hairline))
+
+@Composable
+private fun RailDevice(id: String, picture: PictureOf, says: String, chosen: Boolean, here: Boolean, takesDrops: Boolean, onClick: () -> Unit) {
+    val host = LocalPageHost.current
+    val pages = LocalDevicePages.current
+    var hovering by remember { mutableStateOf(false) }
+    val drop = if (takesDrops && host != null && pages != null) host.dropTarget(
+        hover = { hovering = it != null },
+        drop = { files ->
+            hovering = false
+            val to = if (files.all { PageWords.isPicture(it.name) }) Destination.GALLERY else Destination.DOWNLOADS
+            pages.transfers.send(id, files, to)
+        },
+    ) else Modifier
+    val back = if (chosen || hovering) look.colors.tint else Color.Transparent
+    Pressable(onClick, RoundedCornerShape(14.dp), back, drop.size(52.dp), gives = false, says = says) {
+        val tall = picture.kind == DeviceKind.PHONE
+        DevicePicture(picture, Modifier.size(width = if (tall) 30.dp else 44.dp, height = if (tall) 40.dp else 40.dp))
+        if (here) {
+            Box(
+                Modifier.align(Alignment.BottomEnd).padding(5.dp).size(10.dp).clip(CircleShape).background(back.takeIf { it != Color.Transparent } ?: look.colors.card)
+                    .padding(2.dp).clip(CircleShape).background(look.colors.accent),
+            )
+        }
+    }
+}
+
+/**
+ * What a device's page needs of a computer: its pictures decoded with Skia, files opened with the
+ * app that opens them and shown in Finder or Explorer, a file chooser for Send files, and drops
+ * from Finder or Explorer.
+ */
+class DesktopPageHost(private val desktop: Desktop) : PageHost {
+    override val here: String get() = desktop.self
+
+    override fun image(bytes: ByteArray): ImageBitmap? = runCatching { org.jetbrains.skia.Image.makeFromEncoded(bytes).toComposeImageBitmap() }.getOrNull()
+
+    override fun open(file: File) {
+        kotlin.concurrent.thread(name = "open") { runCatching { java.awt.Desktop.getDesktop().open(file) } }
+    }
+
+    override val reveal: String get() = if (desktop.kind == DeviceKind.MAC) "Show in Finder" else "Show in Explorer"
+
+    override fun reveal(file: File) {
+        kotlin.concurrent.thread(name = "reveal") {
+            runCatching {
+                if (desktop.kind == DeviceKind.MAC) ProcessBuilder("open", "-R", file.absolutePath).start()
+                else ProcessBuilder("explorer.exe", "/select,", file.absolutePath).start()
             }
         }
     }
-    if (view.remove != null) PlainButton(view.remove, { onRemove(id) }, Modifier.width(280.dp), color = look.colors.danger)
+
+    override val canPick: Boolean get() = true
+
+    override fun pick(then: (List<File>) -> Unit) {
+        val chooser = java.awt.FileDialog(null as java.awt.Frame?, "Choose files to send", java.awt.FileDialog.LOAD).apply { isMultipleMode = true }
+        chooser.isVisible = true
+        val files = chooser.files.orEmpty().toList()
+        if (files.isNotEmpty()) then(files)
+    }
+
+    @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
+    @Composable
+    override fun dropTarget(hover: (Int?) -> Unit, drop: (List<File>) -> Unit): Modifier {
+        val onHover by rememberUpdatedState(hover)
+        val onDrop by rememberUpdatedState(drop)
+        val target = remember {
+            object : DragAndDropTarget {
+                fun files(event: DragAndDropEvent): List<File> =
+                    (runCatching { event.dragData() }.getOrNull() as? DragData.FilesList)?.readFiles().orEmpty()
+                        .mapNotNull { runCatching { File(java.net.URI(it)) }.getOrNull() }
+
+                override fun onEntered(event: DragAndDropEvent) = onHover(runCatching { files(event).size }.getOrDefault(0))
+                override fun onExited(event: DragAndDropEvent) = onHover(null)
+                override fun onEnded(event: DragAndDropEvent) = onHover(null)
+                override fun onDrop(event: DragAndDropEvent): Boolean {
+                    val files = files(event).filter { it.isFile }
+                    onHover(null)
+                    if (files.isEmpty()) return false
+                    onDrop(files)
+                    return true
+                }
+            }
+        }
+        return Modifier.dragAndDropTarget(
+            shouldStartDragAndDrop = { event -> runCatching { event.dragData() is DragData.FilesList }.getOrDefault(false) },
+            target = target,
+        )
+    }
 }
 
 @Composable

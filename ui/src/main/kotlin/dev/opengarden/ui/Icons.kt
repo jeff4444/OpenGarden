@@ -76,6 +76,70 @@ object Icons {
         line("M10 6.5V10l2.5 1.5")
     }
 
+    // A device's page: its tabs, what moves things, and what the tabs show.
+    val Overview = icon(18f, 1.7f) {
+        ring(9f, 9f, 6.5f)
+        line("M9 8.2v4.3M9 5.7v.1")
+    }
+    val Folder = icon(18f, 1.6f) { line("M2.5 5.5A1.5 1.5 0 0 1 4 4h3l1.6 1.8H14a1.5 1.5 0 0 1 1.5 1.5v6.2A1.5 1.5 0 0 1 14 15H4a1.5 1.5 0 0 1-1.5-1.5z") }
+    val Photos = icon(18f, 1.6f) {
+        box(2.5f, 3.5f, 13f, 11f, 2f)
+        ring(6.5f, 7.3f, 1.3f)
+        line("m3 13 3.8-3.6 2.7 2.4 2-1.8 3.5 3")
+    }
+    val Messages = icon(18f, 1.6f) { line("M3 4.5A1.5 1.5 0 0 1 4.5 3h9A1.5 1.5 0 0 1 15 4.5V11a1.5 1.5 0 0 1-1.5 1.5H8L4.8 15v-2.5h-.3A1.5 1.5 0 0 1 3 11z") }
+    val Contact = icon(18f, 1.6f) {
+        ring(9f, 6.5f, 3f)
+        line("M3.5 15.5c.8-2.8 3-4.2 5.5-4.2s4.7 1.4 5.5 4.2")
+    }
+    val Bell = icon(18f, 1.6f) {
+        line("M5 12.5V8a4 4 0 0 1 8 0v4.5l1.2 1.5H3.8z")
+        line("M7.5 15.5a1.6 1.6 0 0 0 3 0")
+    }
+    val Send = icon(18f, 1.9f) { line("M9 11.5V3.5M5.5 7 9 3.5 12.5 7M3.5 12v1.5A1.5 1.5 0 0 0 5 15h8a1.5 1.5 0 0 0 1.5-1.5V12") }
+    val Save = icon(18f, 1.7f) { line("M9 3v8.5M5.5 8 9 11.5 12.5 8M3.5 12v1.5A1.5 1.5 0 0 0 5 15h8a1.5 1.5 0 0 0 1.5-1.5V12") }
+    val Ring = icon(18f, 1.8f) {
+        box(6f, 3f, 6f, 12f, 1.6f)
+        line("M3.2 7v4M14.8 7v4")
+    }
+    val Pause = icon(18f, 2.2f) { line("M6.5 4.5v9M11.5 4.5v9") }
+    val Play = icon(18f, 1f) { shape("M6 4.2v9.6a.6.6 0 0 0 .9.5l7.6-4.8a.6.6 0 0 0 0-1L6.9 3.7a.6.6 0 0 0-.9.5z") }
+    val Previous = icon(18f, 1f) { shape("M5 4h1.8v10H5zM14 4.6v8.8L7.6 9z") }
+    val Next = icon(18f, 1f) { shape("M11.2 4H13v10h-1.8zM4 4.6v8.8L10.4 9z") }
+    val Cancel = icon(18f, 2.2f) { line("m5 5 8 8M13 5l-8 8") }
+    val Away = icon(20f, 1.7f) {
+        line("M3 8.2a10 10 0 0 1 14 0M5.6 11a6.2 6.2 0 0 1 8.8 0M8.3 13.8a2.4 2.4 0 0 1 3.4 0")
+        line("m3.5 3.5 13 13")
+    }
+    val Done = icon(18f, 2.4f) { line("m4 9.5 3.2 3.2L14 5.8") }
+    val Chevron = icon(18f, 2f) { line("m7 4 5 5-5 5") }
+    val Search = icon(18f, 1.8f) {
+        ring(8f, 8f, 4.8f)
+        line("m11.6 11.6 3.2 3.2")
+    }
+    val File = icon(18f, 1.6f) {
+        line("M10.5 2.5H5A1.5 1.5 0 0 0 3.5 4v10A1.5 1.5 0 0 0 5 15.5h8a1.5 1.5 0 0 0 1.5-1.5V6.5z")
+        line("M10.5 2.5v4h4")
+    }
+    val Document = icon(18f, 1.6f) {
+        line("M10.5 2.5H5A1.5 1.5 0 0 0 3.5 4v10A1.5 1.5 0 0 0 5 15.5h8a1.5 1.5 0 0 0 1.5-1.5V6.5z")
+        line("M6.5 9.5h5M6.5 12h3.5")
+    }
+    val Package = icon(18f, 1.6f) {
+        box(3f, 3f, 12f, 12f, 3f)
+        line("M6.5 7.5 9 10l2.5-2.5")
+    }
+    val Sound = icon(18f, 1.7f) { line("M4 7.5v3M7 5v8M10 6.5v5M13 4v10") }
+    val Write = icon(18f, 1.8f) { line("M11.8 3.4 14.6 6.2 7 13.8l-3.6.8.8-3.6z") }
+    val Group = icon(20f, 1.6f) {
+        ring(7.5f, 7f, 2.6f); ring(13.6f, 7.8f, 2.1f)
+        line("M2.8 16c.6-2.6 2.5-4 4.7-4s4.1 1.4 4.7 4M12.6 12.2c2.2-.2 4 .9 4.6 3.4")
+    }
+    val Up = icon(18f, 2f) { line("M9 14.5v-11M4.5 8 9 3.5 13.5 8") }
+    val Globe = icon(20f, 1.6f) {
+        ring(10f, 10f, 7f)
+        line("M3 10h14M10 3c2 2.2 2.8 4.5 2.8 7s-.8 4.8-2.8 7M10 3C8 5.2 7.2 7.5 7.2 10s.8 4.8 2.8 7")
+    }
     private class Drawing(val builder: ImageVector.Builder, val stroke: Float) {
         private val ink = SolidColor(Color.Black)
 

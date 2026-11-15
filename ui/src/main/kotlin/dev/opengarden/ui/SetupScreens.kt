@@ -438,9 +438,12 @@ fun AddDeviceScreen(view: AddView, onClose: () -> Unit, onScanMac: () -> Unit, o
     }
 }
 
-/** A question that needs a yes before something that can't be undone. */
+/**
+ * A question that needs a yes before something that can't be undone, or ([danger] false) before
+ * something the person should choose knowingly, like sharing their messages.
+ */
 @Composable
-fun ConfirmSheet(title: String, body: String, yes: String, onYes: () -> Unit, onNo: () -> Unit) {
+fun ConfirmSheet(title: String, body: String, yes: String, onYes: () -> Unit, onNo: () -> Unit, danger: Boolean = true) {
     Dialog(onDismissRequest = onNo) {
         Column(
             Modifier.clip(RoundedCornerShape(28.dp)).background(look.colors.ground).padding(20.dp),
@@ -449,7 +452,7 @@ fun ConfirmSheet(title: String, body: String, yes: String, onYes: () -> Unit, on
             Say(title, look.type.name, Modifier.semantics { heading() })
             Say(body, look.type.body, color = look.colors.quiet)
             Spacer(Modifier.height(6.dp))
-            PlainButton(yes, onYes, color = look.colors.danger)
+            if (danger) PlainButton(yes, onYes, color = look.colors.danger) else MainButton(yes, onYes)
             PlainButton("Cancel", onNo)
         }
     }

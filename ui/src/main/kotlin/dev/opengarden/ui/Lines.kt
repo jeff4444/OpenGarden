@@ -54,6 +54,7 @@ object Lines {
             detail = line.detail,
             facts = listOfNotNull(record.system.takeIf { it.isNotEmpty() }, Wording.joined(record)),
             remove = if (record.id == state.selfId) "Leave your garden" else "Remove from your garden",
+            page = pageDevice(record, state),
         )
     }
 }
