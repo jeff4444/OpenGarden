@@ -9,7 +9,7 @@
 //   -> earbuds.seen {found, name, address, here, heardAgo, worn, state, playing, sinceInput, bluetooth}
 //                                 ten times a second: everything the engine needs to see
 //   earbuds.take {}               connect them here and make them the sound output
-//   -> earbuds.took {ok, seconds, why}
+//   -> earbuds.took {ok, seconds, why}   why: which stage it got to, and how long each took
 //   earbuds.release {}            let them go
 //   media.pause {}                pause what is playing
 //   speakers.quiet {on}           silence this PC's own speakers, or let them sound again
@@ -18,9 +18,10 @@
 //   -> beacon.heard {uuid}
 //
 // How Windows is made to do each: the AirPods' broadcasts and the beacons are Bluetooth LE
-// advertisements (WinRT). Connecting and releasing are the Bluetooth audio driver's own "one-shot
-// reconnect" and "disconnect", reached through the sound output's kernel-streaming filter (what
-// the Sound settings' Connect button does). Which output is playing, and how loud, is Core Audio;
+// advertisements (WinRT). Connecting is a Bluetooth link first (an uncached service query), then
+// the Bluetooth audio driver's own "one-shot reconnect"; releasing is its "disconnect". Both are
+// reached through the sound output's kernel-streaming filter (what the Sound settings' Connect
+// button does). Which output is playing, and how loud, is Core Audio;
 // choosing the output is the policy interface every sound-switching tool uses. Pausing is the
 // system's media controls (the ones the media keys drive).
 
@@ -41,6 +42,7 @@
 #include <winrt/Windows.Devices.Bluetooth.h>
 #include <winrt/Windows.Devices.Bluetooth.Advertisement.h>
 #include <winrt/Windows.Devices.Bluetooth.GenericAttributeProfile.h>
+#include <winrt/Windows.Devices.Bluetooth.Rfcomm.h>
 #include <winrt/Windows.Devices.Enumeration.h>
 #include <winrt/Windows.Devices.Radios.h>
 #include <winrt/Windows.Media.Control.h>
@@ -129,6 +131,16 @@ int quietTries = 0;
 
 bool taking = false;
 Clock::time_point takeStarted{};
+// The take in progress: the Bluetooth device it linked to (kept while taking), when the link came
+// up (ms after the start, -1 if it didn't), one-shots sent, and when their output became active.
+BluetoothDevice linking{nullptr};
+winrt::event_token linkWatch{};
+std::atomic<long long> linkSeenAt{-1}; // when Windows said the link was up (ms after the start); any thread
+std::wstring linkHow;                  // how the link step went, for the log
+long long linkedAfter = -1;
+int shots = 0;
+Clock::time_point lastShot{};
+Clock::time_point activeSince{};
 bool reporting = false;
 
 // ---- Small things ----
@@ -566,8 +578,52 @@ void quiet(bool on) {
 
 // ---- Taking and letting go ----
 
+// A take, from a device that holds the AirPods, in two steps (measured on 14 Nov 2026 with AirPods
+// Pro held by a Pixel, on Windows 11):
+//
+// First a Bluetooth link to them: an uncached service query makes Windows open one, in 0.7 to 2.4 s.
+// The AirPods drop the device that had them about half a second later, but a link counts as a
+// source, so a Mac's Smart Routing still leaves them alone. Windows closes an idle link after about
+// 3 s, which would leave them free (and a Mac would take them), so a query every HOLD_EVERY keeps it.
+//
+// Then the audio driver's one-shot connect (what Sound settings' Connect does). Windows ignores it
+// until about 10 s after a fresh link (one at 8.2 s failed, every one from 10.2 s worked, in 0.1 to
+// 1.1 s); the hands-free output has the same wait. So one-shots go from SHOT_FROM after the link,
+// every SHOT_EVERY, until their output is there. Without the link first, the one-shot does nothing
+// at all while another device holds them: it never even reaches them.
+//
+// So a take from a busy device takes 11 to 13 s; the core allows a PC 15 s, and the take stays
+// inside that.
+constexpr long long TAKE_FOR = 14000;
+constexpr long long LINK_FOR = 4000;
+constexpr long long HOLD_EVERY = 2000;
+constexpr long long SHOT_FROM = 8000;
+constexpr long long SHOT_EVERY = 1500;
+long long firstShotAt = 0; // ms after the start of the take
+Clock::time_point lastHold{};
+
+std::wstring secondsText(long long ms) {
+    wchar_t text[32];
+    swprintf_s(text, L"%.1f s", ms / 1000.0);
+    return text;
+}
+
+/** What happened, for the hand-off log: which stage the take got to, and how long each took. */
+std::wstring takeStory() {
+    std::wstring link = linkedAfter >= 0 ? L"linked in " + secondsText(linkedAfter) : L"no Bluetooth link to them";
+    if (!linkHow.empty()) link += L" (" + linkHow + L")";
+    return link + L", " + std::to_wstring(shots) + (shots == 1 ? L" one-shot" : L" one-shots");
+}
+
 void finishTake(bool ok, std::wstring const& why) {
     taking = false;
+    if (linking) {
+        try {
+            linking.ConnectionStatusChanged(linkWatch);
+        } catch (...) {
+        }
+    }
+    linking = nullptr;
     JsonObject o;
     putFlag(o, L"ok", ok);
     putNumber(o, L"seconds", millisSince(takeStarted) / 1000.0);
@@ -575,30 +631,85 @@ void finishTake(bool ok, std::wstring const& why) {
     say(L"earbuds.took", o);
 }
 
-void waitForOutput(Clock::time_point deadline) {
+void shoot() {
+    if (theirOutputs.empty()) return;
+    shots++;
+    lastShot = Clock::now();
+    oneShot(theirOutputs.front().get(), KSPROPERTY_ONESHOT_RECONNECT);
+}
+
+/** Keeps the link up (or brings it up, if it isn't yet): Windows closes one with nothing on it. */
+void holdLink() {
+    lastHold = Clock::now();
+    if (!linking) return;
+    try {
+        linking.GetRfcommServicesAsync(BluetoothCacheMode::Uncached); // answered or not, it does its work
+    } catch (...) {
+    }
+}
+
+void waitForOutput() {
     if (!taking) return;
+    // A link that came up late (on a later query) starts the wait for the audio from then.
+    if (linkedAfter < 0 && linkSeenAt >= 0) {
+        linkedAfter = linkSeenAt;
+        firstShotAt = linkedAfter + SHOT_FROM;
+    }
     if (!theirOutputs.empty()) {
         auto& target = theirOutputs.front();
         if (stateOf(target.get()) == DEVICE_STATE_ACTIVE) {
+            if (activeSince == Clock::time_point{}) activeSince = Clock::now();
             std::wstring id = idOf(target.get());
             if (defaultOutput() == id) {
-                finishTake(true, L"");
+                finishTake(true, takeStory() + L", sound after " + secondsText(millisSince(takeStarted)));
                 return;
             }
             // Windows usually switches by itself; if the output is there and it hasn't, switch.
-            if (millisSince(takeStarted) > 1000) makeDefault(id);
+            if (millisSince(activeSince) > 1000) makeDefault(id);
+        } else {
+            if (millisSince(takeStarted) >= firstShotAt && millisSince(lastShot) >= SHOT_EVERY) shoot();
+            if (millisSince(lastHold) >= HOLD_EVERY) holdLink();
         }
     }
-    if (Clock::now() > deadline) {
-        finishTake(false, L"no sound output appeared");
+    if (millisSince(takeStarted) > TAKE_FOR) {
+        bool came = !theirOutputs.empty() && stateOf(theirOutputs.front().get()) == DEVICE_STATE_ACTIVE;
+        finishTake(false, takeStory() + (came ? L", but Windows didn't make them the output" : L", but no sound output appeared"));
         return;
     }
-    after(50, [deadline] { waitForOutput(deadline); });
+    after(50, waitForOutput);
+}
+
+/** Main thread, once the link step is over (up or not): the audio, then waiting for it. */
+void afterLink(BluetoothDevice const& device, winrt::event_token watch, bool up, std::wstring const& how) {
+    linking = device;
+    linkWatch = watch;
+    if (!taking) {
+        finishTake(false, L"");
+        return;
+    }
+    linkHow = how;
+    if (up) {
+        long long seen = linkSeenAt.load();
+        linkedAfter = seen >= 0 ? seen : millisSince(takeStarted);
+    }
+    // Windows won't connect their audio until about 10 s after a fresh link; until then, only hold it.
+    firstShotAt = (linkedAfter >= 0 ? linkedAfter : millisSince(takeStarted)) + SHOT_FROM;
+    lastShot = {};
+    lastHold = Clock::now();
+    refreshOutputs();
+    waitForOutput();
 }
 
 void take() {
     if (taking) return;
     takeStarted = Clock::now();
+    linkedAfter = -1;
+    linkSeenAt = -1;
+    linkHow.clear();
+    shots = 0;
+    activeSince = {};
+    firstShotAt = 0;
+    lastShot = {};
     if (!paired) {
         finishTake(false, L"no AirPods are paired with this PC");
         return;
@@ -609,11 +720,63 @@ void take() {
         return;
     }
     taking = true;
-    if (!oneShot(theirOutputs.front().get(), KSPROPERTY_ONESHOT_RECONNECT)) {
-        finishTake(false, L"Windows wouldn't connect them");
+    if (here()) {
+        // Already connected here: only the output to choose.
+        linkedAfter = 0;
+        waitForOutput();
         return;
     }
-    waitForOutput(Clock::now() + std::chrono::seconds(8));
+    uint64_t address = paired->address;
+    background([address] {
+        using winrt::Windows::Foundation::AsyncStatus;
+        BluetoothDevice device{nullptr};
+        winrt::event_token watch{};
+        bool up = false;
+        std::wstring how;
+        try {
+            device = BluetoothDevice::FromBluetoothAddressAsync(address).get();
+            if (!device) {
+                how = L"Windows doesn't know them";
+            } else {
+                // Listening for the link, from before asking for it: it says the moment it is up,
+                // and without a listener Windows may not keep ConnectionStatus current.
+                watch = device.ConnectionStatusChanged([](BluetoothDevice const& changed, auto const&) {
+                    if (changed.ConnectionStatus() != BluetoothConnectionStatus::Connected) return;
+                    long long none = -1;
+                    linkSeenAt.compare_exchange_strong(none, millisSince(takeStarted));
+                });
+                up = device.ConnectionStatus() == BluetoothConnectionStatus::Connected;
+                if (up) {
+                    how = L"already linked";
+                } else {
+                    auto start = Clock::now();
+                    auto query = device.GetRfcommServicesAsync(BluetoothCacheMode::Uncached);
+                    AsyncStatus status = query.wait_for(std::chrono::milliseconds(LINK_FOR));
+                    if (status == AsyncStatus::Completed) {
+                        auto result = query.GetResults();
+                        // An answer from them needs a link, whatever ConnectionStatus says yet.
+                        if (result.Error() == BluetoothError::Success) {
+                            up = true;
+                            how = L"answered in " + secondsText(millisSince(start));
+                        } else {
+                            how = L"query error " + std::to_wstring(static_cast<int>(result.Error())) + L" after " + secondsText(millisSince(start));
+                        }
+                    } else {
+                        query.Cancel();
+                        how = status == AsyncStatus::Error ? L"query failed after " + secondsText(millisSince(start)) : L"no answer in " + secondsText(LINK_FOR);
+                    }
+                    // The link shows a moment after the query is answered.
+                    while (!up && device.ConnectionStatus() != BluetoothConnectionStatus::Connected && millisSince(start) < LINK_FOR) Sleep(20);
+                    up = up || device.ConnectionStatus() == BluetoothConnectionStatus::Connected || linkSeenAt >= 0;
+                }
+            }
+        } catch (winrt::hresult_error const& e) {
+            how = L"error " + std::wstring(e.message());
+        } catch (...) {
+            how = L"error";
+        }
+        post([device, watch, up, how] { afterLink(device, watch, up, how); });
+    });
 }
 
 void release() {
