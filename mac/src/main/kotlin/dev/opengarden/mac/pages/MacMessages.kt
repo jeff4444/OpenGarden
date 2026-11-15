@@ -194,6 +194,8 @@ class MacMessages(
         }?.bytes("data")
     }
 
+    override fun attachmentThumbnail(id: String, size: Int) = attachmentPicture(id, size)
+
     /** Where Messages keeps an attachment: only ever inside its own folder. */
     private fun attachmentFile(id: String): java.nio.file.Path {
         val row = query("SELECT filename AS file FROM attachment WHERE guid = ?", listOf(id)).firstOrNull()

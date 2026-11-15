@@ -295,11 +295,8 @@ class PhoneTexts(private val phone: PhoneSources) : MessagesSource {
         return phone.locks.holding(stream)
     }
 
-    /**
-     * A picture sent in an MMS, made small here so only that crosses Wi-Fi. Null for anything
-     * else. (Core's MessagesSource gains this with a default; the merge adds `override`.)
-     */
-    fun attachmentThumbnail(id: String, size: Int): ByteArray? {
+    /** A picture sent in an MMS, made small here so only that crosses Wi-Fi. Null for anything else. */
+    override fun attachmentThumbnail(id: String, size: Int): ByteArray? {
         phone.need(this)
         val number = id.removePrefix("p").toLongOrNull() ?: return null
         val uri = Uri.parse("content://mms/part/$number")

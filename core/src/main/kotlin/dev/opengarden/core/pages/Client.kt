@@ -123,7 +123,8 @@ internal class Client(
         pending[id] = waiting
         if (!link.send(device, Wire.ASK, Wire.header("id" to id, "op" to op, "a" to args))) {
             pending.remove(id)
-            return failed(away(device))
+            // Linked, yet the garden won't carry pages to it: an older app, which hasn't proven who it is.
+            return failed(if (link.linked(device)) ServiceError(ServiceError.Code.NOT_OFFERED, "${link.name(device)} needs a newer OpenGarden for its page to show here.") else away(device))
         }
         // Nothing ticks while nothing is asked: each ask has a timer of its own, until it is answered.
         val timeout = if (timeoutMs > 0) timer.schedule({ runCatching { expire(id) } }, timeoutMs, TimeUnit.MILLISECONDS) else null

@@ -150,6 +150,8 @@ class GardenHost(private val context: Context) {
 
     init {
         member.add(services)
+        // What is fetched here from other devices lands in the phone's own Download folder.
+        services.downloads = android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS)
         pages.changes = services.changes
         pages.start()
         services.pages.listen(object : PageListener {
