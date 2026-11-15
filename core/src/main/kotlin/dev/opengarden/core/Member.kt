@@ -294,6 +294,7 @@ class Member(private val platform: Platform, private val changed: (State) -> Uni
         node?.prune()
         rekeyIfNeeded()
         publish()
+        for (feature in features.values) featureTurn.execute { runCatching { feature.devicesChanged() } }
     }
 
     /** Takes this device out of its garden and forgets the garden. */

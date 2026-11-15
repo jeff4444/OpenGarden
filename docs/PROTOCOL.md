@@ -4,15 +4,87 @@ Implemented once, in `core/`. Where a part is planned and not yet written, it sa
 
 ## Keys
 
-The garden key is 32 random bytes. Every other key is derived from it with HKDF-SHA256, empty
+A garden key is 32 random bytes. Every other key is derived from it with HKDF-SHA256, empty
 salt, and `info = "opengarden v1 " + purpose`:
 
 | Purpose | Used for |
 |---|---|
-| `garden id` (8 bytes) | Naming the garden without revealing the key |
-| `link tag` (8 bytes) | Telling this garden's connections from a stranger's, in the greeting |
+| `garden id` (8 bytes) | Naming the garden without revealing the key (of the garden's first key only: see below) |
+| `key id` (8 bytes) | Naming one garden key without revealing it |
+| `link tag` (8 bytes) | Telling which key a connection is made with, in the greeting |
 | `link` | Input to the per-connection keys |
 | `beacon` | Making beacon UUIDs |
+
+**Each device's identity.** Every phone, Mac and PC also has a key of its own: an EC P-256 key
+pair made on the device when it joins (or when this version first opens a garden made by an
+older one), never handed to anyone. Its public half, base64url of its X.509 encoding, is in the
+device's record as the detail `identity`. Links prove it (below), so a device can't speak as
+another.
+
+**A new key when a device is taken out.** Holding the garden key is what makes a device a
+member, and a device that was taken out may have kept it. So when a phone, a Mac or a PC is
+removed (or leaves), the others move to a new key:
+
+- The device where the removal was made makes a new key at once. If none has a few seconds
+  later (a device that left, or one removed by a device that is now away), another does: each
+  waits 10 to 20 seconds, at random, and makes one only if it still has no key that leaves the
+  removed device out.
+- A key comes with who it is for: its generation (the garden's first key is 0, and each new one
+  is one more than any its maker has seen), its maker's id, and its **members**: every device the
+  maker's current key was for (or, from the first key, every device in the list with an
+  identity), and every device that joined since, less the devices taken out, each with its
+  identity key. The maker signs, with its identity key and ECDSA-SHA256, the UTF-8 text
+  `"opengarden v1 key\n" + garden id + "\n" + generation + "\n" + key id + "\n" + maker + "\n"`
+  followed by the members as `id=identity` lines, sorted by id.
+- It is handed over the links, on channel 6 (below), to each member on its list; each member
+  that takes it hands it on the same way. A member takes a key that is newer than its own (a
+  higher generation, or the same generation and a larger key id), was made by a member it knows
+  (on its current key's list, joined since, or, while the garden is on its first key, with that
+  identity in the device list) that hasn't been taken out, and is signed by that member's
+  identity key.
+- A device keeps the last 8 keys. Links are made on any of them (below), so a member that was
+  away comes back on its older key, proves who it is, and is handed the newest one.
+
+**Who is let in**, by the key a link was made with and the identity the other end proved:
+
+| The other end | Let in |
+|---|---|
+| Taken out of the garden | Never |
+| On the current key's list | If it proves the identity listed for it, on any key this device holds |
+| Not on the list | Only on the newest key, which only a member could have given it: it joined since, and is added to the list of the next key this device makes |
+| An older app, with no identity | Only while the garden is on its first key, and only for a device whose record has no identity |
+
+On its first key (generation 0, as every garden made by an older version is), the list is the
+device list itself: anyone holding the key is a member, as before, and a device whose record
+carries an identity must prove it.
+
+**Why each device has its own key.** With one shared key, anyone who ever held it can say it is
+any device: a removed device could come back as a member that was away when it was removed, and
+nobody could tell. A key per device makes a link say which device it is, and the list that comes
+with each garden key says which devices it is for, so the way back for a member that was away is
+closed to everyone else. The list, not the device list, is what counts after the first new key:
+anyone who can still talk to a device can add records to its device list, but only a member can
+add to a key's list, and only by joining on that key.
+
+**Until every device has updated.** An older app can't follow a new key. So while any phone, Mac
+or PC in the device list has no identity, the garden keeps its first key (the app's state lists
+them as `outdated`), and a removed device that kept it could still link by posing as one of
+them, as it always could. When the last of them updates (or is taken out), the garden moves to a
+new key if anything was ever removed.
+
+**What a new key does not do.** A device that hasn't yet heard of a removal still takes the
+removed device for a member, as it always did, and gives it what a member gets. When it next
+links to a member that has heard, it learns of the removal, ends that link and takes the new key.
+What the removed device did meanwhile through it may stick: a device it added through it is not
+let in by the others (it isn't on the key's list) and has to join again, and a key of its own
+making, if that device took one, means that device has to join again too. A device that joined
+through a member that hadn't yet heard of a removal, or that is more than 8 keys behind, joins
+again.
+
+**Names.** The garden's name (`garden id`) is that of its first key and stays the same when the
+key changes, so finding each other is unchanged. A device that joins by an invite holds only the
+key in the code: it learns the garden's name, and which key it holds, from the first member it
+links to.
 
 ## Joining
 
@@ -33,11 +105,14 @@ away: an invite is about 110 characters (a 45 to 49 square code), a join request
   layout = 1 | one-time key (32) | device id (16) | kind (1) | port (2) | addresses | name | model | system
   ```
 
-  A member that scans it connects to the new device at one of the addresses and opens an
-  ordinary encrypted link (below) keyed by the one-time key in place of a garden key. On
-  channel 4 it sends `{key, records, port}`: the garden key, the device list, and the port its
-  own node listens on. The new device answers `ok` on channel 4, the connection closes, and the
-  new device links to the member as any member would. The one-time key is not used again.
+  A member that scans it connects to the new device at one of the addresses and opens a
+  version 1 encrypted link (below, with no identities) keyed by the one-time key in place of a
+  garden key. On channel 4 it sends `{key, records, port}`: the current garden key, the device
+  list, and the port its own node listens on; a member that can change keys adds `v: 2`, the
+  garden's name `garden`, and the key's generation `g`, maker `creator`, `members` and `sig`
+  (all but `v` left out while it doesn't know them itself). The new device answers `ok` on
+  channel 4, the connection closes, and the new device links to the member as any member
+  would. The one-time key is not used again.
 
 Text is a length byte (at most 127) and UTF-8. Addresses are a count, then each as text, except
 that an IPv4 address is the byte `0x84` and its four bytes. The codes are drawn with error
@@ -53,7 +128,14 @@ Runs over any connected pair of byte streams.
 "OGDN" | version = 1 | link tag (8) | device id (16) | nonce (16 random)
 ```
 
-A different link tag ends the connection: the other end is in another garden.
+The link tag says which garden key the link is made with. Between members, the connecting side
+offers its current key's tag; the answering side reads it before it greets, and answers with
+the same tag if it holds that key (current or older), or else with its current key's. The
+connecting side goes on with the key whose tag it was answered with, if it holds it; if not, it
+hangs up and may call again offering its next older key, so two members whose keys went
+different ways still meet on one they share. (An older app greets at once and has one key;
+that works the same.) A tag neither end holds ends the connection: the other end is in another
+garden. A join request's link and the phone's helper (below) have one key, and both ends greet at once.
 
 **Keys**, one per direction, new for every connection:
 
@@ -75,6 +157,38 @@ connection.
 **Proof**: straight after the greeting each end sends the body `opengarden` on channel 0 and
 checks the other's. Only a holder of the garden key can produce it.
 
+**Who each end is** (version 2, between devices that have an identity), on channel 6, each
+message one byte saying what it is and then JSON:
+
+1. Each end sends HELLO (1) `{v: 2, e}`: `e` the public half (X.509, base64url) of a P-256 key
+   pair made for this link alone. An older app doesn't know channel 6, ignores it and goes on to
+   the device list; an end whose first frame after the proof isn't HELLO knows it is speaking to
+   one, keeps that frame for the device list, and stops here.
+2. Both work out the shared secret `z` (ECDH) and
+   `transcript = SHA-256("opengarden v2 link" | initiator greeting | responder greeting | e of initiator | e of responder)`.
+   From the next frame on, in each direction, the key is
+   `HKDF-SHA256(ikm = z || link key, salt = transcript, info = "v2 i2r" | "v2 r2i", 32 bytes)`,
+   the counter starting again at 0. Someone who recorded the link, even holding the garden key,
+   can't read anything after this.
+3. Each end sends PROVE (2) `{k, s}`: its identity key, and its signature (ECDSA-SHA256, DER,
+   base64url) over `"opengarden v2 prove i"` (the connecting end) or `"... prove r"` (the
+   answering end) followed by the transcript. A signature that doesn't check ends the
+   connection. Whether to keep the link, given who proved what on which key, is the rule under
+   "Keys".
+
+**Keys on the link**, also on channel 6, once both ends are in:
+
+| # | Name | Body |
+|---|---|---|
+| 3 | STATE | `{g, kid, garden, creator, members, sig}`: the key this member is on, as under "Keys", without the key. Sent first on every link, and again whenever its key changes |
+| 4 | KEY | the same, with `key` (base64url) and `records`, the sender's whole device list: sent to a member on the key's list whose STATE is older. The receiver takes the records first, so a removal they carry counts, then the key |
+
+A member that hears an older STATE answers with KEY; one that hears a newer STATE answers with
+its own STATE, so the other end knows to send KEY. A device that joined by an invite and has
+yet to learn which key it holds says no STATE; the first STATE it hears for its own key tells
+it. When a member moves to a new key it ends its links with devices the key isn't for, and with
+older apps.
+
 ## Channels
 
 | Channel | Feature | State |
@@ -85,8 +199,12 @@ checks the other's. Only a holder of the garden key can produce it.
 | 3 | Hand-off | Written: see "Hand-off" |
 | 4 | Joining | Written: used only on a link keyed by a join request's one-time key |
 | 5 | Pictures of devices | Written: see "Pictures of devices" |
+| 6 | Who each end is, and the garden's keys | Written: see "The encrypted link" and "Keys" |
 | 16 | Device pages | Being written: the shapes are in core/pages (Model.kt), the messages follow here |
 | 17 and up | Future features | |
+
+Channels 16 and up carry what only a proven member may see: they go only over a link whose
+other end proved its identity, never over an older app's.
 
 ## Device list
 
@@ -109,15 +227,20 @@ the records it changes. A member passes on what it learns from one link over its
 record, whenever each was made. A device that sees itself removed forgets the garden; to come
 back it joins afresh with a new id. Earbuds can be added again.
 
-What this does not do: a removed device still holds the garden key until it hears it was
-removed. Taking a lost device out for good needs a new key for everyone else, which is not
-written yet.
+A member that learns of a removal ends its link with that device (after the news has had a
+moment to reach it), and calls it no more. A removed device that kept the garden key, a lost
+one say, is shut out by the new key the others move to (see "Keys"). A device's record carries
+its identity key as `"identity"`; a member that finds its own record without it (a member that
+let it in wrote the record first) describes itself again.
 
 ## Staying linked
 
 Each end sends a frame on channel 0 every 15 seconds, and a link that has said nothing for 45 is
 closed. When two members connect to each other at the same moment, both keep the link made by
-the member with the smaller device id and close the other.
+the member with the smaller device id and close the other. When one member makes two links to
+the same member within 5 seconds (from the address in an invite and from the network, say),
+both keep the one whose connecting nonce is larger; a link made later than that replaces the
+old one (the other end has started again).
 
 ## The shared clipboard (channel 2)
 
@@ -202,6 +325,10 @@ UUID = first 16 bytes of HMAC-SHA256(beacon key, device id + "/" + earbuds id + 
 States: `BUSY`, `IDLE`, `AWAY`, said by the device that has the earbuds, and `TAKING`, said by a
 device about to take them from one that is playing.
 
+The beacon key is that of the current garden key. When the garden moves to a new key every
+member says its beacon again and listens for the others' new ones, so a device taken out can no
+longer tell them apart from noise.
+
 Windows doesn't let an app broadcast a bare service UUID, so a PC advertises a Bluetooth service
 with that UUID instead (`GattServiceProvider`); a listener hears the same UUID either way.
 
@@ -232,6 +359,7 @@ from the new one. The head tracker goes when the app's connection does.
 
 - Wi-Fi (written, on every app): each member listens on a TCP port (47830 if it is free) and
   advertises `_opengarden._tcp` by Bonjour/mDNS, named `OpenGarden-` and the first 12 characters
-  of its device id, with two text attributes: `g`, the garden id, and `d`, its device id. A
-  member that hears another of its garden connects to it.
+  of its device id, with two text attributes: `g`, the garden id (which stays the same when the
+  key changes), and `d`, its device id. A member that hears another of its garden connects to
+  it, unless that device was taken out.
 - Bluetooth (planned): the phone advertises a channel a Mac can open when the two share no network.
