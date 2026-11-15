@@ -124,7 +124,7 @@ class RekeyTest {
         val g = Three()
         val before = g.a.state.keyId
         // The lost phone's garden as it stood: a thief could keep this and run it.
-        val kept = assertNotNull(Garden.load(g.lost.file.readText()))
+        val kept = assertNotNull(Garden.load(g.lost.file.readWhenFree()))
         val lostId = g.r.state.selfId
 
         g.a.remove(lostId)
@@ -147,7 +147,7 @@ class RekeyTest {
     fun `after a removal the others' beacons can't be read with the old key`() {
         val g = Three()
         val buds = "AA:BB:CC:DD:EE:FF"
-        val kept = assertNotNull(Garden.load(g.lost.file.readText()))
+        val kept = assertNotNull(Garden.load(g.lost.file.readWhenFree()))
         val aId = g.a.state.selfId
         val busy = g.a.beacon(buds, Beacon.State.BUSY)!!
         assertEquals(aId to Beacon.State.BUSY, Beacon.table(kept.key, listOf(aId), buds)[busy])
@@ -190,7 +190,7 @@ class RekeyTest {
     fun `a removed device can't pass itself off as the member that was away`() {
         val g = Three()
         val macId = g.b.state.selfId
-        val kept = assertNotNull(Garden.load(g.lost.file.readText()))
+        val kept = assertNotNull(Garden.load(g.lost.file.readWhenFree()))
         g.b.close()
         g.a.remove(g.r.state.selfId)
         eventually("the phone is on a new key, alone") { g.a.state.linked.isEmpty() && g.a.state.keyId != kept.keys.current.id }
@@ -238,7 +238,7 @@ class RekeyTest {
         assertEquals(4, pc.state.devices.size)
 
         // Both are members of the new key: when the Mac removes the tablet, the PC follows the next key.
-        val tabletKept = assertNotNull(Garden.load(tabletDevice.file.readText()))
+        val tabletKept = assertNotNull(Garden.load(tabletDevice.file.readWhenFree()))
         g.b.remove(tablet.state.selfId)
         eventually("the phone, the Mac and the PC are on a newer key") {
             setOf(g.a.state.keyId, g.b.state.keyId, pc.state.keyId).size == 1 && pc.state.keyId != tabletKept.keys.current.id
@@ -250,7 +250,7 @@ class RekeyTest {
     fun `a device that leaves is shut out too, by whoever is left`() {
         val g = Three()
         val before = g.a.state.keyId
-        val kept = assertNotNull(Garden.load(g.lost.file.readText()))
+        val kept = assertNotNull(Garden.load(g.lost.file.readWhenFree()))
         g.r.leave()
         eventually("the phone and the Mac move to a new key") { g.a.state.keyId != before && g.a.state.keyId == g.b.state.keyId }
         assertFalse(lasts(keptNode(kept), g.a.port()))
@@ -357,8 +357,8 @@ class RekeyTest {
         eventually("the phone and the Mac move to a new key, and the name stays") {
             a.state.keyId != key.derive("key id", 8).toHex() && a.state.keyId == b.state.keyId && a.state.outdated.isEmpty()
         }
-        assertEquals(key.id, Garden.load(phone.file.readText())!!.id)
-        assertEquals(key.id, Garden.load(mac.file.readText())!!.id)
+        assertEquals(key.id, Garden.load(phone.file.readWhenFree())!!.id)
+        assertEquals(key.id, Garden.load(mac.file.readWhenFree())!!.id)
         assertTrue(lan.names.all { it == key.id })
         // The old phone, and the tablet removed long ago, can't link with the key they kept.
         val stale = OlderApp(key, old.id)
@@ -373,15 +373,15 @@ class RekeyTest {
         val g = Three()
         g.a.remove(g.r.state.selfId)
         eventually("the Mac is on the new key") { g.b.state.keyId == g.a.state.keyId && g.a.state.keyId.isNotEmpty() }
-        val before = Garden.load(g.mac.file.readText())!!
+        val before = Garden.load(g.mac.file.readWhenFree())!!
         g.b.close()
         // The older app read the garden file and wrote it back with only what it knows.
         g.mac.file.writeText(oldFile(before.key, before.selfId, before.registry))
-        assertNull(Garden.load(g.mac.file.readText())!!.keys.current.members)
+        assertNull(Garden.load(g.mac.file.readWhenFree())!!.keys.current.members)
 
         val b = g.mac.open()
         eventually("the Mac, updated again, links on the same key") { b.state.linked == setOf(g.a.state.selfId) && b.state.keyId == g.a.state.keyId }
-        val after = Garden.load(g.mac.file.readText())!!
+        val after = Garden.load(g.mac.file.readWhenFree())!!
         assertEquals(before.identity.publicKey, after.identity.publicKey)
         assertEquals(before.id, after.id)
         assertEquals(1, after.keys.current.generation)
@@ -396,4 +396,19 @@ class RekeyTest {
         assertTrue(node.connect(here, old.port))
         assertEquals(setOf(old.id), node.linked())
     }
+}
+
+/**
+ * Reads a garden file a member may be replacing at that moment. Windows refuses to open a file
+ * while it is being moved into place (a sharing violation), so it is tried again for a short while.
+ */
+private fun File.readWhenFree(): String {
+    repeat(40) {
+        try {
+            return readText()
+        } catch (e: java.io.IOException) {
+            Thread.sleep(50)
+        }
+    }
+    return readText()
 }
