@@ -215,10 +215,12 @@ class DevicePagesTest {
                 assertEquals("That isn't shared from Pixel 10 Pro.", it.words)
             }
         }
-        // A link inside a root that leads out of it doesn't count.
+        // A link inside a root that leads out of it doesn't count. (Windows lets only an
+        // administrator, or Developer Mode, make one; without that, this part is left out.)
         val secret = File(storage.root, "secret").apply { mkdirs(); File(this, "key").writeText("k") }
-        java.nio.file.Files.createSymbolicLink(File(storage.download, "sneaky").toPath(), secret.toPath())
-        assertEquals(ServiceError.Code.NOT_FOUND, mac.pages.list(phone.id, File(storage.download, "sneaky").path).failure().code)
+        if (runCatching { java.nio.file.Files.createSymbolicLink(File(storage.download, "sneaky").toPath(), secret.toPath()) }.isSuccess) {
+            assertEquals(ServiceError.Code.NOT_FOUND, mac.pages.list(phone.id, File(storage.download, "sneaky").path).failure().code)
+        }
 
         assertEquals("Jeff's MacBook Pro doesn't offer files.", phone.pages.roots(mac.id).failure().words)
         // An operation a device doesn't know is answered not-offered.

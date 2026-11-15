@@ -577,7 +577,10 @@ internal class Client(
             val from = start.from
             if (from == 0L) digest.reset()
             started(start)
-            val out = FileOutputStream(partial, from > 0).also { output.set(it) }
+            // Opened to add to, and emptied when starting over: Windows won't open a hidden file (a
+            // partial file is hidden there) to be written over, only to be added to.
+            val out = FileOutputStream(partial, true).also { output.set(it) }
+            if (from == 0L) out.channel.truncate(0)
             val most = if (start.size >= 0) start.size else Long.MAX_VALUE
             movedAt.set(System.currentTimeMillis())
             val inflow = Inflow(link, device, s, out, digest, from, most, writers, object : Inflow.Listener {
