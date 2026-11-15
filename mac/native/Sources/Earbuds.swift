@@ -79,12 +79,12 @@ final class Earbuds: NSObject {
             device = paired.first { ($0.name ?? "").contains("AirPods") }
         }
         if scanner == nil {
-            scanner = AdvertScanner(onState: { [weak self] state in self?.bluetooth = state }) { [weak self] data, _, identifier, name in
+            scanner = AdvertScanner(onState: { [weak self] state in self?.bluetooth = state }) { [weak self] data, _, _, name in
                 // macOS only knows a name for (and only decrypts) broadcasts from AirPods it is
                 // paired with, which keeps the neighbours' AirPods out.
                 guard let self else { return }
                 let mine = self.device?.name
-                guard let name, let mine, self.isMine(name: name, mine: mine, id: identifier), let heard = ProximityAdvert(data) else {
+                guard let name, let mine, self.isMine(name: name, mine: mine), let heard = ProximityAdvert(data) else {
                     // An AirPods-style broadcast that isn't taken as these AirPods: say what macOS
                     // labelled it, now and then, for working out why the earbuds go unheard.
                     // (Unlabelled ones are AirPods this Mac isn't paired with: the filter working.)
@@ -107,22 +107,28 @@ final class Earbuds: NSObject {
         }
     }
 
-    /** CoreBluetooth's ID for these AirPods' broadcasts, once one has been taken as theirs. */
-    private var theirID: UUID?
-
     /**
      * Whether a broadcast macOS labelled [name] is from these AirPods. macOS only labels (and
      * decrypts) broadcasts from AirPods it is paired with, but the paired device's name and the
      * label can differ: on 14 Nov 2026 the paired name went from "Jeff's AirPods Pro" to plain
      * "AirPods Pro" while the broadcasts kept saying "Jeff's AirPods Pro", and the Mac stopped
-     * hearing them. So: the same name, or one name inside the other, and from then on the same
-     * CoreBluetooth ID whatever the label.
+     * hearing them. So the same name, or one inside the other. (Not by CoreBluetooth ID: each bud
+     * broadcasts on its own, and an ID taken once went quiet, so the Mac went deaf again.)
      */
-    private func isMine(name: String, mine: String, id: UUID) -> Bool {
-        if let theirID { return id == theirID || name == mine }
-        guard name == mine || name.contains(mine) || mine.contains(name) else { return false }
-        theirID = id
-        return true
+    private func isMine(name: String, mine: String) -> Bool {
+        let a = Self.plain(name), b = Self.plain(mine)
+        return a == b || a.contains(b) || b.contains(a)
+    }
+
+    /** A name with every kind of space made a plain one (Apple writes "AirPods Pro" with a no-break space), curly apostrophes straight, and lower case. */
+    static func plain(_ name: String) -> String {
+        var out = ""
+        for scalar in name.unicodeScalars {
+            if CharacterSet.whitespacesAndNewlines.contains(scalar) || scalar.value == 0x00A0 || scalar.value == 0x202F || scalar.value == 0x2007 { out.append(" ") }
+            else if scalar.value == 0x2019 || scalar.value == 0x2018 { out.append("'") }
+            else { out.unicodeScalars.append(scalar) }
+        }
+        return out.lowercased().split(separator: " ").joined(separator: " ")
     }
 
     private var refusedNotedAt = Date.distantPast
@@ -130,7 +136,8 @@ final class Earbuds: NSObject {
     private func noteRefused(name: String?, mine: String?) {
         guard Date().timeIntervalSince(refusedNotedAt) > 5 else { return }
         refusedNotedAt = Date()
-        Self.diag("an AirPods broadcast labelled \(name.map { "'\($0)'" } ?? "with no name"), not taken (paired AirPods: \(mine.map { "'\($0)'" } ?? "none"))")
+        func codes(_ s: String?) -> String { s.map { $0.unicodeScalars.map { String(format: "%X", $0.value) }.joined(separator: " ") } ?? "-" }
+        Self.diag("an AirPods broadcast labelled \(name.map { "'\($0)'" } ?? "with no name"), not taken (paired AirPods: \(mine.map { "'\($0)'" } ?? "none"); codes \(codes(name)) / \(codes(mine)))")
     }
 
     /// A line in the garden folder's native.log, for working things out (kept short: 256 KB).
