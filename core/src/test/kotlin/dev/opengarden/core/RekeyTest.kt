@@ -369,6 +369,25 @@ class RekeyTest {
     }
 
     @Test
+    fun `a device moved to an older app and back keeps its identity and the garden's keys`() {
+        val g = Three()
+        g.a.remove(g.r.state.selfId)
+        eventually("the Mac is on the new key") { g.b.state.keyId == g.a.state.keyId && g.a.state.keyId.isNotEmpty() }
+        val before = Garden.load(g.mac.file.readText())!!
+        g.b.close()
+        // The older app read the garden file and wrote it back with only what it knows.
+        g.mac.file.writeText(oldFile(before.key, before.selfId, before.registry))
+        assertNull(Garden.load(g.mac.file.readText())!!.keys.current.members)
+
+        val b = g.mac.open()
+        eventually("the Mac, updated again, links on the same key") { b.state.linked == setOf(g.a.state.selfId) && b.state.keyId == g.a.state.keyId }
+        val after = Garden.load(g.mac.file.readText())!!
+        assertEquals(before.identity.publicKey, after.identity.publicKey)
+        assertEquals(before.id, after.id)
+        assertEquals(1, after.keys.current.generation)
+    }
+
+    @Test
     fun `an updated device links to an older app that answers, as well as one that calls`() {
         val key = GardenKey.create()
         val old = OlderApp(key)

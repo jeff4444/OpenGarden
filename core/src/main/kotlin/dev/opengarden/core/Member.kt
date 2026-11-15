@@ -125,6 +125,8 @@ class Member(private val platform: Platform, private val changed: (State) -> Uni
     private val features = java.util.concurrent.ConcurrentHashMap<Int, Feature>()
 
     private val gardenFile = File(platform.folder, "garden.json")
+    /** This device's identity and the garden's keys, which an older version would leave out of the garden file. */
+    private val keysFile = File(platform.folder, "garden-keys.json")
     private val seenFile = File(platform.folder, "garden-seen.txt")
 
     @Volatile private var garden: Garden? = null
@@ -213,7 +215,7 @@ class Member(private val platform: Platform, private val changed: (State) -> Uni
                     lastHere[id] = at.toLong()
                 }
             }
-            val saved = runCatching { gardenFile.readText() }.getOrNull()?.let(Garden::load)
+            val saved = runCatching { gardenFile.readText() }.getOrNull()?.let { Garden.load(it, runCatching { keysFile.readText() }.getOrNull()) }
             if (saved != null) {
                 garden = saved
                 refreshSelf(saved)
@@ -463,21 +465,28 @@ class Member(private val platform: Platform, private val changed: (State) -> Uni
         linkedBefore = emptySet()
         lastHere.clear()
         gardenFile.delete()
+        keysFile.delete()
         seenFile.delete()
         publish()
     }
 
     private fun save() {
         val garden = garden ?: return
+        // The keys on their own first: an older version given this device would rewrite the garden file without them.
+        write(keysFile, garden.saveKeys())
+        write(gardenFile, garden.save())
+    }
+
+    private fun write(file: File, text: String) {
         runCatching {
-            val fresh = File(platform.folder, gardenFile.name + ".new")
-            fresh.writeText(garden.save())
+            val fresh = File(platform.folder, file.name + ".new")
+            fresh.writeText(text)
             // Only the person whose device this is may read it.
             fresh.setReadable(false, false); fresh.setReadable(true, true)
             fresh.setWritable(false, false); fresh.setWritable(true, true)
             // In one step, replacing the old file. (File.renameTo won't replace a file on Windows.)
             java.nio.file.Files.move(
-                fresh.toPath(), gardenFile.toPath(),
+                fresh.toPath(), file.toPath(),
                 java.nio.file.StandardCopyOption.REPLACE_EXISTING, java.nio.file.StandardCopyOption.ATOMIC_MOVE,
             )
         }

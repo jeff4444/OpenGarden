@@ -250,6 +250,25 @@ class Garden private constructor(val selfId: String, val registry: Registry, val
         return json.encodeToString(Saved(VERSION, key.export().toBase64Url(), selfId, registry.snapshot(), gardenId, identity.export(), saved, joiners))
     }
 
+    /**
+     * What [save] adds to what an older version saved, on its own, for a file beside the garden
+     * file. An older version that rewrites the garden file keeps only what it knows; given this
+     * too, [load] still finds this device's identity and the garden's keys.
+     */
+    fun saveKeys(): String {
+        val (gardenId, saved, joiners) = keys.saved()
+        return json.encodeToString(SavedKeys(selfId, gardenId, identity.export(), saved, joiners))
+    }
+
+    @Serializable
+    private data class SavedKeys(
+        val selfId: String,
+        val garden: String? = null,
+        val identity: String,
+        val keys: List<SavedKey>,
+        val joiners: Map<String, String> = emptyMap(),
+    )
+
     @Serializable
     private data class Saved(
         val v: Int,
@@ -292,19 +311,29 @@ class Garden private constructor(val selfId: String, val registry: Registry, val
             return Garden(self.id, registry, keys).also { it.describe(self) }
         }
 
-        /** Opens what [save] wrote, or null if it isn't a garden this version understands. */
-        fun load(text: String): Garden? = runCatching {
+        /**
+         * Opens what [save] wrote, or null if it isn't a garden this version understands.
+         * [keyFile] is what [saveKeys] wrote, if there is such a file: used when the garden file
+         * was last written by an older version.
+         */
+        fun load(text: String, keyFile: String? = null): Garden? = runCatching {
             val saved = json.decodeFromString<Saved>(text)
             if (saved.v != VERSION) return null
             val registry = Registry(saved.selfId)
             registry.merge(saved.records)
             val current = GardenKey(saved.key.base64UrlToBytes())
-            // A garden saved before keys could change is on its first key.
-            val entries = saved.keys?.mapNotNull { it.entry() }?.takeIf { it.isNotEmpty() && it.last().key == current }
+            val beside = keyFile?.let { runCatching { json.decodeFromString<SavedKeys>(it) }.getOrNull() }?.takeIf { it.selfId == saved.selfId }
+            val savedKeys = saved.keys ?: beside?.keys
+            // The keys up to the one in use; a garden saved before keys could change is on its first.
+            val entries = savedKeys?.mapNotNull { it.entry() }
+                ?.let { all -> all.take(all.indexOfLast { it.key == current } + 1) }
+                ?.takeIf { it.isNotEmpty() }
                 ?: listOf(KeyEntry(0, current, null, null, null))
-            val identity = saved.identity?.let(Identity::load) ?: Identity.create()
-            val provisional = saved.garden == null && !entries.first().confirmed
-            val keys = GardenKeys(registry, saved.selfId, identity, saved.garden, entries, saved.joiners.orEmpty(), provisional)
+            val identity = (saved.identity ?: beside?.identity)?.let(Identity::load) ?: Identity.create()
+            val gardenId = saved.garden ?: beside?.garden
+            val provisional = gardenId == null && !entries.first().confirmed
+            val joiners = saved.joiners ?: beside?.joiners.orEmpty()
+            val keys = GardenKeys(registry, saved.selfId, identity, gardenId, entries, joiners, provisional)
             val garden = Garden(saved.selfId, registry, keys)
             // Opened by this version for the first time: this device has only now made its identity.
             garden.self?.let { if (it.details[Identity.DETAIL] != identity.publicKey) garden.describe(it) }

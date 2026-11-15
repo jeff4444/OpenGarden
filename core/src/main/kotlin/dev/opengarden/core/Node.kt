@@ -80,7 +80,8 @@ class Node(private val garden: Garden, private val events: Events = object : Eve
 
     /** The platform found a member at these addresses. Links to it unless already linked. */
     fun found(deviceId: String, hosts: List<String>, port: Int) {
-        if (closed || deviceId == garden.selfId) return
+        // A device taken out may still be about, saying it is in the garden: it is not called.
+        if (closed || deviceId == garden.selfId || garden.registry.removed(deviceId)) return
         synchronized(links) {
             if (deviceId in links || !connecting.add(deviceId)) return
         }
