@@ -19,6 +19,7 @@
 package dev.opengarden.app.pages
 
 import android.content.Context
+import android.content.pm.PackageInstaller
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.os.Build
@@ -114,6 +115,17 @@ class PhoneSources(internal val context: Context) {
 
     internal fun granted(vararg permissions: String): Boolean =
         permissions.all { context.checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }
+
+    /**
+     * Whether this app was installed from a file (downloaded, or opened in Files), as OpenGarden
+     * is outside a store. Android then holds back "restricted settings" (texts, Notification
+     * access) until the person taps Allow restricted settings in its App info. Whether they have
+     * can't be read by the app itself; an app installed over adb, or by a store, isn't held back.
+     */
+    fun installedFromFile(): Boolean {
+        val source = runCatching { context.packageManager.getInstallSourceInfo(context.packageName).packageSource }.getOrNull()
+        return source == PackageInstaller.PACKAGE_SOURCE_LOCAL_FILE || source == PackageInstaller.PACKAGE_SOURCE_DOWNLOADED_FILE
+    }
 
     /** Throws the source's own words when it can't answer for want of a permission. */
     internal fun need(source: dev.opengarden.core.pages.Source) {

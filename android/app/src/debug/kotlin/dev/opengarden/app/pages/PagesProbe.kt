@@ -216,6 +216,7 @@ class PagesProbe : BroadcastReceiver() {
             "rcs" -> say("rcs: ${pages.messages.rcs()}")
 
             "ask" -> pages.asker.ask(Category.valueOf(a!!.uppercase()))
+            "restricted" -> say("restricted: installed from a file=${pages.installedFromFile()} source=${context.packageManager.getInstallSourceInfo(context.packageName).packageSource}")
             else -> say("unknown: $what")
         }
     }
