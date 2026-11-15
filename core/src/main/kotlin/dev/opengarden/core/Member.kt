@@ -25,8 +25,10 @@ import java.net.NetworkInterface
 import java.util.concurrent.Callable
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
+import kotlin.random.Random
 
 /**
  * One device's whole part in its garden, for as long as the app runs: it keeps the garden on
@@ -72,6 +74,17 @@ class Member(private val platform: Platform, private val changed: (State) -> Uni
         val linked: Set<String> = emptySet(),
         /** When each member was last linked, by this device's clock. */
         val lastHere: Map<String, Long> = emptyMap(),
+        /**
+         * Names the garden key in use. It changes when the garden moves to a new key, and then
+         * the beacons made with the old one ([beacon], [beacons]) are no longer heard: make them again.
+         */
+        val keyId: String = "",
+        /**
+         * Phones, Macs and PCs whose app is too old to move to a new key. While any is in the
+         * garden it keeps its first key, so a device taken out could still link by posing as one
+         * of these: updating them (or taking them out) shuts it out.
+         */
+        val outdated: Set<String> = emptySet(),
     ) {
         val self: DeviceRecord? get() = devices.firstOrNull { it.id == selfId }
     }
@@ -117,7 +130,18 @@ class Member(private val platform: Platform, private val changed: (State) -> Uni
     @Volatile private var garden: Garden? = null
     @Volatile private var node: Node? = null
     private var discovery: Discovery? = null
+    /** The garden name [discovery] looks for: a device that joined by an invite learns the real one on linking. */
+    private var discoveryFor: String? = null
+    private var rekeyLater: ScheduledFuture<*>? = null
+
+    /**
+     * How long a device that didn't make a removal waits before making a new key for it, so the
+     * one that made it (if it is about) goes first; the wait is between this and twice this.
+     */
+    internal var rekeyAfterMs = REKEY_AFTER_MS
     private val lastHere = HashMap<String, Long>()
+    /** The links features were last told of. */
+    private var linkedBefore: Set<String> = emptySet()
     /** Where the member that let this device in is, until this device has linked to anyone once. */
     private var inviter: Pair<List<String>, Int>? = null
     private var waiting: Join.Waiting? = null
@@ -125,8 +149,12 @@ class Member(private val platform: Platform, private val changed: (State) -> Uni
     private val events = object : Node.Events {
         override fun linksChanged(linked: Set<String>) {
             turn.execute {
+                // The last word of a node this device closed on leaving its garden.
+                if (garden == null) return@execute
                 val now = System.currentTimeMillis()
-                val before = state.linked
+                // Not state.linked: another change may have published the new links already.
+                val before = linkedBefore
+                linkedBefore = linked
                 // Stamp both those here now and those that just left.
                 for (id in linked + before) lastHere[id] = now
                 for (feature in features.values) {
@@ -151,10 +179,27 @@ class Member(private val platform: Platform, private val changed: (State) -> Uni
                 val garden = garden ?: return@execute
                 // Another device may have taken this one out of the garden.
                 if (garden.registry.removed(garden.selfId)) forget() else {
+                    keepIdentity(garden)
                     save()
                     publish()
                     for (feature in features.values) featureTurn.execute { runCatching { feature.devicesChanged() } }
+                    rekeyIfNeeded()
                 }
+            }
+        }
+
+        override fun keysChanged() {
+            turn.execute {
+                val garden = garden ?: return@execute
+                save()
+                // A device that joined by an invite has just learnt the garden's real name.
+                if (discovery != null && discoveryFor != garden.id) {
+                    discovery?.close()
+                    discovery = null
+                    discover(garden)
+                }
+                publish()
+                rekeyIfNeeded()
             }
         }
     }
@@ -172,7 +217,9 @@ class Member(private val platform: Platform, private val changed: (State) -> Uni
             if (saved != null) {
                 garden = saved
                 refreshSelf(saved)
+                save()
                 open(saved)
+                rekeyIfNeeded()
             }
             publish()
         }
@@ -232,12 +279,18 @@ class Member(private val platform: Platform, private val changed: (State) -> Uni
         record
     }
 
-    /** Takes another device out of the garden. */
+    /**
+     * Takes another device out of the garden. It hears so if it is linked, and its link ends; and
+     * for a phone, a Mac or a PC the garden moves to a new key it doesn't have, so that it can't
+     * link again even if it kept the old one (see [GardenKeys]).
+     */
     fun remove(id: String) = inTurn {
         val garden = garden ?: return@inTurn
         val gone = garden.registry.remove(id) ?: return@inTurn
         save()
         node?.announce(listOf(gone))
+        node?.prune()
+        rekeyIfNeeded()
         publish()
     }
 
@@ -315,6 +368,8 @@ class Member(private val platform: Platform, private val changed: (State) -> Uni
 
     override fun close() {
         inTurn {
+            rekeyLater?.cancel(false)
+            rekeyLater = null
             stopWaiting()
             discovery?.close()
             discovery = null
@@ -342,7 +397,44 @@ class Member(private val platform: Platform, private val changed: (State) -> Uni
     private fun discover(garden: Garden) {
         val node = node ?: return
         if (discovery != null || !platform.mayUseNetwork()) return
-        discovery = platform.discover(garden.key.id, garden.selfId, node.port) { id, hosts, port -> node.found(id, hosts, port) }
+        // By the garden's name, which stays the same when its key changes.
+        discoveryFor = garden.id
+        discovery = platform.discover(garden.id, garden.selfId, node.port) { id, hosts, port -> node.found(id, hosts, port) }
+    }
+
+    /**
+     * Moves the garden to a new key if a device the current one was made for has been taken out:
+     * at once if the removal was made here, otherwise after a while, if no member that made one
+     * has handed over a key by then.
+     */
+    private fun rekeyIfNeeded() {
+        val garden = garden ?: return
+        val keys = garden.keys
+        if (!keys.needsNew() || !keys.mayMakeNew()) return
+        if (keys.removedHere()) {
+            rekey(garden)
+            return
+        }
+        if (rekeyLater != null) return
+        val wait = rekeyAfterMs + Random.nextLong(rekeyAfterMs + 1)
+        rekeyLater = turn.schedule({
+            rekeyLater = null
+            if (this.garden === garden && keys.needsNew() && keys.mayMakeNew()) rekey(garden)
+        }, wait, TimeUnit.MILLISECONDS)
+    }
+
+    private fun rekey(garden: Garden) {
+        garden.keys.rotate()
+        save()
+        node?.rekeyed()
+        publish()
+    }
+
+    /** This device's record must carry its identity key: a member that let it in may have written one without. */
+    private fun keepIdentity(garden: Garden) {
+        val self = garden.self ?: return
+        if (self.details[Identity.DETAIL] == garden.identity.publicKey) return
+        node?.announce(listOf(garden.describe(self)))
     }
 
     /** Tries everyone this device knows the whereabouts of and isn't linked to. */
@@ -360,12 +452,15 @@ class Member(private val platform: Platform, private val changed: (State) -> Uni
     }
 
     private fun forget() {
+        rekeyLater?.cancel(false)
+        rekeyLater = null
         discovery?.close()
         discovery = null
         node?.close()
         node = null
         garden = null
         inviter = null
+        linkedBefore = emptySet()
         lastHere.clear()
         gardenFile.delete()
         seenFile.delete()
@@ -390,14 +485,22 @@ class Member(private val platform: Platform, private val changed: (State) -> Uni
 
     private fun publish() {
         val garden = garden
-        state = if (garden == null) State(inGarden = false) else State(true, garden.selfId, garden.registry.devices(), node?.linked() ?: emptySet(), HashMap(lastHere))
+        state = if (garden == null) {
+            State(inGarden = false)
+        } else {
+            State(
+                true, garden.selfId, garden.registry.devices(), node?.linked() ?: emptySet(), HashMap(lastHere),
+                keyId = garden.keys.current.id,
+                outdated = garden.keys.outdated(),
+            )
+        }
         runCatching { changed(state) }
     }
 
     /** The device's name or system version may have changed since it last described itself. */
     private fun refreshSelf(garden: Garden) {
         val old = garden.self ?: return
-        val now = platform.describe(old.id, joined = old.details["joined"]?.toLongOrNull() ?: System.currentTimeMillis())
+        val now = garden.withIdentity(platform.describe(old.id, joined = old.details["joined"]?.toLongOrNull() ?: System.currentTimeMillis()))
         if (now.copy(updatedAt = old.updatedAt, updatedBy = old.updatedBy) != old) {
             garden.describe(now)
             save()
@@ -412,6 +515,7 @@ class Member(private val platform: Platform, private val changed: (State) -> Uni
 
     companion object {
         private const val RETRY_EVERY_MS = 30_000L
+        private const val REKEY_AFTER_MS = 10_000L
 
         /** This device's IPv4 addresses on local networks, Wi-Fi and Ethernet before anything else. */
         fun localAddresses(): List<String> = runCatching {

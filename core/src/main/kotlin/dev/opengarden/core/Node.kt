@@ -28,7 +28,8 @@ import kotlin.concurrent.thread
 /**
  * This device's place in the garden's network: it listens for other members, connects to the
  * ones it is told about, and keeps one link to each. Over every link it keeps the device list
- * the same (see [DeviceListSync]) and carries each feature's frames.
+ * the same (see [DeviceListSync]), keeps the garden's keys the same (see [GardenKeys]), and
+ * carries each feature's frames.
  *
  * It uses plain sockets, which the phone and the Mac both have, so this is the same code on
  * both. Finding other members (Bonjour/mDNS) is the platform's job: it calls [found].
@@ -46,6 +47,8 @@ class Node(private val garden: Garden, private val events: Events = object : Eve
         fun devicesChanged(changed: List<DeviceRecord>) {}
         /** A frame for a feature (channels other than the link's own and the device list's). */
         fun received(from: String, channel: Int, body: ByteArray) {}
+        /** The garden's keys changed: a newer key arrived, or a device that joined since linked. Save them. */
+        fun keysChanged() {}
     }
 
     private val sync = DeviceListSync(garden.registry)
@@ -64,7 +67,7 @@ class Node(private val garden: Garden, private val events: Events = object : Eve
         daemon("garden-accept") {
             while (!closed) {
                 val incoming = try { socket.accept() } catch (e: IOException) { break }
-                daemon("garden-greet") { adopt(incoming, initiator = false) }
+                daemon("garden-greet") { adopt(incoming, initiator = false, offer = garden.key) }
             }
         }
         daemon("garden-ping") {
@@ -86,18 +89,28 @@ class Node(private val garden: Garden, private val events: Events = object : Eve
         }
     }
 
-    /** Connects to a member at the first of these addresses that answers. True once linked. */
+    /**
+     * Connects to a member at the first of these addresses that answers. True once linked. Offers
+     * the current key first; a member on a key this device doesn't hold is tried again with each
+     * older key in turn, so two members whose keys went different ways still meet on one they share.
+     */
     fun connect(hosts: List<String>, port: Int, timeoutMs: Int = CONNECT_TIMEOUT_MS): Boolean {
         for (host in hosts) {
-            if (closed) return false
-            val socket = Socket()
-            try {
-                socket.connect(InetSocketAddress(host, port), timeoutMs)
-            } catch (e: IOException) {
-                runCatching { socket.close() }
-                continue
+            for (offer in garden.keys.all()) {
+                if (closed) return false
+                val socket = Socket()
+                try {
+                    socket.connect(InetSocketAddress(host, port), timeoutMs)
+                } catch (e: IOException) {
+                    runCatching { socket.close() }
+                    break
+                }
+                when (adopt(socket, initiator = true, offer = offer)) {
+                    Opened.LINKED -> return true
+                    Opened.OTHER_KEY -> continue
+                    Opened.FAILED -> break
+                }
             }
-            if (adopt(socket, initiator = true)) return true
         }
         return false
     }
@@ -111,9 +124,39 @@ class Node(private val garden: Garden, private val events: Events = object : Eve
         for (link in current()) link.send(DeviceListSync.CHANNEL, body)
     }
 
-    /** Sends a feature's frame to one member. False if it isn't linked. */
-    fun send(to: String, channel: Int, body: ByteArray): Boolean =
-        synchronized(links) { links[to] }?.send(channel, body) ?: false
+    /**
+     * Sends a feature's frame to one member. False if it isn't linked. Channels from
+     * [PRIVATE_FROM] up (device pages and whatever comes after) go only to a member that proved
+     * who it is, never over an older app's link.
+     */
+    fun send(to: String, channel: Int, body: ByteArray): Boolean {
+        val link = synchronized(links) { links[to] } ?: return false
+        if (channel >= PRIVATE_FROM && !link.verified) return false
+        return link.send(channel, body)
+    }
+
+    /** Ends the links of devices that have been taken out of the garden. */
+    fun prune() {
+        for (link in current()) if (garden.registry.removed(link.peerId)) retire(link)
+    }
+
+    /**
+     * The garden's key changed (this device made a new one, or took one it was handed): hand it to
+     * each linked member it is for that is behind, tell the others, and end the links of devices
+     * it isn't for.
+     */
+    fun rekeyed() {
+        val keys = garden.keys
+        val state = keys.stateMessage()
+        for (link in current()) {
+            when {
+                !link.verified -> if (!keys.takesOlderApps()) retire(link)
+                !keys.eligible(link.peerId, link.identity) -> if (!keys.takesOlderApps()) retire(link)
+                link.heard?.let { keys.compare(it) == GardenKeys.Order.MINE_NEWER } == true -> link.send(SecureChannel.KEYS, keys.giftMessage())
+                state != null -> link.send(SecureChannel.KEYS, state)
+            }
+        }
+    }
 
     override fun close() {
         closed = true
@@ -123,35 +166,46 @@ class Node(private val garden: Garden, private val events: Events = object : Eve
 
     private fun current(): List<Link> = synchronized(links) { links.values.toList() }
 
+    private enum class Opened { LINKED, OTHER_KEY, FAILED }
+
     /** Greets whoever is on [socket] and, if it is a member, keeps the link and reads from it. */
-    private fun adopt(socket: Socket, initiator: Boolean): Boolean {
+    private fun adopt(socket: Socket, initiator: Boolean, offer: GardenKey): Opened {
         val channel = try {
             socket.tcpNoDelay = true
             socket.soTimeout = GREETING_TIMEOUT_MS
-            SecureChannel.open(socket.getInputStream(), socket.getOutputStream(), garden.key, garden.selfId, initiator)
+            SecureChannel.link(socket.getInputStream(), socket.getOutputStream(), garden.keys.all(), offer, garden.identity, garden.selfId, initiator)
+        } catch (e: OtherKeyException) {
+            runCatching { socket.close() }
+            return Opened.OTHER_KEY
         } catch (e: Exception) {
             runCatching { socket.close() }
-            return false
+            return Opened.FAILED
         }
         if (channel.peerId == garden.selfId) {
             runCatching { socket.close() }
-            return false
+            return Opened.FAILED
         }
+        // A removed device, one claiming to be a device it isn't, or one unknown on an older key.
+        val admission = garden.keys.admit(channel.peerId, channel.peerIdentity, channel.key)
+        if (admission == GardenKeys.Admission.REFUSED) {
+            runCatching { socket.close() }
+            return Opened.FAILED
+        }
+        if (admission == GardenKeys.Admission.JOINED) events.keysChanged()
         socket.soTimeout = SILENT_FOR_MS
-        val link = Link(socket, channel, initiatorId = if (initiator) garden.selfId else channel.peerId)
+        val link = Link(socket, channel, initiatorId = if (initiator) garden.selfId else channel.peerId, verified = admission != GardenKeys.Admission.OLDER_APP)
         synchronized(links) {
             val old = links[link.peerId]
-            if (old != null && old.initiatorId != link.initiatorId && old.initiatorId < link.initiatorId) {
-                // Each connected to the other at once: keep the one the smaller id made.
+            if (old != null && old.keeps(link)) {
                 link.close()
-                return true
+                return Opened.LINKED
             }
             old?.close()
             links[link.peerId] = link
         }
         events.linksChanged(linked())
         if (initiator) daemon("garden-link") { link.read() } else link.read()
-        return true
+        return Opened.LINKED
     }
 
     private fun drop(link: Link) {
@@ -162,41 +216,127 @@ class Node(private val garden: Garden, private val events: Events = object : Eve
         if (removed && !closed) events.linksChanged(linked())
     }
 
-    private inner class Link(private val socket: Socket, private val channel: SecureChannel, val initiatorId: String) {
-        val peerId: String get() = channel.peerId
+    /**
+     * Ends a link at once for everything above it, but lets what was already sent (the news of
+     * the other device's removal, say) reach it before the connection closes.
+     */
+    private fun retire(link: Link) {
+        if (link.retired) return
+        link.retired = true
+        val removed = synchronized(links) {
+            if (links[link.peerId] === link) links.remove(link.peerId) != null else false
+        }
+        if (removed && !closed) events.linksChanged(linked())
+        link.finish()
+    }
 
-        fun send(to: Int, body: ByteArray): Boolean = try {
-            channel.send(to, body)
-            true
-        } catch (e: IOException) {
-            close()
-            false
+    /** What came over [link] on [SecureChannel.KEYS]: which key the other end is on, or a key for this one. */
+    private fun keys(link: Link, body: ByteArray) {
+        val type = body.firstOrNull() ?: return
+        val text = body.copyOfRange(1, body.size).toString(Charsets.UTF_8)
+        val keys = garden.keys
+        when (type) {
+            GardenKeys.STATE -> {
+                val theirs = GardenKeys.readState(text) ?: return
+                link.heard = theirs
+                when (keys.compare(theirs)) {
+                    GardenKeys.Order.SAME -> if (keys.confirm(theirs)) {
+                        events.keysChanged()
+                        rekeyed()
+                    }
+                    // It is behind: hand it the key, if it is one of those the key is for.
+                    GardenKeys.Order.MINE_NEWER -> if (keys.eligible(link.peerId, link.identity)) link.send(SecureChannel.KEYS, keys.giftMessage()) else retire(link)
+                    // This device is behind: say so, and the other end hands it the key.
+                    GardenKeys.Order.THEIRS_NEWER -> keys.stateMessage()?.let { link.send(SecureChannel.KEYS, it) }
+                }
+            }
+            GardenKeys.KEY -> {
+                val gift = GardenKeys.readGift(text) ?: return
+                link.heard = KeyState(gift.g, gift.kid, gift.garden, gift.creator, gift.members, gift.sig)
+                // The device list first, so a removal it carries counts before the key is taken.
+                merged(link, garden.registry.merge(gift.records))
+                if (keys.offer(gift)) {
+                    events.keysChanged()
+                    rekeyed()
+                }
+            }
+        }
+    }
+
+    /** Records that changed here on [from]'s word: pass them on to the other members, and end any removed device's link. */
+    private fun merged(from: Link, changed: List<DeviceRecord>) {
+        if (changed.isEmpty()) return
+        // Pass it on to members that aren't linked to where it came from.
+        val body = sync.announce(changed)
+        for (other in current()) if (other !== from) other.send(DeviceListSync.CHANNEL, body)
+        events.devicesChanged(changed)
+        prune()
+    }
+
+    private inner class Link(private val socket: Socket, private val channel: SecureChannel, val initiatorId: String, val verified: Boolean) {
+        val peerId: String get() = channel.peerId
+        /** The identity the other end proved; null for an older app. */
+        val identity: String? get() = channel.peerIdentity
+        /** Which key the other end last said it is on. */
+        @Volatile var heard: KeyState? = null
+        @Volatile var retired = false
+        private val since = System.currentTimeMillis()
+
+        /**
+         * Whether to keep this link rather than [other], a second one to the same member. Both ends
+         * must choose the same, whatever order the two links were made in at each end.
+         */
+        fun keeps(other: Link): Boolean = when {
+            // Each connected to the other at once: keep the one the smaller id made.
+            initiatorId != other.initiatorId -> initiatorId < other.initiatorId
+            // A link made a while ago and made again: the other end has started afresh.
+            other.since - since > CROSSING_MS -> false
+            // Two made by one end at once (from an invite's address and from the network, say).
+            else -> channel.opening > other.channel.opening
+        }
+
+        fun send(to: Int, body: ByteArray): Boolean {
+            if (retired) return false
+            return try {
+                channel.send(to, body)
+                true
+            } catch (e: IOException) {
+                close()
+                false
+            }
         }
 
         fun read() {
             try {
-                channel.send(DeviceListSync.CHANNEL, sync.hello())
+                if (verified) garden.keys.stateMessage()?.let { send(SecureChannel.KEYS, it) }
+                send(DeviceListSync.CHANNEL, sync.hello())
                 while (true) {
                     val frame = channel.receive()
+                    if (retired) break
                     when (frame.channel) {
                         SecureChannel.CONTROL -> Unit // a ping: hearing it is the point
                         DeviceListSync.CHANNEL -> {
                             val outcome = sync.received(frame.body)
-                            outcome.reply?.let { channel.send(DeviceListSync.CHANNEL, it) }
-                            if (outcome.changed.isNotEmpty()) {
-                                // Pass it on to members that aren't linked to where it came from.
-                                val body = sync.announce(outcome.changed)
-                                for (other in current()) if (other !== this) other.send(DeviceListSync.CHANNEL, body)
-                                events.devicesChanged(outcome.changed)
-                            }
+                            outcome.reply?.let { send(DeviceListSync.CHANNEL, it) }
+                            merged(this, outcome.changed)
                         }
-                        else -> events.received(peerId, frame.channel, frame.body)
+                        SecureChannel.KEYS -> if (verified) keys(this, frame.body)
+                        else -> if (verified || frame.channel < PRIVATE_FROM) events.received(peerId, frame.channel, frame.body)
                     }
                 }
             } catch (e: IOException) {
                 // Closed, silent for too long, or not sealed with this garden's key.
             } finally {
                 drop(this)
+            }
+        }
+
+        /** Sends nothing more, and closes once what was sent has had time to arrive. */
+        fun finish() {
+            runCatching { socket.shutdownOutput() }
+            daemon("garden-retire") {
+                runCatching { Thread.sleep(RETIRE_AFTER_MS) }
+                close()
             }
         }
 
@@ -213,11 +353,16 @@ class Node(private val garden: Garden, private val events: Events = object : Eve
          * 47824: ClipBridge and its helper on the phone listen there.
          */
         const val DEFAULT_PORT = 47830
+        /** Channels from here up carry what only a proven member may see (device pages first). */
+        const val PRIVATE_FROM = 16
         private const val CONNECT_TIMEOUT_MS = 3_000
         private const val GREETING_TIMEOUT_MS = 10_000
         private const val PING_EVERY_MS = 15_000L
         /** A link that has said nothing for this long is gone (three missed pings). */
         private const val SILENT_FOR_MS = 45_000
+        private const val RETIRE_AFTER_MS = 1_000L
+        /** Two links to the same member made closer together than this crossed on the way. */
+        private const val CROSSING_MS = 5_000L
         private val PING = "ping".toByteArray(Charsets.US_ASCII)
     }
 }

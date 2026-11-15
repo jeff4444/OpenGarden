@@ -45,6 +45,19 @@ class HandoffEngineTest {
     }
 
     @Test
+    fun `after the garden moves to a new key, what the device says is said again, and nothing when it says nothing`() = with(Device()) {
+        engine.sayAgain()
+        assertTrue(did.none { it.startsWith("say") })
+        here = true
+        touch(); play()
+        pass(500)
+        assertEquals("say BUSY", did.last { it.startsWith("say") })
+        val said = did.size
+        engine.sayAgain()
+        assertEquals(listOf("say BUSY"), did.drop(said))
+    }
+
+    @Test
     fun `a song the person just started brings idle earbuds over at once, quietly`() = with(Device()) {
         pass(1_000)
         touch(); play()

@@ -38,8 +38,31 @@ import java.net.Socket
 object Join {
     const val CHANNEL = 4
 
+    /**
+     * What a member sends. An older member sends only the key, the list and its port; one that
+     * can change keys (`v` 2) also says which key it is and the garden's name, when it knows them.
+     */
     @Serializable
-    private data class Welcome(val key: String, @Serializable(with = ReadableRecords::class) val records: List<DeviceRecord>, val port: Int)
+    private data class Welcome(
+        val key: String,
+        @Serializable(with = ReadableRecords::class) val records: List<DeviceRecord>,
+        val port: Int,
+        val v: Int? = null,
+        val garden: String? = null,
+        val g: Int? = null,
+        val creator: String? = null,
+        val members: Map<String, String>? = null,
+        val sig: String? = null,
+    ) {
+        fun garden(device: DeviceRecord): Garden {
+            val key = GardenKey(key.base64UrlToBytes())
+            return when {
+                v == null -> Garden.open(key, device, records)
+                g == null -> Garden.welcomed(device, records, KeyEntry(0, key, null, null, null, confirmed = false), gardenId = null)
+                else -> Garden.welcomed(device, records, KeyEntry(g, key, creator, members, sig), garden)
+            }
+        }
+    }
 
     /** What the new device has after a member let it in. */
     class Joined(val garden: Garden, val memberHost: String, val memberPort: Int)
@@ -58,7 +81,7 @@ object Join {
                     val frame = channel.receive()
                     if (frame.channel != CHANNEL) continue
                     val welcome = json.decodeFromString<Welcome>(frame.body.toString(Charsets.UTF_8))
-                    val garden = Garden.open(GardenKey(welcome.key.base64UrlToBytes()), request.device, welcome.records)
+                    val garden = welcome.garden(request.device)
                     channel.send(CHANNEL, OK)
                     close()
                     return Joined(garden, socket.inetAddress.hostAddress ?: "", welcome.port)
@@ -95,7 +118,17 @@ object Join {
                 socket.connect(InetSocketAddress(host, request.port), timeoutMs)
                 socket.soTimeout = timeoutMs
                 val channel = SecureChannel.open(socket.getInputStream(), socket.getOutputStream(), GardenKey(request.key()), garden.selfId, initiator = true)
-                val welcome = Welcome(garden.key.export().toBase64Url(), garden.registry.snapshot(), nodePort)
+                val now = garden.keys.current
+                val known = now.confirmed && garden.keys.knownGardenId() != null
+                val welcome = Welcome(
+                    now.key.export().toBase64Url(), garden.registry.snapshot(), nodePort,
+                    v = 2,
+                    garden = garden.keys.knownGardenId(),
+                    g = now.generation.takeIf { known },
+                    creator = now.creator,
+                    members = now.members,
+                    sig = now.signature,
+                )
                 channel.send(CHANNEL, json.encodeToString(welcome).toByteArray(Charsets.UTF_8))
                 val answer = channel.receive()
                 if (answer.channel != CHANNEL || !answer.body.contentEquals(OK)) throw IOException("the device didn't confirm")

@@ -409,6 +409,15 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
         hands.say(state)
     }
 
+    /**
+     * Says again what this device is saying, if anything. For when the garden has moved to a new
+     * key ([Member.State.keyId]): a beacon made with the old one is no longer heard by the others.
+     */
+    @Synchronized
+    fun sayAgain() {
+        saying?.let(hands::say)
+    }
+
     companion object {
         /** The earbuds' broadcast counts as current for this long. */
         const val EARBUDS_HEARD_FOR = 10_000L
