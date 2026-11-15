@@ -23,6 +23,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -36,6 +38,23 @@ import dev.opengarden.core.DeviceKind
 import dev.opengarden.core.DeviceRecord
 import dev.opengarden.core.Member
 import dev.opengarden.core.Qr
+import dev.opengarden.core.pages.Access
+import dev.opengarden.core.pages.Category
+import dev.opengarden.core.pages.Photo
+import dev.opengarden.core.pages.RcsState
+import dev.opengarden.core.pages.Root
+import dev.opengarden.core.pages.Transfer
+import dev.opengarden.ui.ConfirmSheet
+import dev.opengarden.ui.DevicePageScreen
+import dev.opengarden.ui.FakeDevicePages
+import dev.opengarden.ui.FakeDevicePages.Role
+import dev.opengarden.ui.FakeSharing
+import dev.opengarden.ui.Lines
+import dev.opengarden.ui.LocalDevicePages
+import dev.opengarden.ui.LocalPageHost
+import dev.opengarden.ui.LocalSharing
+import dev.opengarden.ui.PageNavigation
+import dev.opengarden.ui.pageNavigation
 import dev.opengarden.ui.Icon
 import dev.opengarden.ui.Icons
 import dev.opengarden.ui.Palette
@@ -49,6 +68,8 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.time.LocalDate
+import java.time.ZoneId
 
 /**
  * Draws screens to pictures without opening a window: for looking at a change, and for holding
@@ -63,12 +84,22 @@ fun main(args: Array<String>) {
         val scene = ImageComposeScene((width * scale).toInt(), (height * scale).toInt(), Density(scale)) { DesktopLook(dark, desktop = desktop) { content() } }
         // Twice: pictures and fonts load on the first pass.
         scene.render()
+        // A device's page asks for its lists and thumbnails as it draws, and decodes them on
+        // other threads: frames, a moment apart, until a few in a row change nothing.
+        var frame = 0L
+        var still = 0
+        while (frame < 80 && still < 4) {
+            Thread.sleep(15)
+            frame++
+            if (scene.hasInvalidations()) still = 0 else still++
+            scene.render(frame * 16_000_000L)
+        }
         // With the pointer resting somewhere, to see what being pointed at looks like.
         if (pointer != null) {
             // As a window does it: the pointer comes in, then moves to where it rests.
             scene.sendPointerEvent(PointerEventType.Enter, pointer * scale)
             scene.sendPointerEvent(PointerEventType.Move, pointer * scale)
-            for (frame in 1..30) scene.render(frame * 16_000_000L)
+            for (more in 1..32) scene.render((frame + more) * 16_000_000L)
         }
         val picture = scene.render(1_000_000_000L)
         return picture.encodeToData(EncodedImageFormat.PNG)!!.bytes.also { scene.close() }
@@ -144,6 +175,134 @@ object Samples {
     )
     private val code = Qr.encode("OGJ1." + "A".repeat(134))
     private val noAdd = DesktopAdd(null, null, null)
+
+    // ---- Device pages, drawn from made-up data like the drawings' ----
+
+    private fun today(hour: Int, minute: Int) = LocalDate.now().atTime(hour, minute).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+    private val zephyrus = DeviceRecord(PC, DeviceKind.PC, "Jeff’s Zephyrus", model = "ROG Zephyrus G14", system = "Windows 11", details = mapOf("joined" to (now - 86_400_000L * 11).toString(), "form" to "laptop"))
+    private val roles = mapOf(PRO to Role.PIXEL_10_PRO, SIX to Role.PIXEL_6A, MAC to Role.MACBOOK, PC to Role.ZEPHYRUS)
+
+    /** The garden on this Mac as the pages show it: Pixel 10 Pro and the PC here, Pixel 6a away since 14:05. */
+    private val pagesGarden = Member.State(
+        inGarden = true,
+        selfId = MAC,
+        devices = listOf(macRecord, zephyrus) + phones + earbuds,
+        linked = setOf(PRO, PC),
+        lastHere = mapOf(SIX to today(14, 5)),
+    )
+
+    /** The same garden from Pixel 10 Pro, with the Mac and the 6a both here. */
+    private val phoneGarden = pagesGarden.copy(selfId = PRO, linked = setOf(MAC, SIX, PC))
+
+    /** The same garden from the PC. */
+    private val pcPagesGarden = pagesGarden.copy(selfId = PC, linked = setOf(PRO, MAC))
+
+    private val looked = listOf(
+        Access(PRO, Category.PHOTOS, today(14, 2)),
+        Access(PC, Category.FILES, today(11, 40)),
+        Access(SIX, Category.MESSAGES, now - 86_400_000L),
+    )
+
+    /**
+     * A device's page with [fake] behind it, opened on [tab] as [nav] says. [nav] runs once, before
+     * the page draws, on the page's own navigation.
+     */
+    @Composable
+    private fun Page(fake: FakeDevicePages, device: String, tab: Category, sharing: FakeSharing = FakeSharing(looked = looked), nav: PageNavigation.() -> Unit = {}, content: @Composable () -> Unit) {
+        remember {
+            pageNavigation(device).apply {
+                this.tab = tab
+                conversation = null; pairing = false; viewing = null; folder = emptyList(); album = null; contact = null; hovering = null
+                stopSelecting()
+                nav()
+            }
+        }
+        CompositionLocalProvider(LocalDevicePages provides fake, LocalSharing provides sharing, LocalPageHost provides DesktopPageHost(LocalDesktop.current)) {
+            content()
+        }
+    }
+
+    private fun pages(
+        loading: Set<Category> = emptySet(),
+        failing: Map<Category, String> = emptyMap(),
+        permission: Set<Category> = emptySet(),
+        away: Set<String> = setOf(SIX),
+        rcs: RcsState = RcsState.OFF,
+        transfers: List<Transfer> = emptyList(),
+    ) = FakeDevicePages(roles, loading, failing, permission, away, rcs, transfers)
+
+    private val sendingPhotos = (1..3).map { Transfer("send-$it", PRO, true, "IMG_2026111$it.jpg", 6_000_000, done = 4_000_000, state = Transfer.State.RUNNING) }
+    private val copiedHere = listOf(Transfer("got", PRO, false, "boarding-pass.pdf", 284_000, done = 284_000, state = Transfer.State.DONE, local = File(System.getProperty("java.io.tmpdir"), "boarding-pass.pdf")))
+    private val waitingForSix = listOf("lease-renewal.docx", "notes.txt").map { Transfer("wait-$it", SIX, true, it, 100_000, state = Transfer.State.WAITING_FOR_DEVICE) }
+
+    private fun macPage(name: String, device: String, tab: Category, fake: FakeDevicePages, width: Int = 1200, height: Int = 780, dark: Boolean = false, pointer: Offset? = null, nav: PageNavigation.() -> Unit = {}) =
+        Sample(name, width, height, dark, pointer) {
+            Page(fake, device, tab, nav = nav) { DesktopGardenScreen(pagesGarden, Place.Device(device), {}, noAdd, {}, airPods = airPodsElsewhere) }
+        }
+
+    /** A page on a phone: Pixel 10 Pro looking, unless it is the one looked at (then the 6a looks). */
+    private fun phonePage(name: String, device: String, tab: Category, fake: FakeDevicePages, dark: Boolean = false, nav: PageNavigation.() -> Unit = {}) =
+        Sample(name, 390, 844, dark) {
+            val garden = if (device == PRO) phoneGarden.copy(selfId = SIX, linked = setOf(PRO, MAC, PC)) else phoneGarden
+            Page(fake, device, tab, nav = nav) {
+                val record = garden.devices.first { it.id == device }
+                DevicePageScreen(Lines.memberPage(record, garden), {}, {}, {})
+            }
+        }
+
+    /** Every device page and state, on the Mac and on a phone. */
+    private fun devicePages(): List<Sample> = listOf(
+        macPage("mac-page-photos", PRO, Category.PHOTOS, pages(transfers = sendingPhotos)),
+        macPage("mac-page-messages", PRO, Category.MESSAGES, pages()),
+        macPage("mac-page-files-drop", PRO, Category.FILES, pages(transfers = copiedHere)) {
+            folder = listOf(Root("/storage/emulated/0/Download", "Download"))
+            hovering = 2
+        },
+        macPage("mac-page-rcs", PRO, Category.MESSAGES, pages(rcs = RcsState.PAIRING)) { pairing = true },
+        macPage("mac-page-rcs-on", PRO, Category.MESSAGES, pages(rcs = RcsState.ON)),
+        macPage("mac-page-pc", PC, Category.OVERVIEW, pages()),
+        macPage("mac-page-away", SIX, Category.PHOTOS, pages(transfers = waitingForSix)),
+        macPage("mac-page-permission", PRO, Category.CONTACTS, pages(permission = setOf(Category.CONTACTS))),
+        macPage("mac-page-contacts", PRO, Category.CONTACTS, pages()),
+        macPage("mac-page-notifications", PRO, Category.NOTIFICATIONS, pages()),
+        macPage("mac-page-overview", PRO, Category.OVERVIEW, pages()),
+        macPage("mac-page-loading", PRO, Category.PHOTOS, pages(loading = setOf(Category.PHOTOS))),
+        macPage("mac-page-error", PRO, Category.FILES, pages(failing = mapOf(Category.FILES to "Pixel 10 Pro couldn’t read Download. Unlock it and try again."))),
+        macPage("mac-page-viewer", PRO, Category.PHOTOS, pages()) { viewing = Photo("today-1", taken = today(13, 20), width = 4000, height = 3000, size = 3_100_000, name = "PXL_20261114_132000.jpg") },
+        macPage("mac-page-select", PRO, Category.PHOTOS, pages()) { selecting = true; selected.addAll(listOf("today-0", "today-1", "today-4")) },
+        macPage("mac-page-narrow", PRO, Category.PHOTOS, pages(transfers = sendingPhotos), width = 920, height = 700),
+        macPage("mac-page-messages-dark", PRO, Category.MESSAGES, pages(), dark = true),
+        macPage("mac-page-pc-dark", PC, Category.OVERVIEW, pages(), dark = true),
+        macPage("mac-page-mine", MAC, Category.OVERVIEW, pages()),
+        // The pointer over a device in the rail: it says it can be pressed.
+        macPage("mac-page-pointer-on-rail", PRO, Category.PHOTOS, pages(), pointer = Offset(38f, 312f)),
+        phonePage("phone-page-mac-files", MAC, Category.FILES, pages()),
+        phonePage("phone-page-mac-messages", MAC, Category.MESSAGES, pages()) { conversation = "sam" },
+        phonePage("phone-page-phone-photos", SIX, Category.PHOTOS, pages(away = emptySet())) { selecting = true; selected.addAll(listOf("six-today-0", "six-today-1", "six-today-3")) },
+        phonePage("phone-page-mac-overview", MAC, Category.OVERVIEW, pages()),
+        phonePage("phone-page-mac-folder", MAC, Category.FILES, pages()) { folder = listOf(Root("~/Desktop", "Desktop")) },
+        phonePage("phone-page-messages-list", MAC, Category.MESSAGES, pages()),
+        phonePage("phone-page-rcs", PRO, Category.MESSAGES, pages(rcs = RcsState.PAIRING)) { pairing = true },
+        phonePage("phone-page-away-dark", SIX, Category.PHOTOS, pages(), dark = true),
+        Sample("phone-page-own", 390, 844) {
+            Page(pages(), PRO, Category.OVERVIEW, sharing = FakeSharing(looked = listOf(Access(MAC, Category.PHOTOS, today(14, 2))) + looked.drop(1))) {
+                val record = phoneGarden.devices.first { it.id == PRO }
+                DevicePageScreen(Lines.memberPage(record, phoneGarden), {}, {}, {})
+            }
+        },
+        Sample("phone-share-messages", 390, 844) {
+            Page(pages(), PRO, Category.OVERVIEW) {
+                ConfirmSheet(
+                    title = "Let your other devices read and send your messages?",
+                    body = "They can read the conversations on this phone and send messages from it, as if typed here. You can switch this off again at any time.",
+                    yes = "Share messages",
+                    onYes = {},
+                    onNo = {},
+                    danger = false,
+                )
+            }
+        },
+    )
     private val airPodsElsewhere = DesktopEarbudsView("AA:BB:CC:DD:EE:01", "AirPods Pro", PictureOf(DeviceKind.EARBUDS, "AirPods Pro 3"), "On Pixel 10 Pro · Playing", live = true, here = false, choices = listOf(true, true, true))
 
     fun mac(): List<Sample> = listOf(
@@ -188,7 +347,7 @@ object Samples {
         Sample("phone-clipboard-waiting", 390, 844, dark = true) { ClipboardSetupScreen(Step(3, 3), HelperStep.Problem("That code wasn’t accepted. Open “Pair device with pairing code” again and type the new code."), {}, {}, {}, {}) },
         // The app's icon, on a clear ground: mac/bundle.sh makes OpenGarden.icns from this.
         Sample("icon", 512, 512) { AppIcon() },
-    )
+    ) + devicePages()
 
     fun windows(): List<Sample> = listOf(
         Sample("pc-join", 1080, 700) { DesktopJoinScreen(code, null) {} },
@@ -218,6 +377,16 @@ object Samples {
             MenuPanel(pcGarden, airPodsElsewhere, DesktopClipboardView(true, "Shared with two devices", "Text, just now, from Pixel 10 Pro"), {}, {}, {}, {})
         },
         Sample("icon-windows", 512, 512) { WindowsIcon() },
+        // Device pages on the PC: the Mac's iMessage, and a phone's files.
+        Sample("pc-page-mac-messages", 1200, 780) {
+            Page(pages(), MAC, Category.MESSAGES) { DesktopGardenScreen(pcPagesGarden, Place.Device(MAC), {}, noAdd, {}) }
+        },
+        Sample("pc-page-phone-files", 1200, 780) {
+            Page(pages(), PRO, Category.FILES) { DesktopGardenScreen(pcPagesGarden, Place.Device(PRO), {}, noAdd, {}) }
+        },
+        Sample("pc-this-pc-page", 1200, 780) {
+            Page(pages(), PC, Category.OVERVIEW) { DesktopGardenScreen(pcPagesGarden, Place.Device(PC), {}, noAdd, {}, atLogin = true) }
+        },
     )
 }
 

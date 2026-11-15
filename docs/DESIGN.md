@@ -106,6 +106,46 @@ Dark mode and the states in between (connecting, taking the earbuds, errors) are
   garden", "Last here ...", the confirmations for removing a device and leaving, the camera
   question, and what the scanner says when it reads the wrong kind of code. All in `ui/`.
 
+### Device pages (drawn 14 Nov 2026), and where they differ
+
+The device-page rows of the canvas are built as drawn: the rail, the side panel, every tab, the
+states in between, and the phone's pages. `./gradlew :mac:snapshots` draws each one
+(`mac-page-*`, `phone-page-*`, and on the PC `pc-page-*`) from made-up data (`FakeDevicePages` in
+`ui/`). Where they differ:
+
+- **The rail's mark stands on its own,** without its green box, as the garden window's does, and
+  starts under the Mac window's own buttons. Phones and computers keep the sidebar's order (this
+  computer first, then by name).
+- **Photos has no search button.** No device can search its photos yet; Files has one only where
+  the device can search its own index.
+- **A PC's Overview has no Clipboard and Earbuds sections yet.** A computer has no settings for
+  another computer today; the page takes them as sections when there are some. The storage card
+  says "Free of 1 TB", without the disk's name, which the overview doesn't carry.
+- **Faces take a colour by name,** so a person keeps theirs everywhere; the drawing's were
+  picked by hand. A bare number gets a plain person instead of digits.
+- **A time sits under the last message of each run,** on the phone as on the computer; the
+  phone's drawing showed fewer. The send arrow is quieter until something is typed.
+- **"Stop sharing contacts from Pixel 10 Pro" says where the switch is.** A page can't switch
+  another device's sharing (that device's own page has the switch), so it says how, there.
+- **The phone's tabs carry no counts,** as drawn; the computer's list of tabs has them.
+- **A phone's first Files screen counts what is in each place,** and Recent is the newest files
+  among the places' first pages.
+- **Choosing photos on a phone** starts from Select beside the albums (the drawing showed only
+  the choosing itself), and hides the albums while choosing, as drawn.
+- **Designed here, in the same look, as they weren't drawn:** Contacts (A to Z beside the open
+  contact), Notifications (by app, with the apps' buttons and reply), the photo viewer (dark, as
+  photos are best seen, with Save to), the narrow window's folded header, a new conversation,
+  RCS that stopped ("Pair again"), a folder that needs a permission on a Mac (Ask on that Mac),
+  loading words with a green dot, errors in the device's own words with Try again, and this
+  device's own page: "Shared with your garden" with a switch per category, the question before
+  Messages is shared ("Let your other devices read and send your messages?"), Who looked, and
+  "Kept from your other devices" with Clear.
+- **A video opens as its picture,** with "Save the video to play it": playing while it streams
+  needs a player Compose's own parts don't have.
+- **No drag out yet** (stage 3): every file and photo has Save to instead, and Send to… sends
+  straight to another device.
+- **Dark mode** is the same pages with the palette turned over, like the rest.
+
 ## Before building any screen
 
 - Draw it first (the garden screen, a device page, each setup step, on both phone and Mac) and

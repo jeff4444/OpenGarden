@@ -157,16 +157,37 @@ data class DevicePageView(
     val note: String? = null,
     /** The way out: "Remove from your garden", or for this device "Leave your garden". */
     val remove: String? = null,
+    /**
+     * The phone or computer this page is about, when it is one in the garden: with it (and
+     * [LocalDevicePages] provided) another device's page gets its tabs, and this device's own
+     * page its sharing switches. Null for earbuds, whose page stays as it is.
+     */
+    val page: PageDevice? = null,
 )
 
+/**
+ * A device's page on a phone. For another phone or computer ([DevicePageView.page], with
+ * [LocalDevicePages] provided): its header card, a row of tabs under it, the tab below, and
+ * Send to this Mac at the foot. Otherwise (earbuds, or no pages provided) the header card, the
+ * one action, then [sections]. Back inside the page (a conversation, a folder, a photo) goes
+ * through [navigation]: the app's Back should call [PageNavigation.back] while
+ * [PageNavigation.canGoBack], and leave the page otherwise.
+ */
 @Composable
 fun DevicePageScreen(
     view: DevicePageView,
     onBack: () -> Unit,
     onAction: () -> Unit,
     onRemove: () -> Unit,
+    navigation: PageNavigation? = null,
     sections: @Composable ColumnScope.() -> Unit = {},
 ) {
+    val pages = LocalDevicePages.current
+    val page = view.page
+    if (pages != null && page != null && !page.own) {
+        TabbedPage(view, page, pages, navigation ?: rememberPageNavigation(page.id), onBack, onRemove, sections)
+        return
+    }
     Ground {
         Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             RoundButton(Icons.Back, "Back to your garden", onBack)
@@ -200,6 +221,12 @@ fun DevicePageScreen(
             }
             if (view.note != null) Note(Icons.Clock, view.note)
             sections()
+            // This device's own page: what it shares with the garden, and who has looked.
+            val sharing = LocalSharing.current
+            if (page?.own == true && sharing != null) {
+                SharedWithGarden(sharing, Wording.device(page.kind))
+                WhoLooked(sharing, page.others.associate { it.id to it.name })
+            }
             if (view.remove != null) {
                 Spacer(Modifier.height(2.dp))
                 PlainButton(view.remove, onRemove, color = look.colors.danger)

@@ -1,0 +1,66 @@
+/*
+    OpenGarden: one garden for your Android phones, Macs and earbuds.
+    Copyright (C) 2026 OpenGarden contributors
+
+    This program is free software: you can redistribute it and/or modify
+    it under the terms of the GNU General Public License as published by
+    the Free Software Foundation, either version 3 of the License, or
+    any later version.
+
+    This program is distributed in the hope that it will be useful,
+    but WITHOUT ANY WARRANTY; without even the implied warranty of
+    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+    GNU General Public License for more details.
+
+    You should have received a copy of the GNU General Public License
+    along with this program.  If not, see <https://www.gnu.org/licenses/>.
+*/
+
+package dev.opengarden.ui
+
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.ImageBitmap
+import java.io.File
+
+/**
+ * What a device's page needs from the app it runs in: the few things only that platform can do.
+ * Each app provides one with [LocalPageHost], beside [LocalDevicePages] (the phone in its
+ * activity, the computers in DesktopApp). Everything else a page does goes through the garden.
+ */
+interface PageHost {
+    /** What this device calls itself, for "Save to this Mac" and "Copied to this phone". */
+    val here: String
+
+    /** A thumbnail or preview, decoded the platform's way; null if it can't be. */
+    fun image(bytes: ByteArray): ImageBitmap?
+
+    /** Opens a copy that is here with the app that would open it here. */
+    fun open(file: File) {}
+
+    /** What showing a copy in its folder is called here ("Show in Finder"); null where it can't be done. */
+    val reveal: String? get() = null
+
+    fun reveal(file: File) {}
+
+    /** Whether there is a way to choose files and photos to send (a file chooser, the phone's picker). */
+    val canPick: Boolean get() = false
+
+    /**
+     * Lets the person choose files and photos, then hands them to [then] as files here (the phone
+     * copies what its picker gives into its own folder first). Nothing happens if they choose none.
+     */
+    fun pick(then: (List<File>) -> Unit) {}
+
+    /**
+     * Makes an area take files dropped on it from the system (Finder, Explorer). [hover] hears how
+     * many files are over it while a drag is (0 when it can't tell), and null when the drag leaves;
+     * [drop] gets the files. Where nothing can be dropped, the area is left as it is.
+     */
+    @Composable
+    fun dropTarget(hover: (Int?) -> Unit, drop: (List<File>) -> Unit): Modifier = Modifier
+}
+
+/** Where a page reaches its [PageHost]. Null where the app gives none: pictures then stay as placeholders. */
+val LocalPageHost = staticCompositionLocalOf<PageHost?> { null }

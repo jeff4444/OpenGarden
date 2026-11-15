@@ -133,6 +133,7 @@ fun desktopApp(host: Host, args: Array<String>) {
         val services = remember {
             dev.opengarden.core.pages.DeviceServices(member, host.sources(native, platform), java.io.File(platform.folder, "pages"))
                 .also { member.add(it) }
+                .also { host.serving(it) }
         }
         LaunchedEffect(state.selfId) {
             if (state.selfId.isEmpty() || ownImage == null) return@LaunchedEffect
@@ -301,6 +302,7 @@ fun desktopApp(host: Host, args: Array<String>) {
                   androidx.compose.runtime.CompositionLocalProvider(
                       dev.opengarden.ui.LocalDevicePages provides services.pages,
                       dev.opengarden.ui.LocalSharing provides services.sharing,
+                      dev.opengarden.ui.LocalPageHost provides remember { DesktopPageHost(desktop) },
                   ) {
                     when (state.inGarden) {
                         null -> Box(Modifier.fillMaxSize().background(LocalLook.current.colors.ground))

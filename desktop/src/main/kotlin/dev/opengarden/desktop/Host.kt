@@ -91,6 +91,9 @@ interface Host {
      */
     fun sources(native: Native?, platform: DesktopPlatform): dev.opengarden.core.pages.Sources = dev.opengarden.core.pages.Sources.NONE
 
+    /** Called once the device's services run: where this computer's sources say what changed. */
+    fun serving(services: dev.opengarden.core.pages.DeviceServices) {}
+
     /** Opening at login; null when it can't be chosen (not running as an installed app). */
     fun atLogin(): AtLogin? = null
 
