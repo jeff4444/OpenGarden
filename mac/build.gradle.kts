@@ -27,6 +27,7 @@ dependencies {
     implementation(project(":desktop"))
     implementation(compose.desktop.currentOs)
     implementation(libs.kotlinx.serialization.json)
+    testImplementation(kotlin("test"))
 }
 
 // The native layer (Swift), built with the compiler from Apple's Command Line Tools.
@@ -36,6 +37,14 @@ val buildNative = tasks.register<Exec>("buildNative") {
     commandLine("sh", "native/build.sh")
 }
 tasks.matching { it.name == "run" }.configureEach { dependsOn(buildNative) }
+
+// The device pages' sources are tested against the real native layer, on made-up folders and a
+// made-up Messages database the tests make; never the person's own.
+tasks.test {
+    useJUnitPlatform()
+    dependsOn(buildNative)
+    systemProperty("opengarden.native", layout.buildDirectory.file("native/opengarden-native").get().asFile.absolutePath)
+}
 
 compose.desktop {
     application {

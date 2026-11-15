@@ -54,6 +54,13 @@ cat > "$app/Contents/Info.plist" <<PLIST
     <key>NSBluetoothAlwaysUsageDescription</key><string>OpenGarden connects your AirPods to this Mac when you play something here, and listens to their broadcasts to see where they are.</string>
     <key>NSLocalNetworkUsageDescription</key><string>OpenGarden links this Mac to the other devices in your garden, over your own network.</string>
     <key>NSBonjourServices</key><array><string>_opengarden._tcp</string></array>
+    <key>NSPhotoLibraryUsageDescription</key><string>OpenGarden shows your photos and videos on this Mac's page on your other devices.</string>
+    <key>NSPhotoLibraryAddUsageDescription</key><string>OpenGarden adds the photos and videos your other devices send to this Mac.</string>
+    <key>NSContactsUsageDescription</key><string>OpenGarden shows your contacts on this Mac's page on your other devices, and names the people in your messages.</string>
+    <key>NSAppleEventsUsageDescription</key><string>OpenGarden sends the messages you write on your other devices through Messages on this Mac.</string>
+    <key>NSDesktopFolderUsageDescription</key><string>OpenGarden lets your other devices see your Desktop and send files to it.</string>
+    <key>NSDocumentsFolderUsageDescription</key><string>OpenGarden lets your other devices see your Documents folder and send files to it.</string>
+    <key>NSDownloadsFolderUsageDescription</key><string>OpenGarden saves what your other devices send to this Mac in Downloads, and lets them see it.</string>
 </dict>
 </plist>
 PLIST

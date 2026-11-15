@@ -26,6 +26,10 @@ import dev.opengarden.desktop.Host
 import dev.opengarden.desktop.Native
 import dev.opengarden.desktop.desktopApp
 import dev.opengarden.desktop.drawMark
+import dev.opengarden.core.pages.DeviceServices
+import dev.opengarden.core.pages.Sources
+import dev.opengarden.mac.pages.MacPages
+import dev.opengarden.mac.pages.NativeLayer
 import java.awt.image.BufferedImage
 import java.io.File
 
@@ -43,6 +47,44 @@ object MacHost : Host {
     override fun startNative(): Native? = Native.start()
 
     override fun platform(native: Native?): DesktopPlatform = MacPlatform(native)
+
+    /** This Mac's sources for its device page, once made. */
+    @Volatile var pages: MacPages? = null
+        private set
+
+    /**
+     * What this Mac shows the garden on its device page. Photos, contacts and the Messages
+     * database are read by a native layer of their own, so a large library or a slow database
+     * never holds up the clipboard and finding the garden's members.
+     */
+    override fun sources(native: Native?, platform: DesktopPlatform): Sources {
+        val own = Native.start()?.also { started -> Runtime.getRuntime().addShutdownHook(Thread { started.close() }) } ?: native
+        // For trying the pages out on made-up files and a made-up Messages database:
+        // -Dopengarden.pages.home=<folder>. Never set in a build people use.
+        val home = System.getProperty("opengarden.pages.home")?.let(::File) ?: File(System.getProperty("user.home"))
+        val made = MacPages(
+            layer = own?.let(::NativeLayer),
+            home = home,
+            folder = platform.folder,
+            name = computerName(platform),
+        )
+        pages = made
+        return made.sources
+    }
+
+    /**
+     * Hands the sources the device services' [Changes], so other devices' open pages hear what
+     * changes here. Becomes `override` once desktop's Host has `serving` (pages-screens).
+     */
+    fun serving(services: DeviceServices) {
+        pages?.changes = services.changes
+    }
+
+    /** What this Mac is called, read once ("Jeff's MacBook Pro"). */
+    private fun computerName(platform: DesktopPlatform): () -> String {
+        val name by lazy { runCatching { platform.describe("", 0).name }.getOrNull()?.takeIf { it.isNotBlank() } ?: "this Mac" }
+        return { name }
+    }
 
     override fun atLogin(): AtLogin? = MacAtLogin.takeIf { it.app != null }
 
