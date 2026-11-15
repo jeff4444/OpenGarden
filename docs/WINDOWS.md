@@ -8,12 +8,15 @@ Almost all of it is the Mac app's own code (`desktop/`); what is Windows' alone 
 |---|---|
 | `windows/src/.../WindowsPlatform.kt` | How a PC describes itself, where it keeps the garden, its addresses, finding members |
 | `windows/src/.../Main.kt` | The notification area, the title bar, opening at sign-in, one copy at a time |
-| `windows/native/` | The native layer, C++: the clipboard, mDNS, Bluetooth, the sound output, media |
+| `windows/src/.../WindowsSources.kt` and the files beside it | What the PC shows on its device page: `WindowsOverview`, `WindowsFiles`, `WindowsPhotos`, with `Thumbnails` and `FolderWatch`; `PagesCheck` tries them on the PC |
+| `windows/native/` | The native layer, C++: the clipboard, mDNS, Bluetooth, the sound output, media, the battery, thumbnails |
 
 The native layer is to Windows what `mac/native` is to macOS: a small program with no window
 that the app starts and speaks to in lines of JSON, with the same commands (`pasteboard.*`,
-`bonjour.*`, `earbuds.*`, `beacon.*`, `media.pause`, `speakers.quiet`) plus two of its own
-(`system.info`, `net.addresses`). It makes no decisions; the core does.
+`bonjour.*`, `earbuds.*`, `beacon.*`, `media.pause`, `speakers.quiet`) plus its own
+(`system.info`, `net.addresses`, and for the device page, in `pages.cpp`: `power.status`,
+`media.now`, `media.control`, `overview.watch`, `shell.thumbnail`). It makes no decisions; the
+core does.
 
 ## Installing
 
@@ -86,8 +89,41 @@ five sets.
   needs a Bluetooth adapter that can advertise (most built-in ones can).
 - Going to sleep, the PC lets the AirPods go first, as a Mac does.
 
+**Its device page.** What another device sees when it opens the PC: its Overview, Files and
+Photos. A PC offers no Contacts, Notifications or Messages, so those tabs never appear for it.
+Nothing needs a permission, and nothing is gathered ahead of a request.
+
+- *Overview*: the battery and whether it is plugged in (a laptop's; none on a desktop), from
+  `GetSystemPowerStatus`; the system disk, free of total; "Windows 11" or "Windows 10"; Wi-Fi or
+  Ethernet, from the same adapters the garden's addresses come from; and what is playing, from the
+  system's media controls (the media flyout's, the ones the media keys drive): the title and
+  artist, the app as the Start menu names it, and where it is heard ("its speakers", or the
+  output's name). Play, next and previous go to that app; pause is hand-off's own `media.pause`.
+  A change to the battery or to what is playing is told to pages that are open. No Ring.
+- *Files*: the person's own folders, Desktop, Documents, Downloads, Pictures, Music and Videos,
+  where Windows says they are (`SHGetKnownFolderPath`, so a folder moved into OneDrive is found
+  there), and nothing outside them: every path asked for is checked, links and junctions followed,
+  to lie inside one. What Explorer hides (hidden and system files) isn't listed. Folders come
+  first, then names as Explorer sorts them, the newest, or the largest, 200 at a time. Thumbnails
+  are the shell's own (`IShellItemImageFactory`: Windows' thumbnail cache, or the file type's own
+  thumbnail maker, so videos, HEIC photos and PDFs have them); without the native layer, JPEG,
+  PNG, GIF and BMP get one made in Java. Files sent to the PC go to Downloads, or the folder that
+  was open, through a hidden partial file put in place under its own name or "name (2).ext",
+  never over another file.
+- *Photos*: what is in Pictures, and in Camera Roll and Screenshots wherever they are kept, newest
+  first. Its albums are Camera Roll, Screenshots, the pictures loose in Pictures, and each folder
+  in Pictures that holds any. When one was taken comes from its name where the camera or Windows
+  put the time there (`IMG_20261114_140512`, `Screenshot 2026-11-14 140512`,
+  `WIN_20261114_14_05_12`), else from when the file was made or last changed, whichever is
+  earlier: reading each photo's own details would mean opening every file, and downloading those
+  that are only in OneDrive. Photos sent to the PC go to `Pictures\OpenGarden`, as on a phone.
+- *Changes*: once a page has asked for files or photos, the folders are watched, each whole tree
+  at once (`ReadDirectoryChangesW`, through Java's watch service), and a folder that changed is
+  told at most once a second.
+
 **Where it keeps things.** `%LOCALAPPDATA%\OpenGarden`, which Windows never copies to another PC
-(the garden's key is in there, and a copy would be a second this-PC).
+(the garden's key is in there, and a copy would be a second this-PC). Thumbnails the shell makes
+pass through `shell-thumbnails` in it for a moment, and are deleted as soon as they are read.
 
 ## Building
 
@@ -104,6 +140,67 @@ powershell -File windows\package.ps1     :: the release installer, into build\re
 To try it beside a garden you use: `set OPENGARDEN_JVM_ARGS=-Dopengarden.folder=C:/temp/pc
 -Dopengarden.debug=true` before `gradlew :windows:run` (a garden of its own, and it prints its
 codes). A packaged app takes the same with `JAVA_TOOL_OPTIONS`.
+
+A change to `windows/native` or `windows/src` reaches people only in a new installer: after one,
+`powershell -File windows\package.ps1`, then `powershell -File windows\package.ps1 upload` to add
+it to the release.
+
+### Checking the device page on the PC
+
+Until the core's device services are in, no other device can open the PC's page, so its sources
+are tried on the PC itself. What these print is counts and shapes, not names; where a command
+would show a title or a path, it is blanked.
+
+1. Build the native layer: `windows\native\build.cmd`. It ends with no error, and
+   `windows\build\native\opengarden-native.exe` is new.
+2. Ask the native layer directly (PowerShell, from the repository):
+
+   ```powershell
+   $p = New-Object System.Diagnostics.Process
+   $p.StartInfo.FileName = (Resolve-Path windows\build\native\opengarden-native.exe).Path
+   $p.StartInfo.UseShellExecute = $false
+   $p.StartInfo.RedirectStandardInput = $true
+   $p.StartInfo.RedirectStandardOutput = $true
+   [void]$p.Start()
+   $pictures = [Environment]::GetFolderPath('MyPictures')
+   $jpg = (Get-ChildItem $pictures -Recurse -File -Include *.jpg | Select-Object -First 1).FullName
+   $mp4 = (Get-ChildItem $pictures, ([Environment]::GetFolderPath('MyVideos')) -Recurse -File -Include *.mp4 | Select-Object -First 1).FullName
+   @('{"id":1,"do":"power.status"}', '{"id":2,"do":"net.addresses"}', '{"id":3,"do":"media.now"}', '{"id":4,"do":"overview.watch"}',
+     (@{id=5; 'do'='shell.thumbnail'; path=$jpg; size=256; out="$env:TEMP\og-jpg.jpg"} | ConvertTo-Json -Compress),
+     (@{id=6; 'do'='shell.thumbnail'; path=$mp4; size=256; out="$env:TEMP\og-mp4.jpg"} | ConvertTo-Json -Compress),
+     (@{id=7; 'do'='shell.thumbnail'; path="$env:WINDIR\win.ini"; size=256; out="$env:TEMP\og-ini.jpg"} | ConvertTo-Json -Compress)
+   ) | ForEach-Object { $p.StandardInput.WriteLine($_) }
+   Start-Sleep 4
+   $p.StandardInput.Close()
+   $p.StandardOutput.ReadToEnd() -split "`n" | ForEach-Object { $_ -replace '"(title|artist|output)":"[^"]*"', '"$1":"..."' -replace '"addresses":\[[^\]]*\]', '"addresses":[...]' }
+   ```
+
+   Expect one line of JSON for each: 1 `battery` 0 to 100 with `ac` and `charging` on a laptop (no
+   `battery` on a desktop); 2 `network` `"wifi"` (or `"ethernet"`); 3 `present` false with nothing
+   playing, or, with something you started yourself in Spotify, Media Player or a browser,
+   `present` true, `playing` true, a `title`, an `app` named as the Start menu names it, and
+   `speakers` true on the PC's own speakers; 4 `ok`, then `{"on":"media.changed"}` at once (and
+   `power.changed` when Windows tells the power state, and again when the charger goes in or
+   out); 5 and 6 a `width` and `height` no more than 256, with `og-jpg.jpg` and `og-mp4.jpg` in
+   `%TEMP%` real pictures (the photo the right way up); 7 `ok` false (an .ini file has no
+   thumbnail, and the shell's icon is never given instead). Delete the three `og-*.jpg` after.
+3. With something you started playing yourself, sent the same way (the lines in `@( ... )`),
+   `{"id":8,"do":"media.control","action":"next"}` skips to the next track (`ok` true) and
+   `"previous"` goes back; with nothing playing, `ok` false. (`media.pause` is hand-off's, already
+   checked.)
+4. Ask the sources as another device's page would: `gradlew :windows:run --args=--check-pages`.
+   No window opens and no garden is touched (it uses `%TEMP%\opengarden-check`). It prints the
+   overview; every root, with how many things are in it and whether it is in OneDrive; pages
+   through the biggest folder and tries the three sorts; makes sure system files, AppData and
+   `..` aren't offered; reads a small file from its middle; lists the albums with their counts;
+   makes a thumbnail and a preview of the newest picture and a thumbnail of the newest video, with
+   how long each took; and waits for the native layer's events. It ends "Everything as it should
+   be." and BUILD SUCCESSFUL; anything else is marked WRONG, and the build fails.
+   `--args=--check-pages=write` also sends an 11-byte `OpenGarden check.txt` to Downloads,
+   checks the watch told Downloads as changed, and deletes it.
+5. Look at the timings it printed: the first albums list walks all of Pictures (a library of tens
+   of thousands of photos should take seconds, not minutes), and a thumbnail from the shell's
+   cache well under a second.
 
 ## What has been checked
 
@@ -131,3 +228,12 @@ On 14 Nov 2026, on an ASUS Zephyrus G14 with Windows 11 (build 26200):
 
 Not yet checked, because it needs a person or a device that wasn't there: hand-off between the PC
 and a Mac; the panel from the notification area by hand; Windows 10.
+
+Not yet checked on a PC: the device page's sources and `pages.cpp`, written on the Mac on 14 Nov
+2026 (C++ isn't built there). On the Mac the sources were tried against made-up folders, with no
+native layer and with a stand-in for it answering in `pages.cpp`'s shapes: the roots and their
+order, paging, the three sorts, nothing hidden and no link or `..` leading out, reading from an
+offset, thumbnails and previews made in Java, sending into Downloads, a named folder and
+`Pictures\OpenGarden` (names made safe, numbered, nothing left by one given up), the albums,
+newest first by the time in a name, the watch telling a new photo, and the overview with and
+without the native layer. "Checking the device page on the PC" is what is left.
