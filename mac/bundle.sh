@@ -2,8 +2,9 @@
 # Builds OpenGarden.app in mac/build, and with "install" also puts it in ~/Applications.
 #
 # This is the app for trying on your own Mac. It carries a whole Java runtime (copied from
-# JAVA_HOME, by default Android Studio's) and starts it from a small script, because the tool that
-# makes a slim runtime and a proper launcher (jpackage) isn't part of that runtime. See docs/PLAN.md.
+# JAVA_HOME, by default Android Studio's), because the tool that makes a slim runtime (jpackage)
+# isn't part of that runtime, and starts it inside its own program (mac/launcher), so macOS shows
+# OpenGarden and not "java" in the Dock and Activity Monitor. See docs/PLAN.md.
 set -e
 cd "$(dirname "$0")/.."
 
@@ -65,18 +66,8 @@ cat > "$app/Contents/Info.plist" <<PLIST
 </plist>
 PLIST
 
-cat > "$app/Contents/MacOS/OpenGarden" <<'LAUNCH'
-#!/bin/sh
-here="$(cd "$(dirname "$0")/.." && pwd)"
-exec "$here/runtime/bin/java" \
-    -Xdock:name=OpenGarden "-Xdock:icon=$here/Resources/OpenGarden.icns" \
-    -Dapple.awt.application.appearance=system \
-    --enable-native-access=ALL-UNNAMED \
-    "-Dopengarden.native=$here/MacOS/opengarden-native" \
-    $OPENGARDEN_JVM_ARGS \
-    -cp "$here/app/*" dev.opengarden.mac.MainKt "$@"
-LAUNCH
-chmod +x "$app/Contents/MacOS/OpenGarden"
+# The app's own program starts the runtime inside itself (see mac/launcher/launcher.c).
+xcrun clang -O2 -arch arm64 -mmacosx-version-min=13.0 -Wall -Werror mac/launcher/launcher.c -o "$app/Contents/MacOS/OpenGarden"
 
 # Signed with a Developer ID certificate from this Mac's keychain when it has one, so macOS keeps
 # what the app was allowed (Photos, Contacts, Full Disk Access) from one build to the next: it
