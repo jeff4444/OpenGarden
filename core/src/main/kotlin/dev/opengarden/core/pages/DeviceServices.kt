@@ -77,6 +77,7 @@ class DeviceServices(
         client.engine = engine
         server.relays = engine
         streams.busy = { onTransferring(it) }
+        writers.execute { runCatching { kept.scan() } }
         // A device this one takes out of the garden isn't told to features as a change of the
         // list, so the list is looked at now and then as well.
         timer.scheduleWithFixedDelay({ runCatching { sweep() } }, 2, SWEEP_EVERY_S, TimeUnit.SECONDS)

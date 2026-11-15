@@ -403,8 +403,10 @@ one that doesn't answer within 20 seconds (thumbnails 30, previews and sends 60)
 
 **Streams.** A file's bytes go in pieces of up to 256 KiB, each with its offset, then END with the
 size and the SHA-256 of the whole file. The receiver says how many pieces may be on their way
-(WINDOW): 16 to start, and more, four at a time, as it writes them, so a slow receiver is never
-flooded and the link is free between pieces for everything else that shares it.
+(WINDOW): 16 to start; then, as it writes them, enough to keep about 100 ms of pieces on the link
+at the rate it is taking them in (never fewer than 4), and never more than 16 in all, counting
+those that arrived and wait to be written. So a slow receiver is never flooded, and a small frame
+on another channel (the clipboard, hand-off) waits behind no more than about 100 ms of pieces.
 
 - Fetching (`stream.read`): the asker gives the window (`w`) and, to carry on from where an
   earlier go got to, the `offset` it holds and the `size` and `modified` time the file had then.
@@ -416,7 +418,8 @@ flooded and the link is free between pieces for everything else that shares it.
   stopped part way (the link dropped, or it was paused); it keeps such a part for an hour. The
   sender sends from there. At END the device checks the size and SHA-256, puts the file in place,
   and answers the ask; if they don't match the answer says `again: true` and the sender starts
-  over.
+  over. A `transfer` put in place in the last hour is answered at once if asked for again (the
+  link dropped before the sender heard), so nothing arrives twice.
 - Either side may CANCEL a stream; a receiver that is sent more than the window allows, or pieces
   out of order, cancels it.
 
@@ -447,8 +450,9 @@ device that is away still shows what it had; the lists and thumbnails share a ca
 the least lately used going first. Message and notification text is held in memory only. A device
 taken out of the garden has everything kept of it deleted, on every other device.
 
-**Not yet:** bulk pieces on a second connection of their own. Pieces share the link with the
-clipboard and hand-off; the window keeps what queues ahead of a small frame to 4 MiB.
+**Not yet:** bulk pieces on a second connection of their own, as the plan has it. Until then
+pieces share the link with the clipboard and hand-off, and the window keeps what queues ahead of
+a small frame to about 100 ms of the link's time.
 
 ## Beacons
 

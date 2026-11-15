@@ -35,16 +35,26 @@ internal class KeptStore(private val folder: File, @Volatile var cap: Long = CAP
 
     init {
         folder.mkdirs()
-        synchronized(this) {
-            for (device in folder.listFiles().orEmpty()) {
-                for (file in File(device, CACHE).listFiles().orEmpty()) {
-                    // Half-written ones from a run that ended mid-write.
-                    if (file.name.endsWith(".new")) { file.delete(); continue }
-                    sizes[file] = file.length()
-                    total += file.length()
+    }
+
+    /**
+     * Counts what earlier runs kept, to know how full the cache is. It can be many files, so it
+     * is done off the thread that made this (a window's), once, soon after.
+     */
+    fun scan() {
+        for (device in folder.listFiles().orEmpty()) {
+            for (file in File(device, CACHE).listFiles().orEmpty()) {
+                // Half-written ones from a run that ended mid-write.
+                if (file.name.endsWith(".new")) { file.delete(); continue }
+                synchronized(this) {
+                    if (file !in sizes) {
+                        sizes[file] = file.length()
+                        total += file.length()
+                    }
                 }
             }
         }
+        synchronized(this) { if (total > cap) trim() }
     }
 
     /** Forgets every device not in [keep]: those taken out of the garden. Returns whether any went. */
