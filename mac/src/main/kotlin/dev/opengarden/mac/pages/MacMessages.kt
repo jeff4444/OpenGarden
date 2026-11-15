@@ -266,6 +266,9 @@ class MacMessages(
             """,
             ids,
         ).associate { it.long("chat") to (it.long("unread") ?: 0) }
+        var byChat = 0
+        var byContacts = 0
+        val unnamed = ArrayList<String>()
         return rows.mapNotNull { row ->
             val chat = row.long("chat") ?: return@mapNotNull null
             val group = row.long("style") == GROUP_STYLE
@@ -274,6 +277,11 @@ class MacMessages(
             val title = row.text("name")?.takeIf { it.isNotBlank() }
                 ?: persons.takeIf { it.isNotEmpty() }?.joinToString(", ") { it.name ?: it.address }
                 ?: contacts?.nameFor(identifier) ?: identifier
+            when {
+                !row.text("name").isNullOrBlank() -> byChat++
+                persons.isNotEmpty() && persons.all { it.name != null } -> byContacts++
+                else -> unnamed += persons.filter { it.name == null }.map { it.address }.ifEmpty { listOf(identifier) }
+            }
             Conversation(
                 id = row.text("guid") ?: return@mapNotNull null,
                 title = title,
@@ -284,6 +292,12 @@ class MacMessages(
                 last = appleTime(row.long("date") ?: 0),
                 unread = (unread[chat] ?: 0).toInt(),
                 service = service(row.text("service")),
+            )
+        }.also { made ->
+            if (made.size > 1) pages.note(
+                "conversations: ${made.size}, named by the chat $byChat, by Contacts $byContacts, " +
+                    "${made.size - byChat - byContacts} with ${unnamed.size} numbers or addresses Contacts has no name for " +
+                    "(${contacts?.nearMisses(unnamed) ?: 0} match one there on the last 7 digits)",
             )
         }
     }

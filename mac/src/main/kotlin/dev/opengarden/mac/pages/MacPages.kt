@@ -56,6 +56,16 @@ class MacPages(
 
     internal val words = Words(name)
 
+    private val log = File(folder, "pages.log")
+
+    /**
+     * Notes in pages.log what is worth knowing when something looks wrong on another device's
+     * page: counts and one-word answers, never a name, a number or anything else of the person's.
+     */
+    internal fun note(what: String) {
+        runCatching { log.appendText("${java.time.LocalTime.now().withNano(0)} $what\n") }
+    }
+
     val overview = MacOverview(layer, this)
     val files = MacFiles(home, folder, layer, this)
     val contacts: MacContacts? = layer?.let { MacContacts(it, this) }

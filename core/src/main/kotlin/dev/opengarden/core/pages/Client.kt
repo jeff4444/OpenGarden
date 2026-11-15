@@ -65,6 +65,8 @@ internal class Client(
     private val timer: ScheduledExecutorService,
     private val writers: ExecutorService,
     private val opened: File,
+    /** This device's own Contacts, for naming numbers on other devices' pages ([GardenBook]). */
+    private val ownContacts: () -> ContactsSource? = { null },
 ) : DevicePages {
 
     lateinit var engine: Engine
@@ -82,6 +84,16 @@ internal class Client(
     private val overviews = ConcurrentHashMap<String, Overview>()
     // Held in memory only: words people wrote never go on this device's disk.
     private val conversationsKept = ConcurrentHashMap<String, Kept<Page<Conversation>>>()
+
+    /** Names for the numbers a device's Messages couldn't name, from the garden's other Contacts. */
+    private val book = GardenBook(ownContacts, ::sharingContacts, { device, cursor -> contacts(device, null, cursor) }, timer)
+
+    private fun sharingContacts(): List<String> =
+        catalogues.keys.filter { link.linked(it) && catalogues[it]?.offer(Category.CONTACTS)?.readiness == Readiness.READY }
+
+    private fun named(conversation: Conversation) = Addresses.named(conversation, book::nameFor)
+
+    private fun named(page: Page<Conversation>) = page.copy(items = page.items.map(::named))
     private val notesKept = ConcurrentHashMap<String, Kept<List<Note>>>()
     private val pictures = object : LinkedHashMap<String, ByteArray>(64, 0.75f, true) {
         var bytes = 0L
@@ -305,11 +317,11 @@ internal class Client(
                     tell { it.noteRemoved(from, key) }
                 }
                 "message" -> {
-                    val message = Wire.json.decodeFromString<Message>(text)
+                    val message = Addresses.named(Wire.json.decodeFromString<Message>(text), book::nameFor)
                     tell { it.messageChanged(from, message) }
                 }
                 "conversation" -> {
-                    val conversation = Wire.json.decodeFromString<Conversation>(text)
+                    val conversation = named(Wire.json.decodeFromString<Conversation>(text))
                     conversationsKept.computeIfPresent(from) { _, k -> Kept(k.value.copy(items = listOf(conversation) + k.value.items.filter { it.id != conversation.id }), System.currentTimeMillis()) }
                     tell { it.conversationChanged(from, conversation) }
                 }
@@ -488,12 +500,14 @@ internal class Client(
     override fun reply(device: String, key: String, action: Int, text: String) = unit(device, "notifications.reply", Wire.header("key" to key, "action" to action, "text" to text), SEND_MS)
     override fun action(device: String, key: String, action: Int) = unit(device, "notifications.action", Wire.header("key" to key, "action" to action))
 
-    override fun conversations(device: String, cursor: String?) = call(device, "messages.conversations", Page.serializer(Conversation.serializer()), Wire.header("cursor" to cursor)) {
-        if (cursor == null) conversationsKept[device] = Kept(it, System.currentTimeMillis())
-    }
+    override fun conversations(device: String, cursor: String?): CompletableFuture<Page<Conversation>> =
+        call(device, "messages.conversations", Page.serializer(Conversation.serializer()), Wire.header("cursor" to cursor)) {
+            if (cursor == null) conversationsKept[device] = Kept(it, System.currentTimeMillis())
+        }.thenCompose { page -> book.fresh(NAMES_WAIT_MS).thenApplyAsync({ named(page) }, answers) }
 
-    override fun thread(device: String, conversation: String, before: String?) =
+    override fun thread(device: String, conversation: String, before: String?): CompletableFuture<Page<Message>> =
         call(device, "messages.thread", Page.serializer(Message.serializer()), Wire.header("conversation" to conversation, "before" to before))
+            .thenApply { page -> page.copy(items = page.items.map { Addresses.named(it, book::nameFor) }) }
 
     override fun send(device: String, conversation: String?, to: List<String>, text: String?, attachments: List<File>): CompletableFuture<Message> {
         if (!link.linked(device)) return failed(away(device))
@@ -537,7 +551,7 @@ internal class Client(
     override fun keptAlbums(device: String) = keptOf(device, "albums", ListSerializer(Album.serializer()))
     override fun keptPhotos(device: String, album: String?) = keptOf(device, "photos|$album", Page.serializer(Photo.serializer()))
     override fun keptContacts(device: String) = keptOf(device, "contacts", Page.serializer(Contact.serializer()))
-    override fun keptConversations(device: String) = conversationsKept[device]
+    override fun keptConversations(device: String) = conversationsKept[device]?.let { Kept(named(it.value), it.at) }
     override fun keptNotifications(device: String) = notesKept[device]
 
     private fun <T> keep(device: String, key: String, serializer: KSerializer<T>, value: T) {
@@ -696,6 +710,8 @@ internal class Client(
         private val EMPTY = JsonObject(emptyMap())
         private val random = SecureRandom()
         const val ASK_MS = 20_000L
+        /** How long a conversation list waits for the garden's names the first time ([GardenBook]). */
+        const val NAMES_WAIT_MS = 3_000L
         private const val THUMB_MS = 30_000L
         private const val PREVIEW_MS = 60_000L
         private const val SEND_MS = 60_000L

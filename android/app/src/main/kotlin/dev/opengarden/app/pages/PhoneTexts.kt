@@ -78,7 +78,11 @@ class PhoneTexts(private val phone: PhoneSources) : MessagesSource {
         if (allowed()) Readiness.READY to null
         else Readiness.NEEDS_PERMISSION to "Messages need a permission on ${phone.name()}"
 
-    override fun abilities(): Set<String> = setOf(Abilities.SMS, Abilities.RCS_AVAILABLE)
+    /**
+     * Texts only. RCS_AVAILABLE comes back once turning RCS on (pairing with Google Messages)
+     * is built: offering it before put a "Turn on RCS" button on pages that could only fail.
+     */
+    override fun abilities(): Set<String> = setOf(Abilities.SMS)
 
     override fun rcs(): RcsPairing = RcsPairing(RcsState.OFF)
 
@@ -156,6 +160,10 @@ class PhoneTexts(private val phone: PhoneSources) : MessagesSource {
                 unread = unread[row.id] ?: 0,
                 service = Service.SMS,
             )
+        }.also { made ->
+            // Counts only, for when another device shows numbers where names were expected.
+            val unnamed = made.flatMap { it.people }.count { it.name == null }
+            if (made.size > 1) Log.i(PhoneSources.TAG, "texts: ${made.size} conversation(s), ${made.count { c -> c.people.isNotEmpty() && c.people.all { it.name != null } }} named by Contacts, $unnamed number(s) Contacts has no name for, contacts allowed: ${phone.contacts.allowed()}")
         }
     }
 

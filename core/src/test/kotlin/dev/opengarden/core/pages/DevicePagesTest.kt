@@ -273,6 +273,46 @@ class DevicePagesTest {
     }
 
     @Test
+    fun `a number another device can't name is named from the garden's Contacts`() {
+        // Made-up people. The Mac's Contacts don't know the number; the phone's do, written another way.
+        val sam = "+447700900123"
+        val chats = object : MessagesSource {
+            override fun conversations(cursor: String?, limit: Int) = Page(
+                listOf(
+                    Conversation("c1", sam, people = listOf(Person(sam)), service = Service.IMESSAGE, last = 2),
+                    Conversation("c2", "Climbing", people = listOf(Person(sam), Person("+15550001111")), group = true, service = Service.IMESSAGE, last = 1),
+                ),
+            )
+            override fun thread(conversation: String, before: String?, limit: Int) = Page(listOf(Message("m1", conversation, from = Person(sam), text = "On my way")))
+            override fun send(conversation: String?, to: List<String>, text: String?, attachments: List<File>) = Message("m2", conversation ?: "new", text = text)
+            override fun markRead(conversation: String) {}
+            override fun attachment(id: String, offset: Long): java.io.InputStream = ByteArray(0).inputStream()
+        }
+        val people = object : ContactsSource {
+            override fun readiness() = Readiness.READY to null
+            override fun list(query: String?, cursor: String?, limit: Int) = Page(listOf(Contact("p1", "Sam Rivers", phones = listOf(Labeled("07700 900123")))))
+            override fun photo(id: String, size: Int): ByteArray? = null
+        }
+        val mac = mac { Sources(overview = FakeOverview(Overview(system = "macOS 27")), messages = chats) }
+        val phone = device("Pixel 10 Pro", DeviceKind.PHONE) { Sources(overview = FakeOverview(), contacts = people) }
+        val pc = device("Desktop", DeviceKind.PC)
+        join(phone, mac)
+        join(pc, mac)
+        link(pc, phone)
+
+        // The phone names it from its own Contacts; the PC, which has none, from the phone's.
+        for (viewer in listOf(phone, pc)) {
+            val chatsSeen = viewer.pages.conversations(mac.id).await().items
+            assertEquals(listOf("Sam Rivers", "Climbing"), chatsSeen.map { it.title }, "on ${viewer.name}")
+            assertEquals(listOf("Sam Rivers", null), chatsSeen[1].people.map { it.name })
+            assertEquals("Sam Rivers", viewer.pages.thread(mac.id, "c2").await().items.single().from?.name)
+            assertEquals("Sam Rivers", viewer.pages.keptConversations(mac.id)!!.value.items.first().title)
+        }
+        // The Mac's own page of the phone is untouched by this: it shows what the phone sent.
+        assertEquals(emptyList(), mac.pages.catalogue(phone.id)!!.offers.filter { it.category == Category.MESSAGES })
+    }
+
+    @Test
     fun `message and notification text is held in memory only`() {
         val mac = mac()
         val phone = phone()

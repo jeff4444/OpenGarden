@@ -18,6 +18,7 @@
 
 package dev.opengarden.mac.pages
 
+import dev.opengarden.core.pages.Addresses
 import dev.opengarden.core.pages.Contact
 import dev.opengarden.core.pages.ContactsSource
 import dev.opengarden.core.pages.Labeled
@@ -98,14 +99,30 @@ class MacContacts(private val layer: Layer, private val pages: MacPages) : Conta
         var index = names
         // Without leave to read Contacts there are no names; it is looked at again a minute later.
         if (index == null || (index.isEmpty() && System.currentTimeMillis() - namesAt > 60_000)) {
-            index = runCatching { if (status() == "allowed") index(everyone()) else emptyMap() }.getOrDefault(emptyMap())
+            val status = status()
+            val people = if (status == "allowed") runCatching { everyone() }.getOrNull() else null
+            index = people?.let(::index) ?: emptyMap()
             names = index
             namesAt = System.currentTimeMillis()
+            pages.note(
+                if (people == null) "names for Messages: none (Contacts $status)"
+                else "names for Messages: ${people.size} people, ${people.count { it.phones.isNotEmpty() }} with a number, ${index.size} numbers and addresses",
+            )
         }
         return index[key(address) ?: return null]
     }
 
     @Volatile private var namesAt = 0L
+
+    /**
+     * Of [addresses] Contacts has no name for, how many would match a number there on fewer
+     * digits (the last seven). For pages.log: a count, when names are missing.
+     */
+    internal fun nearMisses(addresses: List<String>): Int {
+        val index = names ?: return 0
+        val short = index.keys.filter { '@' !in it && it.length >= 7 }.map { it.takeLast(7) }.toHashSet()
+        return addresses.count { address -> key(address)?.takeIf { '@' !in it && it.length >= 7 }?.takeLast(7) in short }
+    }
 
     private fun everyone(): List<Contact> = kept ?: load().also { kept = it }
 
@@ -149,22 +166,9 @@ class MacContacts(private val layer: Layer, private val pages: MacPages) : Conta
             return digits.length >= 3 && contact.phones.any { it.value.filter(Char::isDigit).contains(digits) }
         }
 
-        /**
-         * How an address is matched across Contacts and Messages: an email in lower case; a number
-         * by its last nine digits, so "+44 7700 900123" and "07700 900123" are the same person.
-         */
-        internal fun key(address: String): String? {
-            val trimmed = address.trim()
-            if ('@' in trimmed) return trimmed.lowercase()
-            val digits = trimmed.filter(Char::isDigit)
-            return if (digits.length >= 5) digits.takeLast(9) else trimmed.lowercase().takeIf { it.isNotEmpty() }
-        }
+        /** How an address is matched across Contacts and Messages: the garden's rule ([Addresses.key]). */
+        internal fun key(address: String): String? = Addresses.key(address)
 
-        internal fun index(people: List<Contact>): Map<String, String> = buildMap {
-            for (person in people) {
-                for (phone in person.phones) key(phone.value)?.let { putIfAbsent(it, person.name) }
-                for (email in person.emails) key(email.value)?.let { putIfAbsent(it, person.name) }
-            }
-        }
+        internal fun index(people: List<Contact>): Map<String, String> = Addresses.book(people)
     }
 }

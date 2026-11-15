@@ -69,7 +69,7 @@ class DeviceServices(
     private val kept = KeptStore(File(folder, "kept"))
     private val store: SharingStore = SharingStore(folder, sources, switched = { server.catalogueChanged(link.here) }, clear = { client.clearKept() })
     private val server = Server(link, sources, store, streams, timer, writers, folder)
-    private val client = Client(link, kept, streams, timer, writers, File(folder, "opened"))
+    private val client = Client(link, kept, streams, timer, writers, File(folder, "opened"), ownContacts = { sources.contacts })
     private val engine = Engine(link, client, server, File(folder, "transfers"), timer, { link.here.toSet() }, { downloads })
 
     init {

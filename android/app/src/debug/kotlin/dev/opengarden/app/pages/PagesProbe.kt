@@ -193,6 +193,50 @@ class PagesProbe : BroadcastReceiver() {
             }
             "cphoto" -> image("contact.jpg", pages.contacts.photo(a!!, b?.toInt() ?: 128))
             "name" -> say("name: ${shown(pages.contacts.nameOf(a!!))}")
+            "unnamed" -> {
+                // Counts only: what the numbers with no name are, and whether a contact nearly matches.
+                val unnamed = pages.messages.conversations(null, 200).items.flatMap { it.people }.filter { it.name == null }.map { it.address }.distinct()
+                val saved = buildList {
+                    var cursor: String? = null
+                    do {
+                        val page = pages.contacts.list(null, cursor, 500)
+                        page.items.forEach { contact -> contact.phones.forEach { add(it.value.filter(Char::isDigit)) } }
+                        cursor = page.next
+                    } while (cursor != null && size < 5000)
+                }.filter { it.length >= 7 }
+                val last7 = saved.map { it.takeLast(7) }.toHashSet()
+                val last6 = saved.map { it.takeLast(6) }.toHashSet()
+                val digits = unnamed.map { a -> a.filter(Char::isDigit) }
+                say("unnamed: ${unnamed.size} different addresses")
+                say("unnamed: letters in them (a sender's name) ${unnamed.count { a -> a.any(Char::isLetter) && '@' !in a }}, emails ${unnamed.count { '@' in it }}")
+                say("unnamed: short codes (under 7 digits) ${unnamed.indices.count { digits[it].length < 7 && unnamed[it].none(Char::isLetter) }}")
+                say("unnamed: full numbers ${digits.count { it.length >= 7 }}, of which a contact matches the last 7 digits ${digits.count { it.length >= 7 && it.takeLast(7) in last7 }}, the last 6 ${digits.count { it.length >= 7 && it.takeLast(6) in last6 }}")
+                say("unnamed: full number lengths ${digits.filter { it.length >= 7 }.groupingBy { it.length }.eachCount().toSortedMap()}")
+                say("unnamed: saved number lengths ${saved.groupingBy { it.length }.eachCount().toSortedMap()}")
+                // How many of the names Android's own lookup finds alone, before the garden's rule.
+                val named = pages.messages.conversations(null, 200).items.flatMap { it.people }.filter { it.name != null && '@' !in it.address }.map { it.address }.distinct()
+                val alone = named.count { address ->
+                    val uri = android.net.Uri.withAppendedPath(android.provider.ContactsContract.PhoneLookup.CONTENT_FILTER_URI, android.net.Uri.encode(address))
+                    context.contentResolver.query(uri, arrayOf(android.provider.ContactsContract.PhoneLookup.DISPLAY_NAME), null, null, null)?.use { it.moveToFirst() } == true
+                }
+                say("unnamed: numbers with a name ${named.size}, of which Android's lookup alone finds $alone")
+            }
+            "namecheck" -> {
+                // Counts only: whether every saved number finds its name again, written three ways.
+                val numbers = buildList {
+                    var cursor: String? = null
+                    do {
+                        val page = pages.contacts.list(null, cursor, 500)
+                        page.items.forEach { contact -> contact.phones.forEach { add(it.value) } }
+                        cursor = page.next
+                    } while (cursor != null && size < 3000)
+                }
+                val digits = numbers.map { n -> n.filter(Char::isDigit) }
+                say("namecheck: ${numbers.size} numbers")
+                say("namecheck: as saved ${numbers.count { pages.contacts.nameOf(it) != null }}")
+                say("namecheck: digits only ${digits.count { pages.contacts.nameOf(it) != null }}")
+                say("namecheck: with + ${digits.count { pages.contacts.nameOf("+$it") != null }}")
+            }
 
             "notes" -> pages.notifications.list().forEach { n ->
                 say("notes:  ${if (emulator) n.key else "<key>"} ${n.app} ${shown(n.title)} ${shown(n.text)} actions=${n.actions.map { "${it.index}:${if (emulator) it.title else "…"}${if (it.reply) "(reply)" else ""}" }} dismissable=${n.dismissable}")

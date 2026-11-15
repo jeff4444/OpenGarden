@@ -27,6 +27,7 @@ import android.provider.ContactsContract
 import android.provider.ContactsContract.CommonDataKinds.Email
 import android.provider.ContactsContract.CommonDataKinds.Phone
 import android.util.LruCache
+import dev.opengarden.core.pages.Addresses
 import dev.opengarden.core.pages.Contact
 import dev.opengarden.core.pages.ContactsSource
 import dev.opengarden.core.pages.Labeled
@@ -167,7 +168,12 @@ class PhoneContacts(private val phone: PhoneSources) : ContactsSource {
 
     private val names = LruCache<String, Pair<Long, String?>>(500)
 
-    /** The contact's name for [address] (a number or an email), if the phone knows it and may say. */
+    /**
+     * The contact's name for [address] (a number or an email), if the phone knows it and may say.
+     * Android's own lookup first; when it misses, the garden's rule ([Addresses.key]): Android
+     * doesn't always match a number written one way in the texts and another in Contacts
+     * ("+44 7700 900123" and "07700 900123"), so a saved number would show as a number.
+     */
     fun nameOf(address: String): String? {
         if (address.isBlank() || !allowed()) return null
         val now = SystemClock.elapsedRealtime()
@@ -177,9 +183,31 @@ class PhoneContacts(private val phone: PhoneSources) : ContactsSource {
             else Uri.withAppendedPath(ContactsContract.PhoneLookup.CONTENT_FILTER_URI, Uri.encode(address))
             val column = if ('@' in address) Email.DISPLAY_NAME_PRIMARY else ContactsContract.PhoneLookup.DISPLAY_NAME
             resolver.query(uri, arrayOf(column), null, null, null)?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
-        }.getOrNull()
+        }.getOrNull() ?: Addresses.key(address)?.let { book()[it] }
         names.put(address, now to name)
         return name
+    }
+
+    @Volatile private var keptBook: Pair<Long, Map<String, String>>? = null
+
+    /** Every saved number and address by [Addresses.key], with its contact's name: read again every few minutes. */
+    private fun book(): Map<String, String> {
+        val now = SystemClock.elapsedRealtime()
+        keptBook?.let { (at, book) -> if (now - at < NAMES_KEPT_MS) return book }
+        val book = HashMap<String, String>()
+        fun read(uri: Uri, value: String, name: String) = runCatching {
+            resolver.query(uri, arrayOf(value, name), null, null, null)?.use { c ->
+                while (c.moveToNext()) {
+                    val key = c.getString(0)?.let(Addresses::key) ?: continue
+                    val who = c.getString(1)?.takeIf { it.isNotBlank() } ?: continue
+                    book.putIfAbsent(key, who)
+                }
+            }
+        }
+        read(Phone.CONTENT_URI, Phone.NUMBER, Phone.DISPLAY_NAME_PRIMARY)
+        read(Email.CONTENT_URI, Email.ADDRESS, Email.DISPLAY_NAME_PRIMARY)
+        keptBook = now to book
+        return book
     }
 
     private companion object {
