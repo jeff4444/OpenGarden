@@ -60,6 +60,14 @@ Options:
   --invite         Print a code another device can join with.
   --asleep         Say this device is asleep (a phone with its screen off) until --wake-after.
   --wake-after S   Wake after this many seconds.
+  --fake-pages     Serve made-up device pages: a phone's overview, files, photos, contacts,
+                   notifications and texts, as in the drawings (use with --kind PHONE --name
+                   "Pixel 10 Pro"). Files sent to it land in --folder.
+  --fake-needs C   With --fake-pages, say these categories (comma-separated: files, photos,
+                   contacts, notifications, messages) still need a permission here.
+  --look           Once linked, look at each linked device's pages once, as a page would, and
+                   print counts, sizes and timings only (never contents), then fetch its smallest
+                   file. Safe to point at a real phone.
 
 Whatever other members copy is printed as it arrives: its kind, size and a short hash.
 """
@@ -71,7 +79,7 @@ fun main(args: Array<String>) {
     while (i < args.size) {
         val name = args[i]
         if (!name.startsWith("--")) fail("didn't expect '$name'\n\n$USAGE")
-        if (name == "--leave" || name == "--asleep" || name == "--invite") { options[name] = "yes"; i += 1 } else { options[name] = args.getOrNull(i + 1) ?: fail("$name needs a value"); i += 2 }
+        if (name == "--leave" || name == "--asleep" || name == "--invite" || name == "--fake-pages" || name == "--look") { options[name] = "yes"; i += 1 } else { options[name] = args.getOrNull(i + 1) ?: fail("$name needs a value"); i += 2 }
     }
     val temporary = options["--folder"] == null
     val folder = options["--folder"]?.let(::File) ?: Files.createTempDirectory("peer").toFile()
@@ -138,6 +146,25 @@ fun main(args: Array<String>) {
         member.add(share)
     }
     clipboard.onShared = { if (it.from == null) println("Copied here and shared.") }
+    // Made-up device pages, with --fake-pages: the apps can be tried against a phone that isn't real.
+    // With --look alone it serves nothing and only looks.
+    val services = (options["--fake-pages"] ?: options["--look"])?.let {
+        val needs = options["--fake-needs"].orEmpty().split(',').mapNotNull { word -> dev.opengarden.core.pages.Category.entries.firstOrNull { it.name.equals(word.trim(), ignoreCase = true) } }.toSet()
+        val fake = options["--fake-pages"]?.let { FakePages(File(platform.folder, "fake"), options["--name"] ?: "Test Mac", needs) }
+        val services = dev.opengarden.core.pages.DeviceServices(member, fake?.sources() ?: dev.opengarden.core.pages.Sources.NONE, File(platform.folder, "pages"))
+        fake?.changes = services.changes
+        services.downloads = File(platform.folder, "fake/storage/Download")
+        services.pages.listen(object : dev.opengarden.core.pages.PageListener {
+            override fun catalogueChanged(device: String, catalogue: dev.opengarden.core.pages.Catalogue?) {
+                val name = member.state.devices.firstOrNull { it.id == device }?.name ?: device.take(8)
+                println("PAGES $name offers: ${catalogue?.offers?.joinToString { it.category.name.lowercase() + if (it.readiness != dev.opengarden.core.pages.Readiness.READY) " (needs permission)" else "" }.orEmpty().ifEmpty { "nothing" }}")
+            }
+        })
+        member.add(services)
+        if (fake != null) println("Serving made-up device pages.")
+        services
+    }
+    val looked = HashSet<String>()
     if (options["--asleep"] != null) clipboard.awake = false
 
     fun waitFor(what: String, seconds: Int = 10, check: () -> Boolean) {
@@ -194,6 +221,13 @@ fun main(args: Array<String>) {
             println("Woke.")
             woken = true
         }
+        if (options["--look"] != null && services != null) {
+            for (device in member.state.linked - looked) {
+                if (services.pages.catalogue(device) == null) continue
+                looked += device
+                look(services.pages, device, member.state.devices.firstOrNull { it.id == device }?.name ?: device.take(8), File(platform.folder, "looked"))
+            }
+        }
         if (!removed && linked) {
             member.state.devices.firstOrNull { it.name == options["--remove"] }?.let {
                 member.remove(it.id)
@@ -222,6 +256,7 @@ fun main(args: Array<String>) {
         member.leave()
         println("Left the garden.")
     }
+    services?.close()
     member.close()
     if (temporary) folder.deleteRecursively()
     exitProcess(0)
