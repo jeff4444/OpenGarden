@@ -193,6 +193,9 @@ class PhoneHandoff(private val context: Context, private val garden: GardenHost,
     // Since when the phone has been out of the person's hands.
     private var lastInUse = System.currentTimeMillis()
 
+    // The garden key this phone's beacons were last made with.
+    private var sayingWith = ""
+
     init {
         garden.member.add(channel)
         scope.launch(Dispatchers.Default) {
@@ -246,6 +249,13 @@ class PhoneHandoff(private val context: Context, private val garden: GardenHost,
             )
             pair.seen = seen
             pair.engine.tick(seen, now)
+        }
+
+        // A new garden key makes new beacons: say this phone's again. (What it listens for is worked out below each time.)
+        val keyId = garden.member.state.keyId
+        if (keyId != sayingWith) {
+            sayingWith = keyId
+            for (pair in current) pair.engine.sayAgain()
         }
 
         // Members this phone has no link to are heard by their beacons, while there is a reason to listen.

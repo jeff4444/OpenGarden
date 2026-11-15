@@ -32,7 +32,8 @@ import kotlinx.serialization.json.jsonArray
  * A garden is one person's set of devices. What makes a device a member is holding the garden's
  * key: 32 random bytes made by the first device and handed to each new one when it joins (see
  * [Invite]). Everything the devices say to each other is encrypted with keys derived from it, so
- * there are no accounts and no servers.
+ * there are no accounts and no servers. When a device is taken out, the others move to a new key
+ * it doesn't have (see [GardenKeys]).
  */
 class GardenKey(bytes: ByteArray) {
     private val bytes = bytes.copyOf()
@@ -216,22 +217,70 @@ class Registry(private val selfId: String) {
 }
 
 /**
- * This device's garden: the key, which device this is, and the device list. One per device, kept
- * in a file only the app can read (never backed up: the key is the membership).
+ * This device's garden: its keys, which device this is and its own [Identity], and the device
+ * list. One per device, kept in a file only the app can read (never backed up: the key is the
+ * membership).
  */
-class Garden private constructor(val key: GardenKey, val selfId: String, val registry: Registry) {
+class Garden private constructor(val selfId: String, val registry: Registry, val keys: GardenKeys) {
+
+    /** The garden key in use now. It changes when a device is taken out (see [GardenKeys]). */
+    val key: GardenKey get() = keys.current.key
+
+    /** Names the garden without revealing its key. It stays the same when the key changes. */
+    val id: String get() = keys.gardenId
+
+    /** This device's own key: links prove it, so no other device can speak as this one. */
+    val identity: Identity get() = keys.identity
 
     /** This device as the garden knows it. */
     val self: DeviceRecord? get() = registry.find(selfId)
 
-    /** Changes how this device describes itself, keeping its id. */
-    fun describe(self: DeviceRecord): DeviceRecord = registry.put(self.copy(id = selfId))
+    /** Changes how this device describes itself, keeping its id and its identity. */
+    fun describe(self: DeviceRecord): DeviceRecord = registry.put(withIdentity(self.copy(id = selfId)))
 
-    /** Everything needed to open the garden again, as text. Holds the key: store it privately. */
-    fun save(): String = json.encodeToString(Saved(VERSION, key.export().toBase64Url(), selfId, registry.snapshot()))
+    /** [record] as this device describes itself: with its public identity key among its details. */
+    internal fun withIdentity(record: DeviceRecord): DeviceRecord = record.copy(details = record.details + (Identity.DETAIL to identity.publicKey))
+
+    /**
+     * Everything needed to open the garden again, as text. Holds the keys: store it privately.
+     * `key` is always the current key, so an older version that reads the file still finds one.
+     */
+    fun save(): String {
+        val (gardenId, saved, joiners) = keys.saved()
+        return json.encodeToString(Saved(VERSION, key.export().toBase64Url(), selfId, registry.snapshot(), gardenId, identity.export(), saved, joiners))
+    }
+
+    /**
+     * What [save] adds to what an older version saved, on its own, for a file beside the garden
+     * file. An older version that rewrites the garden file keeps only what it knows; given this
+     * too, [load] still finds this device's identity and the garden's keys.
+     */
+    fun saveKeys(): String {
+        val (gardenId, saved, joiners) = keys.saved()
+        return json.encodeToString(SavedKeys(selfId, gardenId, identity.export(), saved, joiners))
+    }
 
     @Serializable
-    private data class Saved(val v: Int, val key: String, val selfId: String, @Serializable(with = ReadableRecords::class) val records: List<DeviceRecord>)
+    private data class SavedKeys(
+        val selfId: String,
+        val garden: String? = null,
+        val identity: String,
+        val keys: List<SavedKey>,
+        val joiners: Map<String, String> = emptyMap(),
+    )
+
+    @Serializable
+    private data class Saved(
+        val v: Int,
+        val key: String,
+        val selfId: String,
+        @Serializable(with = ReadableRecords::class) val records: List<DeviceRecord>,
+        // Since keys could change; a file from before has none of these.
+        val garden: String? = null,
+        val identity: String? = null,
+        val keys: List<SavedKey>? = null,
+        val joiners: Map<String, String>? = null,
+    )
 
     companion object {
         private const val VERSION = 1
@@ -240,24 +289,55 @@ class Garden private constructor(val key: GardenKey, val selfId: String, val reg
         /** The first device makes the garden. */
         fun start(self: DeviceRecord): Garden = open(GardenKey.create(), self)
 
-        /** A device that scanned an [Invite] is in the garden from that moment: it holds the key. */
-        fun join(invite: Invite, self: DeviceRecord): Garden = open(invite.gardenKey(), self)
+        /**
+         * A device that scanned an [Invite] is in the garden from that moment: it holds the key.
+         * Which key that is, and the garden's name, it learns when it first links.
+         */
+        fun join(invite: Invite, self: DeviceRecord): Garden =
+            create(self, emptyList(), KeyEntry(0, invite.gardenKey(), null, null, null, confirmed = false), gardenId = null)
 
-        /** A device handed the key some other way (see [Join]). */
-        fun open(key: GardenKey, self: DeviceRecord, known: Collection<DeviceRecord> = emptyList()): Garden {
+        /** A device handed the garden's first key some other way (see [Join]). */
+        fun open(key: GardenKey, self: DeviceRecord, known: Collection<DeviceRecord> = emptyList()): Garden =
+            create(self, known, KeyEntry(0, key, null, null, null), gardenId = null)
+
+        /** A device let in by a member that said which key it gave and the garden's name (see [Join]). */
+        internal fun welcomed(self: DeviceRecord, known: Collection<DeviceRecord>, entry: KeyEntry, gardenId: String?): Garden =
+            create(self, known, entry, gardenId)
+
+        private fun create(self: DeviceRecord, known: Collection<DeviceRecord>, entry: KeyEntry, gardenId: String?): Garden {
             val registry = Registry(self.id)
             registry.merge(known)
-            registry.put(self)
-            return Garden(key, self.id, registry)
+            val keys = GardenKeys(registry, self.id, Identity.create(), gardenId, listOf(entry), emptyMap(), provisional = gardenId == null && !entry.confirmed)
+            return Garden(self.id, registry, keys).also { it.describe(self) }
         }
 
-        /** Opens what [save] wrote, or null if it isn't a garden this version understands. */
-        fun load(text: String): Garden? = runCatching {
+        /**
+         * Opens what [save] wrote, or null if it isn't a garden this version understands.
+         * [keyFile] is what [saveKeys] wrote, if there is such a file: used when the garden file
+         * was last written by an older version.
+         */
+        fun load(text: String, keyFile: String? = null): Garden? = runCatching {
             val saved = json.decodeFromString<Saved>(text)
             if (saved.v != VERSION) return null
             val registry = Registry(saved.selfId)
             registry.merge(saved.records)
-            Garden(GardenKey(saved.key.base64UrlToBytes()), saved.selfId, registry)
+            val current = GardenKey(saved.key.base64UrlToBytes())
+            val beside = keyFile?.let { runCatching { json.decodeFromString<SavedKeys>(it) }.getOrNull() }?.takeIf { it.selfId == saved.selfId }
+            val savedKeys = saved.keys ?: beside?.keys
+            // The keys up to the one in use; a garden saved before keys could change is on its first.
+            val entries = savedKeys?.mapNotNull { it.entry() }
+                ?.let { all -> all.take(all.indexOfLast { it.key == current } + 1) }
+                ?.takeIf { it.isNotEmpty() }
+                ?: listOf(KeyEntry(0, current, null, null, null))
+            val identity = (saved.identity ?: beside?.identity)?.let(Identity::load) ?: Identity.create()
+            val gardenId = saved.garden ?: beside?.garden
+            val provisional = gardenId == null && !entries.first().confirmed
+            val joiners = saved.joiners ?: beside?.joiners.orEmpty()
+            val keys = GardenKeys(registry, saved.selfId, identity, gardenId, entries, joiners, provisional)
+            val garden = Garden(saved.selfId, registry, keys)
+            // Opened by this version for the first time: this device has only now made its identity.
+            garden.self?.let { if (it.details[Identity.DETAIL] != identity.publicKey) garden.describe(it) }
+            garden
         }.getOrNull()
     }
 }

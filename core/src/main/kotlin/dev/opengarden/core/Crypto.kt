@@ -19,17 +19,23 @@
 package dev.opengarden.core
 
 import java.nio.ByteBuffer
+import java.security.KeyFactory
 import java.security.MessageDigest
+import java.security.PrivateKey
+import java.security.PublicKey
 import java.security.SecureRandom
+import java.security.spec.X509EncodedKeySpec
 import java.util.Base64
 import javax.crypto.Cipher
+import javax.crypto.KeyAgreement
 import javax.crypto.Mac
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
 
 /**
  * The few cryptographic pieces OpenGarden needs, all from the platform's own providers (the same
- * calls work on Android and on the Mac's Java runtime): SHA-256, HMAC, HKDF and AES-256-GCM.
+ * calls work on Android and on the Mac's Java runtime): SHA-256, HMAC, HKDF, AES-256-GCM, and
+ * P-256 for key agreement and signatures (see [Identity]).
  */
 object Crypto {
     private val random = SecureRandom()
@@ -70,6 +76,16 @@ object Crypto {
     /** A sub-key of [key] for one purpose, so no key is used for two things. */
     fun derive(key: ByteArray, purpose: String, length: Int = 32): ByteArray =
         hkdf(key, ByteArray(0), purpose.toByteArray(Charsets.UTF_8), length)
+
+    /** A P-256 public key from its X.509 encoding. Throws if it isn't one. */
+    fun ecPublic(encoded: ByteArray): PublicKey = KeyFactory.getInstance("EC").generatePublic(X509EncodedKeySpec(encoded))
+
+    /** The secret two ends share after each sends the other the public half of a fresh key pair (ECDH, P-256). */
+    fun ecdh(mine: PrivateKey, theirs: ByteArray): ByteArray = KeyAgreement.getInstance("ECDH").run {
+        init(mine)
+        doPhase(ecPublic(theirs), true)
+        generateSecret()
+    }
 
     private const val TAG_BITS = 128
 

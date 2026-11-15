@@ -66,6 +66,7 @@ class DesktopHandoff(
     private var earbuds: String? = null
     private var listeningFor: Map<UUID, Pair<String, Beacon.State>> = emptyMap()
     private var knownMembers: Set<String> = emptySet()
+    private var knownKey = ""
 
     private val hands: HandoffEngine.Hands = object : HandoffEngine.Hands {
         override fun take() { native.tell("earbuds.take") }
@@ -151,9 +152,13 @@ class DesktopHandoff(
         val address = message["address"]!!.jsonPrimitive.content
         val name = message["name"]!!.jsonPrimitive.content
         val members = garden.devices.filter { it.kind != DeviceKind.EARBUDS }.map { it.id }.toSet()
-        if (address != earbuds || members != knownMembers) {
+        // A new garden key makes new beacons: say this computer's again, and listen for the others' new ones.
+        val rekeyed = garden.keyId != knownKey
+        if (address != earbuds || members != knownMembers || rekeyed) {
             earbuds = address
             knownMembers = members
+            knownKey = garden.keyId
+            if (rekeyed) engine.sayAgain()
             // The garden should know these earbuds, and this computer should know every other member's beacons for them.
             member.earbuds(listOf(Member.Earbuds(address, name, model = "")))
             listeningFor = member.beacons(address)

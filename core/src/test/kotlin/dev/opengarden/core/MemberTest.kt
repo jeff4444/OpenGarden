@@ -182,6 +182,28 @@ class MemberTest {
     }
 
     @Test
+    fun `a feature hears of a device this one takes out, and that its link ended`() {
+        class Watch : Member.Feature {
+            override val channel = 17
+            val heard: MutableList<String> = java.util.concurrent.CopyOnWriteArrayList()
+            val changes = java.util.concurrent.atomic.AtomicInteger()
+            override fun linked(member: String) { heard += "linked" }
+            override fun unlinked(member: String) { heard += "unlinked" }
+            override fun devicesChanged() { changes.incrementAndGet() }
+            override fun received(member: String, body: ByteArray) {}
+        }
+        val a = Device("Pixel 10 Pro", DeviceKind.PHONE).open()
+        a.start()
+        val watch = Watch().also(a::add)
+        val b = Device("Pixel 6a", DeviceKind.PHONE).open()
+        b.join(Invite.decode(a.invite()!!)!!)
+        eventually("linked") { watch.heard == listOf("linked") && a.state.devices.size == 2 }
+        val before = watch.changes.get()
+        a.remove(b.state.selfId)
+        eventually("the feature hears the list changed, and the link ended") { watch.changes.get() > before && watch.heard == listOf("linked", "unlinked") }
+    }
+
+    @Test
     fun `a Mac's picture of itself reaches the phones, and through them a device the Mac isn't linked to`() {
         val png = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A) + ByteArray(2_000) { it.toByte() }
         fun pictures(device: Device, member: Member) = PictureShare(member, File(device.folder, "pictures")).also(member::add)

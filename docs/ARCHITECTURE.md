@@ -27,6 +27,12 @@ A rule changes in one place and both apps get it. The core is tested on its own,
 
 - **`GardenKey`**: 32 random bytes, made by the first device. Holding it is what makes a device a
   member. It is never used directly: a separate key is derived for each purpose (links, beacons).
+- **`Identity`**: each device's own key pair, made on it and never handed over. Its public half is
+  in the device's record, and every link proves it, so a device can't speak as another.
+- **`GardenKeys`**: the garden's keys as one device holds them. When a phone, a Mac or a PC is taken
+  out, the members move to a new key it doesn't have; each key lists the devices it is for, so a
+  member that was away comes back on its older key and is handed the new one, and the removed
+  device can't. Until every device has an identity (all have updated) the garden keeps its first.
 - **`Registry`**: the list of devices, kept the same on every member with nobody in charge. Each
   record carries when it changed and by whom; the later change wins. Members describe themselves;
   earbuds are added by whichever member is paired with them, together with what the others need to
@@ -37,7 +43,9 @@ A rule changes in one place and both apps get it. The core is tested on its own,
 - **`Invite` / `JoinRequest`**: the two codes a screen can show so a device joins with one scan,
   **`Join`** for letting in a device that showed a request, and **`Qr`** to turn a code into
   squares for a screen to draw.
-- **`Garden`**: one device's garden, saved and opened again: the key, which device this is, the list.
+- **`Garden`**: one device's garden, saved and opened again: its keys, which device this is and its
+  identity, the list. In `garden.json`, with the identity and the keys also in `garden-keys.json`,
+  which an older version given the device never rewrites.
 - **`Member`**: one device's whole part in its garden while the app runs: it keeps the garden on
   disk, runs the node, joins, lets others in, removes, leaves, and says what there is to show.
   Each app holds one and gives it a small `Platform` (where to keep the garden, how the device
@@ -144,4 +152,8 @@ It gets the device list, pairing, encryption, Wi-Fi and Bluetooth for free.
   Android has no narrower one for the local network; it only ever connects to devices in the garden
   and to the phone's own debugging service.
 - Whoever can see a pairing code can join, so codes are shown only while pairing.
+- A device taken out of the garden is shut out for good, even if it kept the garden key: the others
+  move to a new key, and every link proves which device it is (see PROTOCOL.md, "Keys"). Someone
+  who recorded links while holding the key can't read them either. Device pages, and whatever is
+  built after them, travel only between devices that have proven who they are.
 - Logs never contain clipboard contents or keys.
