@@ -22,6 +22,7 @@ import java.io.File
 import java.nio.ByteBuffer
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
+import java.util.UUID
 
 /**
  * What this device keeps of the others, on disk under [folder], one folder per device: its last
@@ -43,6 +44,8 @@ internal class KeptStore(private val folder: File, @Volatile var cap: Long = CAP
      */
     fun scan() {
         for (device in folder.listFiles().orEmpty()) {
+            // A catalogue or overview half-written when a run ended.
+            for (file in device.listFiles().orEmpty()) if (file.isFile && file.name.endsWith(".new")) file.delete()
             for (file in File(device, CACHE).listFiles().orEmpty()) {
                 // Half-written ones from a run that ended mid-write.
                 if (file.name.endsWith(".new")) { file.delete(); continue }
@@ -91,11 +94,7 @@ internal class KeptStore(private val folder: File, @Volatile var cap: Long = CAP
         if (bytes.size + 8 > cap) return
         val whole = ByteBuffer.allocate(8 + bytes.size).putLong(at).put(bytes).array()
         file.parentFile.mkdirs()
-        val fresh = File(file.parentFile, file.name + ".new")
-        if (runCatching { fresh.writeBytes(whole); Files.move(fresh.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING) }.isFailure) {
-            fresh.delete()
-            return
-        }
+        if (!replace(file, whole)) return
         synchronized(this) {
             total += whole.size - (sizes.put(file, whole.size.toLong()) ?: 0L)
             if (total > cap) trim()
@@ -136,16 +135,48 @@ internal class KeptStore(private val folder: File, @Volatile var cap: Long = CAP
         }
     }
 
-    private fun read(device: String, name: String): ByteArray? = dirOf(device)?.let { File(it, name) }?.takeIf { it.exists() }?.let { runCatching { it.readBytes() }.getOrNull() }
+    private fun read(device: String, name: String): ByteArray? {
+        val file = dirOf(device)?.let { File(it, name) }?.takeIf { it.exists() } ?: return null
+        // On Windows a read can meet the file while it is being replaced: it is tried again.
+        repeat(TRIES) { attempt ->
+            runCatching { return file.readBytes() }
+            if (attempt < TRIES - 1) Thread.sleep(PAUSE_MS)
+        }
+        return null
+    }
 
     private fun write(device: String, name: String, bytes: ByteArray) {
         val dir = dirOf(device) ?: return
         dir.mkdirs()
-        val fresh = File(dir, "$name.new")
-        runCatching {
+        replace(File(dir, name), bytes)
+    }
+
+    /** One write at a time to a file, so two saves of a catalogue can't mix their halves. */
+    private val stripes = Array(32) { Any() }
+
+    /**
+     * Puts [bytes] in [target] whole or not at all: written beside it under a name of its own,
+     * then moved over it. On Windows the move fails while anything has the old file open (a read
+     * of it, a virus check), so it is tried a few times before the write is given up.
+     */
+    private fun replace(target: File, bytes: ByteArray): Boolean = synchronized(stripes[(target.path.hashCode() and Int.MAX_VALUE) % stripes.size]) {
+        val fresh = File(target.parentFile, target.name + "." + UUID.randomUUID().toString().take(8) + ".new")
+        try {
             fresh.writeBytes(bytes)
-            Files.move(fresh.toPath(), File(dir, name).toPath(), StandardCopyOption.REPLACE_EXISTING)
-        }.onFailure { fresh.delete() }
+            repeat(TRIES) { attempt ->
+                try {
+                    Files.move(fresh.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
+                    return true
+                } catch (e: java.io.IOException) {
+                    if (attempt == TRIES - 1) throw e
+                    Thread.sleep(PAUSE_MS)
+                }
+            }
+            false
+        } catch (e: Exception) {
+            fresh.delete()
+            false
+        }
     }
 
     private fun cacheFile(device: String, key: String): File? = dirOf(device)?.let { File(File(it, CACHE), Wire.sha(key.toByteArray(Charsets.UTF_8)).take(40)) }
@@ -157,6 +188,8 @@ internal class KeptStore(private val folder: File, @Volatile var cap: Long = CAP
     companion object {
         /** 500 MB to start, as the plan says. */
         const val CAP = 500L * 1024 * 1024
+        private const val TRIES = 8
+        private const val PAUSE_MS = 25L
         private const val CACHE = "cache"
     }
 }

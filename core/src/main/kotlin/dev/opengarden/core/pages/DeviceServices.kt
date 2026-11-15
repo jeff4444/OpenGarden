@@ -243,6 +243,10 @@ class DeviceServices(
         server.close()
         client.close()
         timer.shutdownNow()
+        // What is being kept is finished first (a catalogue, an overview): stopping the writers
+        // mid-write lost it, and a restart then had nothing for an away device.
+        writers.shutdown()
+        runCatching { writers.awaitTermination(3, java.util.concurrent.TimeUnit.SECONDS) }
         writers.shutdownNow()
     }
 
