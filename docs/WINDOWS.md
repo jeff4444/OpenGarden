@@ -125,7 +125,9 @@ On 14 Nov 2026, on an ASUS Zephyrus G14 with Windows 11 (build 26200):
   music playing on a Pixel, play pressed on the PC, and OpenGarden on the PC took them in 12.4 s
   (link 1.0 s) and kept them. Streaming from the PC held for minutes in four runs. (Earlier the
   same day, while test builds on the other devices were being changed, the PC lost them 4 to 5 s
-  into streaming three times; it hasn't happened since.)
+  into streaming three times; it hasn't happened since.) And back: play pressed on the Pixel while
+  the PC played, the PC gave way, and the AirPods were on the Pixel 1.3 s after it asked, with no
+  moment free.
 
-Not yet checked, because it needs a person or a device that wasn't there: hand-off from the PC
-back to a phone or a Mac; the panel from the notification area by hand; Windows 10.
+Not yet checked, because it needs a person or a device that wasn't there: hand-off between the PC
+and a Mac; the panel from the notification area by hand; Windows 10.
