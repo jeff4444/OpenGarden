@@ -91,6 +91,12 @@ object MacHost : Host {
 
     override fun atLogin(): AtLogin? = MacAtLogin.takeIf { it.app != null }
 
+    override fun windowShown(shown: Boolean) = AppKit.dockIcon(shown)
+
+    override fun comeForward() = AppKit.comeForward()
+
+    override fun pointerHeld(): Boolean = AppKit.pointerHeld()
+
     /** OpenGarden's mark for the menu bar: black on clear, which macOS turns white on a dark menu bar. */
     override fun trayImage(): BufferedImage {
         val side = 88

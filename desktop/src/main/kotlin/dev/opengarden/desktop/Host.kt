@@ -114,4 +114,19 @@ interface Host {
      * asked to show its window, and this one should stop. [show] is called when a later copy asks.
      */
     fun claim(show: () -> Unit): Boolean = true
+
+    /**
+     * The garden window opened or closed. A Mac shows the app in the Dock only while it is open,
+     * and otherwise keeps it in the menu bar alone, the way a menu bar app is.
+     */
+    fun windowShown(shown: Boolean) {}
+
+    /** Brings the app to the front, for a dialog it opens from the menu bar panel. */
+    fun comeForward() {}
+
+    /**
+     * Whether a mouse button is held down anywhere on screen: files may be being dragged to the
+     * menu bar panel, which then stays open for them. False where the system won't say.
+     */
+    fun pointerHeld(): Boolean = false
 }

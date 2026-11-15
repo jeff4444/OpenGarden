@@ -52,6 +52,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
     <key>LSMinimumSystemVersion</key><string>13.0</string>
     <key>LSApplicationCategoryType</key><string>public.app-category.utilities</string>
     <key>NSHighResolutionCapable</key><true/>
+    <key>LSUIElement</key><true/>
     <key>NSBluetoothAlwaysUsageDescription</key><string>OpenGarden connects your AirPods to this Mac when you play something here, and listens to their broadcasts to see where they are.</string>
     <key>NSLocalNetworkUsageDescription</key><string>OpenGarden links this Mac to the other devices in your garden, over your own network.</string>
     <key>NSBonjourServices</key><array><string>_opengarden._tcp</string></array>

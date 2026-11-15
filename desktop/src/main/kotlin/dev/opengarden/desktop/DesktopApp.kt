@@ -142,6 +142,9 @@ fun desktopApp(host: Host, args: Array<String>) {
         }
         var shown by shownState
         var atLogin by remember { mutableStateOf(login?.on) }
+        var place by remember { mutableStateOf<Place>(Place.Garden) }
+        // A Mac shows the app in the Dock only while the window is open: closed, it lives in the menu bar.
+        LaunchedEffect(shown) { host.windowShown(shown) }
 
         // "2 minutes ago" has to keep up with the clock.
         val now by produceState(System.currentTimeMillis()) {
@@ -222,7 +225,7 @@ fun desktopApp(host: Host, args: Array<String>) {
             onDispose { icon?.let { java.awt.SystemTray.getSystemTray().remove(it) } }
         }
         panelAt?.let { at ->
-            val size = DpSize(380.dp, 560.dp)
+            val size = DpSize(380.dp, 660.dp)
             val where = panelPosition(at, size.width.value.toInt(), size.height.value.toInt())
             Window(
                 onCloseRequest = { panelAt = null },
@@ -233,20 +236,60 @@ fun desktopApp(host: Host, args: Array<String>) {
                 alwaysOnTop = true,
                 state = rememberWindowState(size = size, position = WindowPosition(where.x.dp, where.y.dp)),
             ) {
-                // It goes away when the person clicks anywhere else.
+                // When files were last dropped on it: it stays open to show them going.
+                var droppedAt by remember { mutableStateOf(0L) }
+                // It goes away when the person clicks anywhere else. Dragging files from Finder
+                // takes the focus too, as the drag starts: while a button is held it stays open for
+                // the drop, and goes once the button is up if nothing was dropped on it.
                 DisposableEffect(Unit) {
+                    fun close() {
+                        if (panelAt !== at) return
+                        panelAt = null
+                        panelClosedAt = System.currentTimeMillis()
+                    }
                     val watch = object : java.awt.event.WindowFocusListener {
                         override fun windowGainedFocus(event: java.awt.event.WindowEvent) {}
                         override fun windowLostFocus(event: java.awt.event.WindowEvent) {
-                            panelAt = null
-                            panelClosedAt = System.currentTimeMillis()
+                            if (!host.pointerHeld()) return close()
+                            thread(name = "panel-drag", isDaemon = true) {
+                                val until = System.currentTimeMillis() + 120_000
+                                while (host.pointerHeld() && System.currentTimeMillis() < until) Thread.sleep(40)
+                                Thread.sleep(400)
+                                java.awt.EventQueue.invokeLater {
+                                    if (!window.isFocused && System.currentTimeMillis() - droppedAt > 2_000) close()
+                                }
+                            }
                         }
                     }
                     window.addWindowFocusListener(watch)
-                    window.toFront()
-                    window.requestFocus()
                     onDispose { window.removeWindowFocusListener(watch) }
                 }
+                // With no window open the app is in the menu bar only: it comes forward first, so the panel gets the focus.
+                LaunchedEffect(Unit) {
+                    host.comeForward()
+                    delay(60)
+                    window.toFront()
+                    window.requestFocus()
+                }
+                val quick = rememberMenuQuick(
+                    services.pages,
+                    state,
+                    host,
+                    open = { id ->
+                        place = Place.Device(id)
+                        shown = true
+                        panelAt = null
+                    },
+                    dropped = {
+                        droppedAt = System.currentTimeMillis()
+                        // Back in front, so the next click elsewhere closes it as usual.
+                        host.comeForward()
+                        java.awt.EventQueue.invokeLater {
+                            window.toFront()
+                            window.requestFocus()
+                        }
+                    },
+                )
                 DesktopLook(dark = dark, ownPicture = ownPicture, ownModel = platform.model, shared = shared, desktop = desktop) {
                     MenuPanel(
                         state = state,
@@ -259,6 +302,7 @@ fun desktopApp(host: Host, args: Array<String>) {
                             panelAt = null
                         },
                         onQuit = quit,
+                        quick = quick,
                     )
                 }
             }
@@ -328,6 +372,8 @@ fun desktopApp(host: Host, args: Array<String>) {
                                 login?.on = on
                                 atLogin = login?.on
                             },
+                            place = place,
+                            onPlace = { place = it },
                         )
                     }
                   }
@@ -446,15 +492,16 @@ private fun InGarden(
     onChoice: (Int, Boolean) -> Unit,
     atLogin: Boolean?,
     onAtLogin: (Boolean) -> Unit,
+    place: Place,
+    onPlace: (Place) -> Unit,
 ) {
     val desktop = LocalDesktop.current
     val scope = rememberCoroutineScope()
-    var place by remember { mutableStateOf<Place>(Place.Garden) }
     var removing by remember { mutableStateOf<String?>(null) }
 
     // A device that is no longer in the garden has no page to show.
     val shown = place
-    if (shown is Place.Device && state.devices.none { it.id == shown.id }) place = Place.Garden
+    if (shown is Place.Device && state.devices.none { it.id == shown.id }) onPlace(Place.Garden)
 
     // The invite is only made, and only kept, while the add-a-device pane is open.
     var invite by remember { mutableStateOf<String?>(null) }
@@ -474,7 +521,7 @@ private fun InGarden(
     DesktopGardenScreen(
         state = state,
         place = place,
-        onPlace = { place = it },
+        onPlace = onPlace,
         add = DesktopAdd(
             code = remember(invite) { invite?.takeIf { it.isNotEmpty() }?.let(Qr::encode) },
             problem = "Connect ${desktop.self} to Wi-Fi to add a device. The two need to be on the same network.".takeIf { invite == "" },

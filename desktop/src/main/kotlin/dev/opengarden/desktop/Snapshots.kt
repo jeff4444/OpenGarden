@@ -339,8 +339,11 @@ object Samples {
         },
         Sample("mac-this-mac", 1080, 700) { DesktopGardenScreen(garden, Place.Device(MAC), {}, noAdd, {}) },
         Sample("mac-add", 1080, 700) { DesktopGardenScreen(garden, Place.Add, {}, DesktopAdd(code, null, "Pixel 10 Pro"), {}) },
-        Sample("mac-menu", 380, 560) {
-            MenuPanel(garden, airPodsElsewhere, DesktopClipboardView(true, "Shared with Pixel 10 Pro", "An image, 2 minutes ago, from this Mac"), {}, {}, {}, {})
+        Sample("mac-menu", 380, 660) {
+            MenuPanel(garden, airPodsElsewhere, DesktopClipboardView(true, "Shared with Pixel 10 Pro", "An image, 2 minutes ago, from this Mac"), {}, {}, {}, {}, menuQuick())
+        },
+        Sample("mac-menu-dark", 380, 660, dark = true) {
+            MenuPanel(garden, airPodsElsewhere, DesktopClipboardView(true, "Shared with Pixel 10 Pro", "An image, 2 minutes ago, from this Mac"), {}, {}, {}, {}, menuQuick(sending = true))
         },
         Sample("phone-welcome", 390, 844) { WelcomeScreen({}, {}) },
         Sample("phone-clipboard-setup", 390, 844) { ClipboardSetupScreen(Step(3, 3), HelperStep.ToDo, {}, {}, {}, {}) },
@@ -348,6 +351,17 @@ object Samples {
         // The app's icon, on a clear ground: mac/bundle.sh makes OpenGarden.icns from this.
         Sample("icon", 512, 512) { AppIcon() },
     ) + devicePages()
+
+    /** The menu bar panel's controls with made-up devices, a song playing on the phone and, if asked, photos on their way. */
+    private fun menuQuick(sending: Boolean = false) = MenuQuick(
+        devices = listOf(
+            MenuDevice("p10", "Pixel 10 Pro", live = true, line = "78% · Charging · Wi-Fi", canRing = true, canSend = true, sending = MenuSending("Sending two photos", 0.62f).takeIf { sending }),
+            MenuDevice("pc", "Desktop", live = true, line = "Connected · Wi-Fi", canRing = false, canSend = true),
+            MenuDevice("6a", "Pixel 6a", live = false, line = "Last here yesterday", canRing = false, canSend = true, sending = MenuSending("report.pdf, when it’s back", null).takeIf { sending }),
+        ),
+        playing = dev.opengarden.desktop.MenuPlaying("p10", "Playing on Pixel 10 Pro", "Midnight City", "M83 · YouTube Music", playing = true).takeIf { !sending },
+        ring = {}, send = {}, drop = { _, _ -> }, open = {}, media = { _, _ -> },
+    )
 
     fun windows(): List<Sample> = listOf(
         Sample("pc-join", 1080, 700) { DesktopJoinScreen(code, null) {} },
@@ -370,11 +384,11 @@ object Samples {
         },
         Sample("pc-this-pc", 1080, 700) { DesktopGardenScreen(pcGarden, Place.Device(PC), {}, noAdd, {}, atLogin = true) },
         Sample("pc-add", 1080, 700) { DesktopGardenScreen(pcGarden, Place.Add, {}, DesktopAdd(code, null, "Pixel 10 Pro"), {}) },
-        Sample("pc-menu", 380, 560) {
-            MenuPanel(pcGarden, airPodsElsewhere, DesktopClipboardView(true, "Shared with two devices", "Text, just now, from Pixel 10 Pro"), {}, {}, {}, {})
+        Sample("pc-menu", 380, 660) {
+            MenuPanel(pcGarden, airPodsElsewhere, DesktopClipboardView(true, "Shared with two devices", "Text, just now, from Pixel 10 Pro"), {}, {}, {}, {}, menuQuick())
         },
-        Sample("pc-menu-dark", 380, 560, dark = true) {
-            MenuPanel(pcGarden, airPodsElsewhere, DesktopClipboardView(true, "Shared with two devices", "Text, just now, from Pixel 10 Pro"), {}, {}, {}, {})
+        Sample("pc-menu-dark", 380, 660, dark = true) {
+            MenuPanel(pcGarden, airPodsElsewhere, DesktopClipboardView(true, "Shared with two devices", "Text, just now, from Pixel 10 Pro"), {}, {}, {}, {}, menuQuick(sending = true))
         },
         Sample("icon-windows", 512, 512) { WindowsIcon() },
         // Device pages on the PC: the Mac's iMessage, and a phone's files.
