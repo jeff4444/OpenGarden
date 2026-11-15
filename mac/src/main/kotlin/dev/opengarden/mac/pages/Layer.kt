@@ -44,11 +44,52 @@ interface Layer {
     fun on(event: String, heard: (JsonObject) -> Unit)
 }
 
-/** The app's native layer as a [Layer]. */
-class NativeLayer(private val native: Native) : Layer {
-    override fun ask(command: String, seconds: Long, with: JsonObjectBuilder.() -> Unit): JsonObject? = native.ask(command, seconds, with)
+/**
+ * The app's native layer as a [Layer]. If it stops (macOS quit it, it crashed), the next ask
+ * starts another with [start], at most every few seconds, and gives it what the last one had
+ * been told: who listens for what, and what it was asked to watch.
+ */
+class NativeLayer(private val start: () -> Native?, first: Native?) : Layer {
+    constructor(native: Native) : this({ null }, native)
 
-    override fun on(event: String, heard: (JsonObject) -> Unit) = native.on(event, heard)
+    @Volatile private var native: Native? = first
+    @Volatile private var startedAt = 0L
+    private val listeners = java.util.concurrent.ConcurrentHashMap<String, (JsonObject) -> Unit>()
+    private val watches = java.util.concurrent.CopyOnWriteArrayList<Pair<String, JsonObjectBuilder.() -> Unit>>()
+
+    private fun current(): Native? {
+        native?.takeIf { !it.stopped }?.let { return it }
+        synchronized(this) {
+            native?.takeIf { !it.stopped }?.let { return it }
+            val now = System.currentTimeMillis()
+            if (now - startedAt < RESTART_AFTER_MS) return null
+            startedAt = now
+            val fresh = start() ?: return null
+            native?.close()
+            native = fresh
+            listeners.forEach { (event, heard) -> fresh.on(event, heard) }
+            if (watches.isNotEmpty()) kotlin.concurrent.thread(name = "pages-rewatch", isDaemon = true) {
+                for ((command, with) in watches) fresh.ask(command, 10, with)
+            }
+            return fresh
+        }
+    }
+
+    override fun ask(command: String, seconds: Long, with: JsonObjectBuilder.() -> Unit): JsonObject? {
+        val answer = current()?.ask(command, seconds, with)
+        // A watch is asked once; a layer started again is asked again.
+        if (answer != null && command.endsWith(".watch")) watches += command to with
+        return answer
+    }
+
+    override fun on(event: String, heard: (JsonObject) -> Unit) {
+        listeners[event] = heard
+        current()?.on(event, heard)
+    }
+
+    private companion object {
+        const val RESTART_AFTER_MS = 5_000L
+    }
 }
 
 /** Reading the layer's answers. */

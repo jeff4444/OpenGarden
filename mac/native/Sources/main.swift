@@ -91,6 +91,12 @@ Watch.register()
 MessagesApp.register()
 SystemSettings.register()
 
+// A helper with no window of its own: never in the Dock or the app switcher, so nobody quits it
+// by mistake. (Using Photos made macOS treat it as an app of its own, named "opengarden-native",
+// and quitting that left the Mac's device page without Photos, Contacts or Messages.) macOS's
+// questions about Photos and Contacts are still asked, in OpenGarden's name.
+NSApplication.shared.setActivationPolicy(.prohibited)
+
 Bridge.listen()
 // Frameworks such as the pasteboard and Bluetooth deliver on the main run loop.
 RunLoop.main.run()

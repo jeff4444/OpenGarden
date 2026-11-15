@@ -97,8 +97,9 @@ internal fun NeedsPermission(model: DevicePageModel, category: Category, needs: 
                     Icon(tabIcon(category), look.colors.accent, 24.dp)
                 }
                 Say(needs ?: "${PageWords.tab(category)} need a permission on $name", look.type.askHeading, Modifier.semantics { heading() }, align = TextAlign.Center)
+                val asking = asking(model.device.kind, category, name, what, app)
                 Say(
-                    "OpenGarden on $app hasn’t been allowed to ${reach(category)} yet. Ask, and a notification on $name takes you straight to the switch.",
+                    asking.lead,
                     look.type.note,
                     color = look.colors.quiet,
                     align = TextAlign.Center,
@@ -111,7 +112,7 @@ internal fun NeedsPermission(model: DevicePageModel, category: Category, needs: 
                             asked = "Asking…"
                             scope.launch {
                                 asked = runCatching { model.pages.askPermission(model.id, category).await() }
-                                    .fold({ "Asked. Look for the notification on $name." }, { failure(it, name).words })
+                                    .fold({ asking.asked }, { failure(it, name).words })
                             }
                         },
                         RoundedCornerShape(24.dp),
@@ -124,9 +125,7 @@ internal fun NeedsPermission(model: DevicePageModel, category: Category, needs: 
                 }
                 Box(Modifier.fillMaxWidth().padding(vertical = 6.dp).height(1.dp).background(look.colors.hairline))
                 Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Numbered(1, "A notification from OpenGarden appears on $name.")
-                    Numbered(2, "Tap it, then Allow.")
-                    Numbered(3, "The $what show here as soon as it’s allowed.")
+                    asking.steps.forEachIndexed { i, step -> Numbered(i + 1, step) }
                 }
                 Pressable({ stopping = !stopping }, RoundedCornerShape(18.dp), androidx.compose.ui.graphics.Color.Transparent, Modifier.height(36.dp), gives = false) {
                     Say("Stop sharing $what from $name", look.type.small.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold), Modifier.padding(horizontal = 14.dp), color = look.colors.quiet)
@@ -141,6 +140,48 @@ internal fun NeedsPermission(model: DevicePageModel, category: Category, needs: 
                 }
             }
         }
+    }
+}
+
+/** What happens on the device when it's asked, said before (lead, steps) and after (asked) pressing Ask. */
+internal class Asking(val lead: String, val asked: String, val steps: List<String>)
+
+/**
+ * How [kind] of device asks for [category]: a phone puts up a notification that opens the switch;
+ * a Mac asks with macOS's own question, or opens System Settings where there is no question
+ * (Full Disk Access, for Messages).
+ */
+internal fun asking(kind: DeviceKind, category: Category, name: String, what: String, app: String): Asking {
+    val notYet = "OpenGarden on $app hasn’t been allowed to ${reach(category)} yet."
+    return when {
+        kind == DeviceKind.PHONE -> Asking(
+            "$notYet Ask, and a notification on $name takes you straight to the switch.",
+            "Asked. Look for the notification on $name.",
+            listOf("A notification from OpenGarden appears on $name.", "Tap it, then Allow.", "The $what show here as soon as it’s allowed."),
+        )
+        kind == DeviceKind.MAC && category == Category.MESSAGES -> Asking(
+            "OpenGarden on the Mac needs Full Disk Access to read Messages. Ask, and System Settings opens on $name at that switch.",
+            "Asked. System Settings is open on $name.",
+            listOf(
+                "System Settings opens on $name at Privacy & Security, Full Disk Access.",
+                "Turn on OpenGarden there.",
+                "Your messages show here as soon as it’s on.",
+            ),
+        )
+        kind == DeviceKind.MAC -> Asking(
+            "$notYet Ask, and macOS asks you on $name.",
+            "Asked. Look for macOS’s question on $name.",
+            listOf(
+                if (category == Category.FILES) "macOS asks on $name whether OpenGarden may see each folder." else "macOS asks on $name whether OpenGarden may see your $what.",
+                "Choose Allow. If you said no before, System Settings opens instead: turn on OpenGarden there.",
+                "The $what show here as soon as it’s allowed.",
+            ),
+        )
+        else -> Asking(
+            "$notYet Ask, and $name asks you there.",
+            "Asked. Look on $name.",
+            listOf("$name asks whether OpenGarden may see your $what.", "Choose Allow.", "The $what show here as soon as it’s allowed."),
+        )
     }
 }
 
