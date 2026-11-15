@@ -78,8 +78,17 @@ exec "$here/runtime/bin/java" \
 LAUNCH
 chmod +x "$app/Contents/MacOS/OpenGarden"
 
-# Signed for this Mac only ("ad hoc"), so macOS remembers what it was allowed.
-codesign --force --deep --sign - "$app" 2>/dev/null || echo "Not signed; it still runs on this Mac." >&2
+# Signed with a Developer ID certificate from this Mac's keychain when it has one, so macOS keeps
+# what the app was allowed (Photos, Contacts, Full Disk Access) from one build to the next: it
+# ties those to the signature, and an ad hoc signature is new with every build. Without one, ad
+# hoc. OPENGARDEN_SIGN_IDENTITY names another certificate, or "-" for ad hoc.
+identity="${OPENGARDEN_SIGN_IDENTITY:-$(security find-identity -v -p codesigning 2>/dev/null | sed -n 's/.*"\(Developer ID Application: [^"]*\)".*/\1/p' | head -1)}"
+if [ -n "$identity" ] && [ "$identity" != "-" ]; then
+    codesign --force --deep --timestamp=none --sign "$identity" "$app" || { echo "Couldn't sign with \"$identity\"." >&2; exit 1; }
+    echo "Signed with $identity"
+else
+    codesign --force --deep --sign - "$app" 2>/dev/null || echo "Not signed; it still runs on this Mac." >&2
+fi
 
 rm -rf mac/build/OpenGarden.app
 ditto "$app" mac/build/OpenGarden.app
