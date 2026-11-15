@@ -91,7 +91,7 @@ class PageWordsTest {
         assertEquals("Text message", PageWords.box(Service.SMS))
         assertEquals("SD", PageWords.initials("Smile Dental"))
         assertEquals("M", PageWords.initials("Mum"))
-        assertEquals("+", PageWords.initials("+44 7700 900123"))
+        assertEquals("", PageWords.initials("+44 7700 900123"))
     }
 
     @Test

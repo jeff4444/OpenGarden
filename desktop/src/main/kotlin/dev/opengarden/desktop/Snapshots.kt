@@ -86,8 +86,8 @@ fun main(args: Array<String>) {
         scene.render()
         // A device's page asks for its lists and thumbnails as it draws, and decodes them on
         // other threads: a few frames, a moment apart, let them all arrive.
-        for (frame in 1..8) {
-            Thread.sleep(25)
+        for (frame in 1..14) {
+            Thread.sleep(20)
             scene.render(frame * 16_000_000L)
         }
         // With the pointer resting somewhere, to see what being pointed at looks like.
@@ -95,7 +95,7 @@ fun main(args: Array<String>) {
             // As a window does it: the pointer comes in, then moves to where it rests.
             scene.sendPointerEvent(PointerEventType.Enter, pointer * scale)
             scene.sendPointerEvent(PointerEventType.Move, pointer * scale)
-            for (frame in 9..40) scene.render(frame * 16_000_000L)
+            for (frame in 15..46) scene.render(frame * 16_000_000L)
         }
         val picture = scene.render(1_000_000_000L)
         return picture.encodeToData(EncodedImageFormat.PNG)!!.bytes.also { scene.close() }
@@ -236,11 +236,13 @@ object Samples {
             Page(fake, device, tab, nav = nav) { DesktopGardenScreen(pagesGarden, Place.Device(device), {}, noAdd, {}, airPods = airPodsElsewhere) }
         }
 
+    /** A page on a phone: Pixel 10 Pro looking, unless it is the one looked at (then the 6a looks). */
     private fun phonePage(name: String, device: String, tab: Category, fake: FakeDevicePages, dark: Boolean = false, nav: PageNavigation.() -> Unit = {}) =
         Sample(name, 390, 844, dark) {
+            val garden = if (device == PRO) phoneGarden.copy(selfId = SIX, linked = setOf(PRO, MAC, PC)) else phoneGarden
             Page(fake, device, tab, nav = nav) {
-                val record = phoneGarden.devices.first { it.id == device }
-                DevicePageScreen(Lines.memberPage(record, phoneGarden), {}, {}, {})
+                val record = garden.devices.first { it.id == device }
+                DevicePageScreen(Lines.memberPage(record, garden), {}, {}, {})
             }
         }
 

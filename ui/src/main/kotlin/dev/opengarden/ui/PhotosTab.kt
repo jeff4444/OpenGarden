@@ -95,14 +95,16 @@ internal fun PhotosTab(model: DevicePageModel, nav: PageNavigation, compact: Boo
                     }
                 }
                 if (away) AwayCard(model.name, PageWords.awayTab(Category.PHOTOS, asOf))
-                when (val state = list.state) {
-                    Load.Loading -> Fetching(PageWords.getting(Category.PHOTOS, model.name))
-                    is Load.Failed -> when {
-                        state.away -> Empty("Its photos show when ${model.name} is back.")
-                        state.needs -> AskHere(model, Category.PHOTOS, state.words, list::reload)
-                        else -> Trouble(state.words, list::reload)
+                Box(Modifier.weight(1f).fillMaxWidth()) {
+                    when (val state = list.state) {
+                        Load.Loading -> Fetching(PageWords.getting(Category.PHOTOS, model.name))
+                        is Load.Failed -> when {
+                            state.away -> Empty("Its photos show when ${model.name} is back.")
+                            state.needs -> AskHere(model, Category.PHOTOS, state.words, list::reload)
+                            else -> Trouble(state.words, list::reload)
+                        }
+                        is Load.Ready -> if (list.items.isEmpty()) Empty("No photos on ${model.name} yet.") else Grid(model, nav, list, compact, Modifier.fillMaxSize())
                     }
-                    is Load.Ready -> if (list.items.isEmpty()) Empty("No photos on ${model.name} yet.") else Grid(model, nav, list, compact, Modifier.weight(1f))
                 }
                 if (writes && !compact && !nav.selecting) {
                     val drop = host?.dropTarget(hover = { nav.hovering = it }, drop = { nav.hovering = null; model.send(it) }) ?: Modifier

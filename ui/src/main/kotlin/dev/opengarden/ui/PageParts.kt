@@ -172,6 +172,7 @@ internal fun Face(name: String, size: Dp = 40.dp, group: Boolean = false) {
     Box(Modifier.size(size).clip(CircleShape).background(back), contentAlignment = Alignment.Center) {
         when {
             group -> Icon(Icons.Group, ink, size * 0.5f)
+            PageWords.initials(name).isEmpty() -> Icon(Icons.Contact, ink, size * 0.5f)
             size < 28.dp -> Say(PageWords.initials(name).take(1), look.type.badge, color = ink)
             else -> Say(PageWords.initials(name), (if (size >= 40.dp) look.type.bodyStrong else look.type.noteStrong), color = ink)
         }

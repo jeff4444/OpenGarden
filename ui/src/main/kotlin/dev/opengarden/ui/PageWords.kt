@@ -238,11 +238,11 @@ object PageWords {
         Service.IMESSAGE -> "iMessage"
     }
 
-    /** A face's initials: "M", "SD". */
+    /** A face's initials: "M", "SD"; none for a bare number, whose face is a plain person instead. */
     fun initials(name: String): String {
-        val words = name.split(' ', '-').filter { it.isNotEmpty() && it[0].isLetterOrDigit() }
+        val words = name.split(' ', '-').filter { it.isNotEmpty() && it[0].isLetter() }
         return when {
-            words.isEmpty() -> name.take(1).uppercase()
+            words.isEmpty() -> ""
             words.size == 1 -> words[0].take(1).uppercase()
             else -> (words[0].take(1) + words[1].take(1)).uppercase()
         }

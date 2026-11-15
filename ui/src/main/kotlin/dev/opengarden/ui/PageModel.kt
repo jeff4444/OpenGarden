@@ -104,9 +104,41 @@ internal fun failure(error: Throwable, device: String): Load.Failed {
     }
 }
 
-/** A list that comes a page at a time ([Page.next]), and asks for the next page when the screen reaches its end. */
+/**
+ * What this device kept of another's lists, so a page draws at once and still shows something
+ * while that device is away. The core's contract grows `DevicePages.keptRoots`, `keptPhotos` and
+ * the rest (pages-core, contract-changes.md); until that is merged each answers null, and a page
+ * waits for the device. THE MERGE: make each return `pages.keptX(...)?.value`, as named below.
+ */
+internal object Kept {
+    /** `pages.keptRoots(device)?.value` */
+    fun roots(pages: DevicePages, device: String): List<Root>? = null
+    /** `pages.keptList(device, path, sort)?.value` */
+    fun list(pages: DevicePages, device: String, path: String, sort: Sort): Page<FileEntry>? = null
+    /** `pages.keptAlbums(device)?.value` */
+    fun albums(pages: DevicePages, device: String): List<Album>? = null
+    /** `pages.keptPhotos(device, album)?.value` */
+    fun photos(pages: DevicePages, device: String, album: String?): Page<Photo>? = null
+    /** `pages.keptContacts(device)?.value` */
+    fun contacts(pages: DevicePages, device: String): Page<Contact>? = null
+    /** `pages.keptConversations(device)?.value` */
+    fun conversations(pages: DevicePages, device: String): Page<Conversation>? = null
+    /** `pages.keptNotifications(device)?.value` */
+    fun notes(pages: DevicePages, device: String): List<Note>? = null
+}
+
+/**
+ * A list that comes a page at a time ([Page.next]), and asks for the next page when the screen
+ * reaches its end. [kept] is what this device kept of the first page: shown at once, and kept on
+ * screen if the device turns out to be away.
+ */
 @Stable
-class Paged<T>(private val scope: CoroutineScope, private val device: String, private val fetch: (cursor: String?) -> CompletableFuture<Page<T>>) {
+class Paged<T>(
+    private val scope: CoroutineScope,
+    private val device: String,
+    private val kept: () -> Page<T>? = { null },
+    private val fetch: (cursor: String?) -> CompletableFuture<Page<T>>,
+) {
     var items by mutableStateOf<List<T>>(emptyList())
         private set
     var total by mutableStateOf<Int?>(null)
@@ -126,7 +158,16 @@ class Paged<T>(private val scope: CoroutineScope, private val device: String, pr
 
     fun reload() {
         val ask = ++asked
-        if (items.isEmpty()) state = Load.Loading
+        if (items.isEmpty()) {
+            val held = runCatching { kept() }.getOrNull()
+            if (held != null) {
+                items = held.items
+                total = held.total
+                state = Load.Ready(Unit)
+            } else {
+                state = Load.Loading
+            }
+        }
         scope.launch {
             try {
                 val page = fetch(null).await()
@@ -138,7 +179,9 @@ class Paged<T>(private val scope: CoroutineScope, private val device: String, pr
                 state = Load.Ready(Unit)
             } catch (e: Throwable) {
                 if (ask != asked) return@launch
-                state = failure(e, device)
+                val failed = failure(e, device)
+                // What was kept stays; the rest says it waits for the device.
+                if (items.isNotEmpty() && failed.away) more = failed else state = failed
             }
         }
     }
@@ -190,6 +233,15 @@ internal fun <T> CoroutineScope.ask(device: String, fetch: () -> CompletableFutu
                 failure(e, device)
             },
         )
+    }
+}
+
+/** Asked once, with what was kept shown first; a device that turns out to be away leaves that on screen. */
+internal fun <T> CoroutineScope.askKept(device: String, kept: () -> T?, fetch: () -> CompletableFuture<T>, into: (Load<T>) -> Unit) {
+    val held = runCatching { kept() }.getOrNull()
+    if (held != null) into(Load.Ready(held))
+    ask(device, fetch) { result ->
+        if (held == null || result !is Load.Failed || !result.away) into(result)
     }
 }
 
@@ -400,10 +452,10 @@ class FilesModel internal constructor(private val page: DevicePageModel) {
 
     fun reloadRoots() {
         roots = Load.Loading
-        page.scope.ask(page.id, { page.pages.roots(page.id) }) { roots = it }
+        page.scope.askKept(page.id, { Kept.roots(page.pages, page.id) }, { page.pages.roots(page.id) }) { roots = it }
     }
 
-    fun listing(path: String): Paged<FileEntry> = listings.getOrPut("$path\u0000$sort") { Paged(page.scope, page.name) { page.pages.list(page.id, path, sort, it) } }
+    fun listing(path: String): Paged<FileEntry> = listings.getOrPut("$path\u0000$sort") { Paged(page.scope, page.name, { Kept.list(page.pages, page.id, path, sort) }) { page.pages.list(page.id, path, sort, it) } }
 
     internal fun changed(path: String) {
         listings.filterKeys { it.startsWith("$path\u0000") }.values.forEach { it.reload() }
@@ -433,10 +485,10 @@ class PhotosModel internal constructor(private val page: DevicePageModel) {
     private val lists = HashMap<String?, Paged<Photo>>()
 
     init {
-        page.scope.ask(page.id, { page.pages.albums(page.id) }) { albums = it }
+        page.scope.askKept(page.id, { Kept.albums(page.pages, page.id) }, { page.pages.albums(page.id) }) { albums = it }
     }
 
-    fun photos(album: String?): Paged<Photo> = lists.getOrPut(album) { Paged(page.scope, page.name) { page.pages.photos(page.id, album, it) } }
+    fun photos(album: String?): Paged<Photo> = lists.getOrPut(album) { Paged(page.scope, page.name, { Kept.photos(page.pages, page.id, album) }) { page.pages.photos(page.id, album, it) } }
 
     internal fun reload() {
         lists.values.forEach { it.reload() }
@@ -445,7 +497,7 @@ class PhotosModel internal constructor(private val page: DevicePageModel) {
 
 @Stable
 class MessagesModel internal constructor(private val page: DevicePageModel) {
-    val conversations = Paged(page.scope, page.name) { page.pages.conversations(page.id, it) }
+    val conversations = Paged(page.scope, page.name, { Kept.conversations(page.pages, page.id) }) { page.pages.conversations(page.id, it) }
     private val threads = HashMap<String, Paged<Message>>()
     /** What is being typed in each conversation, kept while the page is open (in memory only). */
     val drafts = androidx.compose.runtime.mutableStateMapOf<String, String>()
@@ -493,7 +545,7 @@ class MessagesModel internal constructor(private val page: DevicePageModel) {
 class ContactsModel internal constructor(private val page: DevicePageModel) {
     var query by mutableStateOf("")
         private set
-    var list by mutableStateOf(Paged(page.scope, page.name) { page.pages.contacts(page.id, null, it) })
+    var list by mutableStateOf(Paged(page.scope, page.name, { Kept.contacts(page.pages, page.id) }) { page.pages.contacts(page.id, null, it) })
         private set
 
     fun search(text: String) {
@@ -515,7 +567,7 @@ class NotesModel internal constructor(private val page: DevicePageModel) {
     }
 
     fun reload() {
-        page.scope.ask(page.id, { page.pages.notifications(page.id) }) { notes = it }
+        page.scope.askKept(page.id, { Kept.notes(page.pages, page.id) }, { page.pages.notifications(page.id) }) { notes = it }
     }
 
     internal fun posted(note: Note) {
