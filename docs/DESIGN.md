@@ -102,7 +102,7 @@ Dark mode and the states in between (connecting, taking the earbuds, errors) are
 - **On the Mac,** the mark and name sit clear of the window's own three buttons, which the
   drawings left out. The menu-bar panel ends in "Quit OpenGarden" where the drawing had "Pause
   everything": each feature has its own switch, and a way to quit was missing.
-- **A device that is linked is "Connected", not "Nearby"** (the user's word, 14 Nov 2026): "Connected · Wi-Fi" on its row, "Five devices. Pixel 6a isn't connected." under "Your garden". Earbuds that are heard close by stay "Nearby", and Android's own permission keeps its name, "Nearby devices".
+- **A device that is linked is "Connected", not "Nearby"** (the user's word, 14 Nov 2026; the drawings were changed to match): "Connected · Wi-Fi" on its row, "Five devices. Pixel 6a isn't connected." under "Your garden". Earbuds that are heard close by stay "Nearby", and Android's own permission keeps its name, "Nearby devices".
 - **Words written with the screens:** the empty earbuds section, the summary under "Your
   garden", "Last here ...", the confirmations for removing a device and leaving, the camera
   question, and what the scanner says when it reads the wrong kind of code. All in `ui/`.
