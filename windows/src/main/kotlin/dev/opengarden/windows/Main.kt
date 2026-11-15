@@ -28,6 +28,8 @@ import com.sun.jna.Pointer
 import com.sun.jna.platform.win32.Advapi32Util
 import com.sun.jna.platform.win32.WinReg
 import com.sun.jna.ptr.IntByReference
+import dev.opengarden.core.pages.DeviceServices
+import dev.opengarden.core.pages.Sources
 import dev.opengarden.desktop.AtLogin
 import dev.opengarden.desktop.Desktop
 import dev.opengarden.desktop.DesktopPlatform
@@ -50,7 +52,11 @@ import java.nio.channels.FileLock
 import java.nio.file.StandardOpenOption
 import kotlin.concurrent.thread
 
-fun main(args: Array<String>) = desktopApp(WindowsHost, args)
+fun main(args: Array<String>) {
+    // For trying the device-page sources on the PC (see PagesCheck): no window, no garden.
+    args.firstOrNull { it.startsWith("--check-pages") }?.let { kotlin.system.exitProcess(PagesCheck.run(write = it == "--check-pages=write")) }
+    desktopApp(WindowsHost, args)
+}
 
 /** What the desktop app needs of a Windows PC. */
 object WindowsHost : Host {
@@ -66,6 +72,23 @@ object WindowsHost : Host {
     )
 
     override fun platform(native: Native?): DesktopPlatform = WindowsPlatform(native)
+
+    /** This PC's sources for its device page, kept to tell them where to say what changed. */
+    @Volatile private var pages: WindowsSources? = null
+
+    /** Its overview, the person's own folders and their pictures. A PC offers no contacts, notifications or messages. */
+    override fun sources(native: Native?, platform: DesktopPlatform): Sources =
+        WindowsSources(native, platform as? WindowsPlatform ?: WindowsPlatform(native)).also { pages = it }.sources
+
+    /**
+     * Once the device's services run: where the sources say what changed. It overrides Host's
+     * serving once that is merged in (pages-screens has it); then, with the core's
+     * DeviceServices.downloads, copies fetched here also go to the real Downloads:
+     * `pages?.downloads?.let { services.downloads = it }`.
+     */
+    fun serving(services: DeviceServices) {
+        pages?.serving(services.changes)
+    }
 
     override fun atLogin(): AtLogin? = WindowsAtLogin.takeIf { it.app != null }
 

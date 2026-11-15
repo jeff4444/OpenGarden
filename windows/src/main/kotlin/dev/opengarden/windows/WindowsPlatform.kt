@@ -53,6 +53,12 @@ class WindowsPlatform(private val native: Native?, override val folder: File = g
 
     override val model: String = said("model") ?: ""
 
+    /** What the PC is called: what its page and its words say ("Nothing is playing on Jeff’s Zephyrus"). */
+    val name: String get() = said("name") ?: System.getenv("COMPUTERNAME") ?: "PC"
+
+    /** "Windows 11", "Windows 10". */
+    val system: String = said("system") ?: System.getProperty("os.name")?.takeIf { it.startsWith("Windows") } ?: "Windows"
+
     init {
         folder.mkdirs()
     }
@@ -60,7 +66,7 @@ class WindowsPlatform(private val native: Native?, override val folder: File = g
     override fun describe(id: String, joined: Long) = DeviceRecord(
         id = id,
         kind = DeviceKind.PC,
-        name = said("name") ?: System.getenv("COMPUTERNAME") ?: "PC",
+        name = name,
         model = model,
         system = said("system") ?: "Windows",
         details = mapOf("joined" to joined.toString(), "form" to (said("form") ?: "laptop")),

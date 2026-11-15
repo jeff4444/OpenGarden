@@ -2,7 +2,8 @@
 // desktop, and its addresses on the local network.
 //
 //   system.info {}        -> {name, model, maker, system, build, form}
-//   net.addresses {}      -> {addresses: [...]}  IPv4 on Wi-Fi and Ethernet with a way out, Wi-Fi first
+//   net.addresses {}      -> {addresses: [...], network}  IPv4 on Wi-Fi and Ethernet with a way out, Wi-Fi
+//                            first; network is what the first is on: "wifi", "ethernet" or "none"
 
 #include "bridge.h"
 
@@ -56,9 +57,9 @@ bool contains(std::wstring const& text, wchar_t const* part) {
 
 } // namespace
 
-/** This PC's IPv4 addresses on real local networks: Wi-Fi first, then Ethernet. Virtual adapters
- *  (WSL, Hyper-V, VPNs) and adapters with no gateway are left out: a phone can't reach those. */
-std::vector<std::wstring> localAddresses() {
+/** This PC's IPv4 addresses on real local networks: Wi-Fi first (0), then Ethernet (1). Virtual
+ *  adapters (WSL, Hyper-V, VPNs) and adapters with no gateway are left out: a phone can't reach those. */
+std::vector<std::pair<int, std::wstring>> rankedAddresses() {
     std::vector<std::pair<int, std::wstring>> found;
     ULONG size = 32 * 1024;
     std::vector<unsigned char> buffer(size);
@@ -85,8 +86,12 @@ std::vector<std::wstring> localAddresses() {
         }
     }
     std::stable_sort(found.begin(), found.end(), [](auto const& a, auto const& b) { return a.first < b.first; });
+    return found;
+}
+
+std::vector<std::wstring> localAddresses() {
     std::vector<std::wstring> addresses;
-    for (auto& [rank, address] : found) addresses.push_back(address);
+    for (auto& [rank, address] : rankedAddresses()) addresses.push_back(address);
     return addresses;
 }
 
@@ -117,8 +122,10 @@ void registerSystem() {
     on(L"net.addresses", [](JsonObject const&, Answer const& answer) {
         JsonObject o;
         JsonArray list;
-        for (auto const& address : localAddresses()) list.Append(JsonValue::CreateStringValue(address));
+        auto ranked = rankedAddresses();
+        for (auto const& [rank, address] : ranked) list.Append(JsonValue::CreateStringValue(address));
         putArray(o, L"addresses", list);
+        putText(o, L"network", ranked.empty() ? L"none" : ranked.front().first == 0 ? L"wifi" : L"ethernet");
         answer(o);
     });
 }
