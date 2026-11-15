@@ -85,7 +85,8 @@ checks the other's. Only a holder of the garden key can produce it.
 | 3 | Hand-off | Written: see "Hand-off" |
 | 4 | Joining | Written: used only on a link keyed by a join request's one-time key |
 | 5 | Pictures of devices | Written: see "Pictures of devices" |
-| 16 and up | Future features | |
+| 16 | Device pages | Being written: the shapes are in core/pages (Model.kt), the messages follow here |
+| 17 and up | Future features | |
 
 ## Device list
 

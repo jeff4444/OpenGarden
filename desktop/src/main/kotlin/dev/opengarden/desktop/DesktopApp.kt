@@ -129,6 +129,11 @@ fun desktopApp(host: Host, args: Array<String>) {
                 member.add(share)
             }
         }
+        // Device pages: this computer serves what its sources hold, and looks at the other devices'.
+        val services = remember {
+            dev.opengarden.core.pages.DeviceServices(member, host.sources(native, platform), java.io.File(platform.folder, "pages"))
+                .also { member.add(it) }
+        }
         LaunchedEffect(state.selfId) {
             if (state.selfId.isEmpty() || ownImage == null) return@LaunchedEffect
             val png = java.io.ByteArrayOutputStream().also { javax.imageio.ImageIO.write(ownImage, "png", it) }.toByteArray()
@@ -293,6 +298,10 @@ fun desktopApp(host: Host, args: Array<String>) {
                     }
                 }
                 DesktopLook(dark = dark, ownPicture = ownPicture, ownModel = platform.model, shared = shared, desktop = desktop) {
+                  androidx.compose.runtime.CompositionLocalProvider(
+                      dev.opengarden.ui.LocalDevicePages provides services.pages,
+                      dev.opengarden.ui.LocalSharing provides services.sharing,
+                  ) {
                     when (state.inGarden) {
                         null -> Box(Modifier.fillMaxSize().background(LocalLook.current.colors.ground))
                         false -> Joining(member, platform)
@@ -319,6 +328,7 @@ fun desktopApp(host: Host, args: Array<String>) {
                             },
                         )
                     }
+                  }
                 }
             }
         }

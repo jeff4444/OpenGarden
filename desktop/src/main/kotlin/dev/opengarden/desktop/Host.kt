@@ -84,6 +84,13 @@ interface Host {
 
     fun platform(native: Native?): DesktopPlatform
 
+    /**
+     * What this computer shows the rest of the garden on its device page: its overview, files,
+     * photos and, on a Mac, contacts and messages (see core's pages/Sources.kt). [native] is the
+     * layer the sources may ask. None by default: the computer only looks at others.
+     */
+    fun sources(native: Native?, platform: DesktopPlatform): dev.opengarden.core.pages.Sources = dev.opengarden.core.pages.Sources.NONE
+
     /** Opening at login; null when it can't be chosen (not running as an installed app). */
     fun atLogin(): AtLogin? = null
 
