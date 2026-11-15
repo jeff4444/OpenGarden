@@ -56,9 +56,10 @@ class PagesProbe : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val pages = (context.applicationContext as LibrePodsApplication).garden.pages
         val what = intent.getStringExtra("what") ?: "catalogue"
-        val a = intent.getStringExtra("a")
-        val b = intent.getStringExtra("b")
-        val c = intent.getStringExtra("c")
+        // "-" stands for nothing (null), since adb can't pass an empty word.
+        val a = intent.getStringExtra("a")?.takeIf { it != "-" }
+        val b = intent.getStringExtra("b")?.takeIf { it != "-" }
+        val c = intent.getStringExtra("c")?.takeIf { it != "-" }
         folder = intent.getStringExtra("folder")
         val pending = goAsync()
         Thread {
@@ -215,7 +216,47 @@ class PagesProbe : BroadcastReceiver() {
             "attachment" -> stream(pages.messages.attachment(a!!, b?.toLong() ?: 0))
             "rcs" -> say("rcs: ${pages.messages.rcs()}")
 
+            "rawmms" -> {
+                requireEmulator()
+                val resolver = context.contentResolver
+                resolver.query(android.net.Uri.parse("content://mms"), arrayOf("_id", "thread_id", "m_type", "msg_box", "date"), null, null, null)?.use { c ->
+                    say("rawmms: ${c.count} rows")
+                    while (c.moveToNext()) say("rawmms:  id=${c.getLong(0)} thread=${c.getLong(1)} type=${c.getInt(2)} box=${c.getInt(3)} date=${c.getLong(4)}")
+                } ?: say("rawmms: no cursor")
+                runCatching { resolver.openInputStream(android.net.Uri.parse("content://mms/part/${a ?: "3"}"))?.use { say("rawmms: part opens, ${it.readBytes().size} bytes") } }
+                    .onFailure { say("rawmms: part: ${it.javaClass.simpleName}: ${it.message}") }
+                runCatching { resolver.openFileDescriptor(android.net.Uri.parse("content://mms/part/${a ?: "3"}"), "r")?.use { say("rawmms: part descriptor ${it.statSize}") } }
+                    .onFailure { say("rawmms: part descriptor: ${it.javaClass.simpleName}: ${it.message}") }
+            }
+            "fakeplay" -> {
+                // A made-up player, so what is playing can be seen and pressed on the emulator.
+                val session = fake ?: android.media.session.MediaSession(context, "PagesProbe").also { fake = it }
+                session.setCallback(object : android.media.session.MediaSession.Callback() {
+                    override fun onPlay() { state(session, true); say("fakeplay: told to play") }
+                    override fun onPause() { state(session, false); say("fakeplay: told to pause") }
+                    override fun onSkipToNext() { say("fakeplay: told to skip") }
+                }, android.os.Handler(android.os.Looper.getMainLooper()))
+                session.setMetadata(
+                    android.media.MediaMetadata.Builder()
+                        .putString(android.media.MediaMetadata.METADATA_KEY_TITLE, "Morning playlist")
+                        .putString(android.media.MediaMetadata.METADATA_KEY_ARTIST, "Made-up Band")
+                        .build(),
+                )
+                session.isActive = true
+                state(session, true)
+            }
+            "fakestop" -> { fake?.release(); fake = null }
             "ask" -> pages.asker.ask(Category.valueOf(a!!.uppercase()))
+            "rawdownload" -> {
+                // As the core's transfer engine would: a hidden partial file in Download, renamed into place.
+                val folder = android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS)
+                val partial = File(folder, ".probe.partial")
+                val written = runCatching { partial.writeText("made up"); true }.getOrElse { say("rawdownload: can't write: ${it.message}"); false }
+                if (written) {
+                    val target = File(folder, a ?: "raw-probe.txt")
+                    say("rawdownload: renamed=${partial.renameTo(target)} exists=${target.exists()} size=${target.length()}")
+                }
+            }
             "restricted" -> say("restricted: installed from a file=${pages.installedFromFile()} source=${context.packageManager.getInstallSourceInfo(context.packageName).packageSource}")
             else -> say("unknown: $what")
         }
@@ -223,6 +264,15 @@ class PagesProbe : BroadcastReceiver() {
 
     /** Set with --es folder: the folder a FOLDER write goes into. */
     private var folder: String? = null
+
+    private fun state(session: android.media.session.MediaSession, playing: Boolean) {
+        session.setPlaybackState(
+            android.media.session.PlaybackState.Builder()
+                .setActions(android.media.session.PlaybackState.ACTION_PLAY or android.media.session.PlaybackState.ACTION_PAUSE or android.media.session.PlaybackState.ACTION_SKIP_TO_NEXT)
+                .setState(if (playing) android.media.session.PlaybackState.STATE_PLAYING else android.media.session.PlaybackState.STATE_PAUSED, 0, 1f)
+                .build(),
+        )
+    }
 
     private fun requireEmulator() {
         if (!emulator) throw IllegalStateException("only on the emulator")
@@ -242,5 +292,7 @@ class PagesProbe : BroadcastReceiver() {
 
     private companion object {
         const val TAG = "PagesProbe"
+        /** The made-up player, kept while the app runs. */
+        var fake: android.media.session.MediaSession? = null
     }
 }

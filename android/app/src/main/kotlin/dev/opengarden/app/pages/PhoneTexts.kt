@@ -303,7 +303,7 @@ class PhoneTexts(private val phone: PhoneSources) : MessagesSource {
 
     // ---- Sending ----
 
-    private class Pending(val thread: Long, val text: String, val at: Long)
+    private class Pending(val thread: Long?, val text: String, val at: Long)
 
     private val pending = ConcurrentHashMap<String, Pending>()
 
@@ -322,7 +322,8 @@ class PhoneTexts(private val phone: PhoneSources) : MessagesSource {
         if (recipients.isEmpty()) throw ServiceError(ServiceError.Code.FAILED, "Who is it to?")
         if (recipients.size > 1) throw ServiceError(ServiceError.Code.NOT_OFFERED, "Group texts can’t be sent from here yet. Send it on ${phone.name()}.")
         val address = recipients.single()
-        val thread = conversation?.toLongOrNull() ?: Telephony.Threads.getOrCreateThreadId(context, address)
+        // A thread the store already has; a new one is made only by the texting app, when Android files this text.
+        val thread = conversation?.toLongOrNull() ?: runCatching { Telephony.Threads.getOrCreateThreadId(context, address) }.getOrNull()
 
         val sms = context.getSystemService(SmsManager::class.java)
         val parts = sms.divideMessage(words)
@@ -345,7 +346,8 @@ class PhoneTexts(private val phone: PhoneSources) : MessagesSource {
             throw ServiceError(ServiceError.Code.FAILED, "${phone.name()} couldn’t send it.", e)
         }
         Log.i(PhoneSources.TAG, "texts: sending, ${parts.size} part(s)")
-        return Message(id = "pending:$token", conversation = thread.toString(), text = words, at = System.currentTimeMillis(), delivery = Delivery.SENDING, service = Service.SMS)
+        // To a new number, the conversation is known once Android has filed it (the change that follows says).
+        return Message(id = "pending:$token", conversation = thread?.toString().orEmpty(), text = words, at = System.currentTimeMillis(), delivery = Delivery.SENDING, service = Service.SMS)
     }
 
     /** The text with [token] went, or didn't. [filed] is where Android filed it, when it says. */
@@ -358,9 +360,9 @@ class PhoneTexts(private val phone: PhoneSources) : MessagesSource {
                 unsettled[stored.id] = stored.delivery
                 phone.out.messageChanged(stored)
             } else {
-                phone.out.messageChanged(Message(id = "pending:$token", conversation = was.thread.toString(), text = was.text, at = was.at, delivery = if (ok) Delivery.SENT else Delivery.FAILED))
+                phone.out.messageChanged(Message(id = "pending:$token", conversation = was.thread?.toString().orEmpty(), text = was.text, at = was.at, delivery = if (ok) Delivery.SENT else Delivery.FAILED))
             }
-            conversation(was.thread)?.let(phone.out::conversationChanged)
+            (stored?.conversation?.toLongOrNull() ?: was.thread)?.let(::conversation)?.let(phone.out::conversationChanged)
             Log.i(PhoneSources.TAG, "texts: ${if (ok) "sent" else "not sent"}${if (stored != null) ", filed" else ""}")
         }
     }

@@ -21,6 +21,7 @@ package dev.opengarden.app
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
+import android.media.MediaScannerConnection
 import android.os.Build
 import dev.opengarden.core.Clipboard
 import dev.opengarden.core.ClipboardSync
@@ -151,11 +152,17 @@ class GardenHost(private val context: Context) {
         member.add(services)
         pages.changes = services.changes
         pages.start()
-        // The phone stays awake, and its Wi-Fi quick, while it is sending; never otherwise.
         services.pages.listen(object : PageListener {
+            /** Copies from other devices already shown to the phone's index. */
+            private val indexed = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
             override fun transfersChanged(transfers: List<Transfer>) {
-                pages.locks.holdWhile(transfers.any { it.outgoing && it.state == Transfer.State.RUNNING })
+                // The phone stays awake, and its Wi-Fi quick, while a copy runs; never otherwise.
+                pages.locks.holdWhile(transfers.any { it.state == Transfer.State.RUNNING })
                 shareCopies.settled(transfers)
+                // A file fetched into Download is there, but Files and the gallery only see it once it's indexed.
+                transfers.filter { !it.outgoing && it.state == Transfer.State.DONE && it.local != null && indexed.add(it.id) }
+                    .forEach { MediaScannerConnection.scanFile(context, arrayOf(it.local!!.path), null, null) }
             }
         })
     }

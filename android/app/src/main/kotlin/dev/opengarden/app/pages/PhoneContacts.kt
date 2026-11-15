@@ -96,17 +96,24 @@ class PhoneContacts(private val phone: PhoneSources) : ContactsSource {
         return Listing(now, ids, names).also { kept = words to it }
     }
 
-    /** The contacts whose name, number or address matches, as the phone's own search finds them. */
+    /**
+     * The contacts whose name matches as the phone's own search finds them (by the start of any
+     * word), or whose number or address holds what was typed anywhere in it.
+     */
     private fun matching(words: String): Set<Long> {
         val found = HashSet<Long>()
-        fun from(uri: Uri, column: String) {
-            resolver.query(Uri.withAppendedPath(uri, Uri.encode(words)), arrayOf(column), null, null, null)?.use { c ->
-                while (c.moveToNext()) found += c.getLong(0)
-            }
+        fun take(c: android.database.Cursor?) = c?.use { while (it.moveToNext()) found += it.getLong(0) }
+        take(resolver.query(Uri.withAppendedPath(ContactsContract.Contacts.CONTENT_FILTER_URI, Uri.encode(words)), arrayOf(ContactsContract.Contacts._ID), null, null, null))
+        val digits = words.filter { it.isDigit() }
+        val like = "%" + words.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+        val (selection, args) = if (digits.length >= 3 && digits.length >= words.count { !it.isWhitespace() } - 2) {
+            // A number, however it is written: "555 123", "+1555123".
+            "${ContactsContract.Data.MIMETYPE} = ? AND (${Phone.NORMALIZED_NUMBER} LIKE ? OR replace(replace(replace(${Phone.NUMBER}, ' ', ''), '-', ''), '(', '') LIKE ?)" to
+                arrayOf(Phone.CONTENT_ITEM_TYPE, "%$digits%", "%$digits%")
+        } else {
+            "${ContactsContract.Data.MIMETYPE} = ? AND ${Email.ADDRESS} LIKE ? ESCAPE '\\'" to arrayOf(Email.CONTENT_ITEM_TYPE, like)
         }
-        from(ContactsContract.Contacts.CONTENT_FILTER_URI, ContactsContract.Contacts._ID)
-        if (words.any { it.isDigit() }) from(Phone.CONTENT_FILTER_URI, Phone.CONTACT_ID)
-        if (words.length >= 2) from(Email.CONTENT_FILTER_URI, Email.CONTACT_ID)
+        take(resolver.query(ContactsContract.Data.CONTENT_URI, arrayOf(ContactsContract.Data.CONTACT_ID), selection, args, null))
         return found
     }
 

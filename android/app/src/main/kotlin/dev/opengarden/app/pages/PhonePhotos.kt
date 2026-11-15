@@ -227,9 +227,13 @@ class PhonePhotos(private val phone: PhoneSources) : PhotosSource {
                     phone.worker.postDelayed(tell, 2_000)
                 }
             }.also {
-                resolver.registerContentObserver(MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL), true, it)
-                resolver.registerContentObserver(MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL), true, it)
+                // MediaStore tells of a change under the volume's own name ("external_primary") as well as "external".
+                for (volume in listOf(MediaStore.VOLUME_EXTERNAL, MediaStore.VOLUME_EXTERNAL_PRIMARY)) {
+                    resolver.registerContentObserver(MediaStore.Images.Media.getContentUri(volume), true, it)
+                    resolver.registerContentObserver(MediaStore.Video.Media.getContentUri(volume), true, it)
+                }
             }
+            android.util.Log.i(PhoneSources.TAG, "photos: listening for changes")
         }
     }
 

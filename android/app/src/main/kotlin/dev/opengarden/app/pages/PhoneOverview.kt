@@ -121,7 +121,7 @@ class PhoneOverview(private val phone: PhoneSources) : OverviewSource {
         val scale = sticky.getIntExtra(BatteryManager.EXTRA_SCALE, 100)
         val status = sticky.getIntExtra(BatteryManager.EXTRA_STATUS, BatteryManager.BATTERY_STATUS_UNKNOWN)
         val plugged = sticky.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0
-        val charging = status == BatteryManager.BATTERY_STATUS_CHARGING || (plugged && status == BatteryManager.BATTERY_STATUS_FULL)
+        val charging = plugged && (status == BatteryManager.BATTERY_STATUS_CHARGING || status == BatteryManager.BATTERY_STATUS_FULL)
         return (if (level >= 0 && scale > 0) level * 100 / scale else null) to charging
     }
 

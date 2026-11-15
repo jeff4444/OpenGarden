@@ -18,6 +18,7 @@
 
 package dev.opengarden.app.pages
 
+import android.app.AppOpsManager
 import android.content.Context
 import android.content.pm.PackageInstaller
 import android.content.pm.PackageManager
@@ -162,6 +163,13 @@ class PhoneSources(internal val context: Context) {
     fun start() {
         overview.listen()
         recheck()
+        // A permission allowed or taken back in Settings changes its app op: Android tells an app
+        // of its own, so the catalogue follows without OpenGarden being opened.
+        val ops = context.getSystemService(AppOpsManager::class.java)
+        for (op in WATCHED_OPS) {
+            runCatching { ops.startWatchingMode(op, context.packageName) { _, _ -> recheck() } }
+                .onFailure { Log.w(TAG, "can't watch ${op.substringAfter(':')}: ${it.javaClass.simpleName}") }
+        }
         Handler(Looper.getMainLooper()).post {
             ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {
                 override fun onStart(owner: LifecycleOwner) = recheck()
@@ -178,6 +186,15 @@ class PhoneSources(internal val context: Context) {
 
     companion object {
         internal const val TAG = "OpenGarden"
+
+        /** The app ops behind the sources' permissions. */
+        private val WATCHED_OPS = listOf(
+            AppOpsManager.OPSTR_READ_SMS,
+            AppOpsManager.OPSTR_READ_CONTACTS,
+            "android:read_media_images",
+            "android:read_media_video",
+            "android:manage_external_storage",
+        )
     }
 }
 
