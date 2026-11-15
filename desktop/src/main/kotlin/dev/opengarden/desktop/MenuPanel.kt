@@ -75,10 +75,8 @@ fun MenuPanel(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Box(Modifier.size(26.dp).clip(RoundedCornerShape(8.dp)).background(look.colors.accent), contentAlignment = Alignment.Center) {
-                    Icon(Icons.Mark, look.colors.onAccent, 16.dp)
-                }
+            Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Icon(Icons.Mark, look.colors.accent, 28.dp)
                 Say("OpenGarden", look.type.itemStrong)
             }
             if (state.inGarden == true) {

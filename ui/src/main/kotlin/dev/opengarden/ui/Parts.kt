@@ -329,8 +329,7 @@ fun Chip(text: String) {
  */
 @Composable
 fun QrPicture(qr: Qr, modifier: Modifier = Modifier, box: Dp = 208.dp, code: Dp = 176.dp) {
-    val accent = look.colors.accent
-    val onAccent = look.colors.onAccent
+    val markTint = Palette.Light.accent
     val white = Color.White
     val dark = Color(0xFF111113)
     val markPainter = rememberVectorPainter(Icons.Mark)
@@ -347,14 +346,11 @@ fun QrPicture(qr: Qr, modifier: Modifier = Modifier, box: Dp = 208.dp, code: Dp 
             val mark = module * Qr.markModules(qr.size)
             val corner = (size.width - mark) / 2
             drawRoundRect(white, Offset(corner, corner), Size(mark, mark), CornerRadius(mark * 0.22f))
-            val inset = module * 0.9f
-            val badge = mark - 2 * inset
-            drawRoundRect(accent, Offset(corner + inset, corner + inset), Size(badge, badge), CornerRadius(mark * 0.18f))
-            val glyph = badge * 0.8f
+            val glyph = mark - 1.6f * module
             val glyphOffset = (size.width - glyph) / 2
             translate(glyphOffset, glyphOffset) {
                 with(markPainter) {
-                    draw(Size(glyph, glyph), colorFilter = ColorFilter.tint(onAccent))
+                    draw(Size(glyph, glyph), colorFilter = ColorFilter.tint(markTint))
                 }
             }
         }

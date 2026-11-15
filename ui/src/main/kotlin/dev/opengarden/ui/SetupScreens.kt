@@ -328,10 +328,8 @@ fun ClipboardSetupScreen(
                         Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(look.colors.card).border(1.dp, look.colors.hairline, RoundedCornerShape(24.dp)).padding(horizontal = 16.dp, vertical = 14.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Box(Modifier.size(20.dp).clip(RoundedCornerShape(6.dp)).background(look.colors.accent), contentAlignment = Alignment.Center) {
-                                Icon(Icons.Mark, look.colors.onAccent, 13.dp)
-                            }
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Icon(Icons.Mark, look.colors.accent, 20.dp)
                             Say("OpenGarden · now", look.type.tiny, color = look.colors.quiet)
                         }
                         Say("Type the six digits from the pairing screen", look.type.noteStrong)

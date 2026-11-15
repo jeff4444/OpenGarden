@@ -79,10 +79,8 @@ private val desktop @Composable get() = LocalDesktop.current
 /** OpenGarden's mark and name, as they sit at the top of a window. */
 @Composable
 private fun Brand() {
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        Box(Modifier.size(28.dp).clip(RoundedCornerShape(9.dp)).background(look.colors.accent), contentAlignment = Alignment.Center) {
-            Icon(Icons.Mark, look.colors.onAccent, 18.dp)
-        }
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Icon(Icons.Mark, look.colors.accent, 28.dp)
         Say("OpenGarden", look.type.itemStrong)
     }
 }

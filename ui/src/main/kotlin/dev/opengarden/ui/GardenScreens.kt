@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
@@ -59,9 +60,7 @@ fun WelcomeScreen(onStart: () -> Unit, onJoin: () -> Unit) {
             Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(start = 28.dp, end = 28.dp, top = 64.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(28.dp),
         ) {
-            Box(Modifier.size(72.dp).clip(RoundedCornerShape(22.dp)).background(look.colors.accent), contentAlignment = Alignment.Center) {
-                Icon(Icons.Mark, look.colors.onAccent, 44.dp)
-            }
+            Icon(Icons.Mark, look.colors.accent, 68.dp, Modifier.offset(x = (-8).dp))
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Say("All your devices, one garden.", look.type.hero, Modifier.semantics { heading() })
                 Say("Your phones, computers and earbuds, working together. No account.", look.type.lead, color = look.colors.quiet)
@@ -104,10 +103,8 @@ fun GardenScreen(view: GardenView, onSettings: () -> Unit, onDevice: (String) ->
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
             Column(Modifier.padding(start = 20.dp, end = 20.dp, top = 16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Box(Modifier.size(32.dp).clip(RoundedCornerShape(10.dp)).background(look.colors.accent), contentAlignment = Alignment.Center) {
-                            Icon(Icons.Mark, look.colors.onAccent, 20.dp)
-                        }
+                    Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Icon(Icons.Mark, look.colors.accent, 30.dp)
                         Say("OpenGarden", look.type.brand)
                     }
                     RoundButton(Icons.Settings, "Settings", onSettings)
