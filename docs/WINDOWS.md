@@ -67,9 +67,18 @@ five sets.
   record), once it has connected to them with this version, and the PC tells their broadcasts from
   anyone else's with it. Until it has the key, the closest AirPods (within a metre or two) are
   taken to be them.
-- *Taking and letting go*: the Bluetooth audio driver's own one-shot connect and disconnect (what
-  the Connect button in Sound settings does), then making them the sound output if Windows
-  doesn't by itself.
+- *Taking*: first a Bluetooth link to them (an uncached service query makes Windows open one). The
+  AirPods drop the device that had them about half a second later, and the link counts as a
+  source, so a Mac's Smart Routing leaves them alone; a query every 2 s keeps Windows from closing
+  it. Then the Bluetooth audio driver's own one-shot connect (what the Connect button in Sound
+  settings does). Windows ignores that until about 10 s after a fresh link, so the one-shots start
+  8 s after it, every 1.5 s. A take from a busy device takes 11 to 13 s, with no sound anywhere
+  meanwhile; the core allows a PC 15 s. Without the link first, the one-shot does nothing while
+  another device holds them. Each take's stages and timings go into `handoff.log`.
+- *Letting go*: the driver's one-shot disconnect. While stereo audio is streaming, Windows accepts
+  it but keeps the stereo connection (only the hands-free one goes), so a person sending them away
+  mid-song doesn't work yet. Hand-off doesn't need it: the AirPods drop the PC themselves when
+  another device takes them.
 - *What plays*: an app's sound session that isn't system sounds and isn't silent. Pausing is the
   system media controls, the ones the media keys drive.
 - *Beacons*: Windows doesn't let an app broadcast a bare service UUID, so the PC advertises a
@@ -112,7 +121,11 @@ On 14 Nov 2026, on an ASUS Zephyrus G14 with Windows 11 (build 26200):
   arriving marked sensitive, and an image from a member the PC isn't linked to (passed on by
   another).
 - Every screen drawn (`gradlew :windows:snapshots`), in light and dark.
+- Hand-off, with AirPods Pro in someone's ears, the PC in a real garden with two Pixels and Macs:
+  music playing on a Pixel, play pressed on the PC, and OpenGarden on the PC took them in 12.4 s
+  (link 1.0 s) and kept them. Streaming from the PC held for minutes in four runs. (Earlier the
+  same day, while test builds on the other devices were being changed, the PC lost them 4 to 5 s
+  into streaming three times; it hasn't happened since.)
 
-Not yet checked, because it needs a person or a device that wasn't there: a real phone scanning
-the PC's code; a Mac and the PC in one garden; hand-off with AirPods in someone's ears; the panel
-from the notification area by hand; Windows 10.
+Not yet checked, because it needs a person or a device that wasn't there: hand-off from the PC
+back to a phone or a Mac; the panel from the notification area by hand; Windows 10.
