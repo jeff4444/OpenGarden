@@ -224,6 +224,12 @@ class DevicePagesTest {
         // An operation a device doesn't know is answered not-offered.
         val unknown = (mac.pages as Client).ask(phone.id, "files.teleport").failure()
         assertEquals(ServiceError.Code.NOT_OFFERED, unknown.code)
+
+        // One that takes too long to answer is BUSY, in words.
+        storage.listDelayMs = 2_000
+        val slow = (mac.pages as Client).ask(phone.id, "files.list", Wire.header("path" to storage.download.path), timeoutMs = 300).failure()
+        assertEquals(ServiceError.Code.BUSY, slow.code)
+        assertEquals("Pixel 10 Pro didn't answer. Try again in a moment.", slow.words)
     }
 
     @Test
@@ -348,10 +354,16 @@ class DevicePagesTest {
         val bytes = Random(3).nextBytes(700_000)
         File(storage.documents, "lease.pdf").writeBytes(bytes)
         val entry = mac.pages.list(phone.id, storage.documents.path).await().items.single()
+        // Both ends hear when a file is on its way, to keep the device awake for that long only.
+        val macBusy = CopyOnWriteArrayList<Boolean>()
+        val phoneBusy = CopyOnWriteArrayList<Boolean>()
+        mac.services.onTransferring = { macBusy += it }
+        phone.services.onTransferring = { phoneBusy += it }
         val copy = mac.pages.open(phone.id, entry).await()
         assertContentEquals(bytes, copy.readBytes())
         assertEquals("lease.pdf", copy.name)
         assertTrue(copy.path.startsWith(File(mac.home, "pages/opened").path))
+        eventually("both heard it start and end") { macBusy == listOf(true, false) && phoneBusy == listOf(true, false) }
 
         val picture = File(mac.home, "look.jpg").apply { writeBytes(Random(4).nextBytes(300_000)) }
         val sent = mac.pages.send(phone.id, "t1", text = "Look", attachments = listOf(picture)).await()
@@ -404,18 +416,27 @@ class DevicePagesTest {
         val phone = phone()
         val proxy = join(phone, mac, proxied = true)!!
         val storage = files(phone)
-        storage.slowWriteMs = 12
-        val big = File(mac.home, "holiday.mov").apply { writeBytes(Random(2).nextBytes(5 * 1024 * 1024)) }
+        storage.slowWriteMs = 60
+        val big = File(mac.home, "holiday.mov").apply { writeBytes(Random(2).nextBytes(8 * 1024 * 1024)) }
         val started = mac.pages.transfers.send(phone.id, listOf(big)).single()
         assertTrue(started.outgoing)
-        eventually("a quarter is there") { transfer(mac, started.id).done > big.length() / 4 }
+        eventually("a quarter is written on the phone") { storage.bytesWritten.get() > big.length() / 4 }
         proxy.cut()
         eventually("it waits for the phone") { transfer(mac, started.id).state == Transfer.State.WAITING_FOR_DEVICE }
+        assertTrue(storage.bytesWritten.get() < big.length())
+        storage.slowWriteMs = 0
         phone.reach(mac, proxy.port)
         eventually("it is done", seconds = 30) { transfer(mac, started.id).state == Transfer.State.DONE }
         assertContentEquals(big.readBytes(), File(storage.download, "holiday.mov").readBytes())
         // Every byte was written on the phone once: it carried on, it didn't start again.
         assertEquals(big.length(), storage.bytesWritten.get())
+
+        // Had the link gone between the phone putting it in place and the Mac hearing so, asking
+        // again is answered at once, with nothing sent twice and no "holiday (2).mov".
+        val again = (mac.pages as Client).push(phone.id, big, Wire.header("transfer" to started.id, "name" to big.name, "size" to big.length()), restart = false) {}
+        assertEquals("holiday.mov", again.name)
+        assertEquals(big.length(), storage.bytesWritten.get())
+        assertEquals(listOf("holiday.mov"), storage.committed.toList())
     }
 
     @Test
@@ -534,6 +555,25 @@ class DevicePagesTest {
     // ---- Sharing the link ---------------------------------------------------------------------
 
     @Test
+    fun `a big copy goes quickly on a quick link`() {
+        val mac = mac()
+        val phone = phone()
+        join(phone, mac)
+        val storage = files(phone)
+        val size = 128L * 1024 * 1024
+        File(storage.download, "big.bin").outputStream().use { out -> val block = Random(9).nextBytes(1024 * 1024); repeat((size / block.size).toInt()) { out.write(block) } }
+        val entry = mac.pages.list(phone.id, storage.download.path).await().items.single()
+        val started = System.nanoTime()
+        val t = mac.pages.transfers.fetch(phone.id, Remote.FileAt(entry.path), entry.name, entry.size)
+        eventually("it is done", seconds = 60) { transfer(mac, t.id).state == Transfer.State.DONE }
+        val seconds = (System.nanoTime() - started) / 1e9
+        println("128 MB on loopback in %.2f s: %.0f MB/s".format(seconds, size / 1e6 / seconds))
+        assertEquals(size, transfer(mac, t.id).local!!.length())
+        // The plan's target is 1 GB in under a minute on Wi-Fi, about 17 MB/s; loopback is far quicker.
+        assertTrue(size / 1e6 / seconds > 17, "only ${size / 1e6 / seconds} MB/s")
+    }
+
+    @Test
     fun `the clipboard and hand-off stay quick while a big transfer runs`() {
         val mac = mac()
         val phone = phone()
@@ -557,6 +597,7 @@ class DevicePagesTest {
         }
         eventually("every small frame arrived") { latencies.size == 20 }
         assertTrue(transfer(mac, started.id).state == Transfer.State.RUNNING, "the transfer was still going")
+        println("Small frames during a 20 MB/s transfer: median ${latencies.sorted()[latencies.size / 2]} ms, most ${latencies.max()} ms")
         assertTrue(latencies.max() < 600, "small frames waited up to ${latencies.max()} ms")
     }
 }

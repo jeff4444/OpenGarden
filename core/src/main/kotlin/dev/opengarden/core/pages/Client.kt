@@ -108,7 +108,6 @@ internal class Client(
     private val pending = ConcurrentHashMap<Long, Pending>()
 
     init {
-        timer.scheduleWithFixedDelay({ runCatching { expire() } }, 500, 500, TimeUnit.MILLISECONDS)
         opened.deleteRecursively()
         opened.mkdirs()
     }
@@ -126,8 +125,11 @@ internal class Client(
             pending.remove(id)
             return failed(away(device))
         }
+        // Nothing ticks while nothing is asked: each ask has a timer of its own, until it is answered.
+        val timeout = if (timeoutMs > 0) timer.schedule({ runCatching { expire(id) } }, timeoutMs, TimeUnit.MILLISECONDS) else null
         // A page that stops waiting (it scrolled away) stops the work there too.
         waiting.future.whenComplete { _, error ->
+            timeout?.cancel(false)
             if (error is CancellationException && pending.remove(id) != null) link.send(device, Wire.CANCEL, Wire.header("id" to id))
         }
         return waiting.future
@@ -187,13 +189,18 @@ internal class Client(
         }
     }
 
-    private fun expire() {
-        val now = System.currentTimeMillis()
-        for ((id, waiting) in pending.entries.toList()) {
-            if (now < waiting.deadline || pending.remove(id) == null) continue
-            link.send(waiting.device, Wire.CANCEL, Wire.header("id" to id))
-            waiting.future.completeExceptionally(ServiceError(ServiceError.Code.BUSY, "${link.name(waiting.device)} didn't answer. Try again in a moment."))
+    /** An ask's time is up, unless a long answer is still coming in (then it waits as long again). */
+    private fun expire(id: Long) {
+        val waiting = pending[id] ?: return
+        val left = waiting.deadline - System.currentTimeMillis()
+        if (left > 0) {
+            val again = timer.schedule({ runCatching { expire(id) } }, left, TimeUnit.MILLISECONDS)
+            waiting.future.whenComplete { _, _ -> again.cancel(false) }
+            return
         }
+        if (pending.remove(id) == null) return
+        link.send(waiting.device, Wire.CANCEL, Wire.header("id" to id))
+        waiting.future.completeExceptionally(ServiceError(ServiceError.Code.BUSY, "${link.name(waiting.device)} didn't answer. Try again in a moment."))
     }
 
     /** Asks, then reads the answer as [serializer] says. */
@@ -640,11 +647,13 @@ internal class Client(
             val args = JsonObject(header + mapOf("s" to JsonPrimitive(s), "restart" to JsonPrimitive(restart)))
             val asked = ask(device, "stream.write", args, timeoutMs = 0)
             waiting = asked
-            asked.whenComplete { _, error -> if (error != null) out.halt(Stopped.Why.CANCELLED) }
+            // An answer before any window: refused, or (after a dropped link) it was there already.
+            asked.whenComplete { _, _ -> out.halt(Stopped.Why.CANCELLED) }
             val from = try {
                 out.awaitStart(ASK_MS)
             } catch (e: Stopped) {
                 if (asked.isCompletedExceptionally) throw plain(runCatching { asked.join() }.exceptionOrNull() ?: e, device)
+                if (asked.isDone) return Wire.json.decodeFromString(FileEntry.serializer(), asked.join().content.toString(Charsets.UTF_8))
                 asked.cancel(true)
                 throw e
             }

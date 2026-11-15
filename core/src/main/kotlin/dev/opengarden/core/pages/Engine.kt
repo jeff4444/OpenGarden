@@ -152,7 +152,7 @@ internal class Engine(
             // What was running when the app closed carries on when its device is here.
             jobs[job.id] = if (job.state == Transfer.State.RUNNING) job.copy(state = Transfer.State.QUEUED) else job
         }
-        timer.scheduleWithFixedDelay({ runCatching { schedule() } }, 5, 5, TimeUnit.SECONDS)
+        timer.scheduleWithFixedDelay({ runCatching { schedule() } }, 30, 30, TimeUnit.SECONDS)
     }
 
     // ---- Transfers ----------------------------------------------------------------------------

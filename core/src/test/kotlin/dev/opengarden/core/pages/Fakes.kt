@@ -38,8 +38,11 @@ class FakeFiles(val root: File) : FilesSource {
     override fun abilities() = setOf(Abilities.WRITE)
     override fun roots() = listOf(Root(download.path, "Download"), Root(documents.path, "Documents"))
 
+    @Volatile var listDelayMs = 0L
+
     override fun list(path: String, sort: Sort, cursor: String?, limit: Int): Page<FileEntry> {
         failNext?.let { failNext = null; throw it }
+        if (listDelayMs > 0) Thread.sleep(listDelayMs)
         val all = File(path).listFiles().orEmpty().sortedWith(compareBy({ !it.isDirectory }, { it.name })).map(::entry)
         val from = cursor?.toInt() ?: 0
         val to = minOf(all.size, from + limit)

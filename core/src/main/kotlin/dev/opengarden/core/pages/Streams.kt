@@ -72,8 +72,20 @@ internal interface StreamEnd {
 internal class StreamTable {
     private val ends = ConcurrentHashMap<Pair<String, Long>, StreamEnd>()
 
-    fun add(s: Long, end: StreamEnd) { ends[end.peer to s] = end }
-    fun remove(s: Long, end: StreamEnd) { ends.remove(end.peer to s, end) }
+    /** Hears true when the first stream starts and false when the last one ends. */
+    @Volatile var busy: (Boolean) -> Unit = {}
+    private var wasBusy = false
+
+    fun add(s: Long, end: StreamEnd) {
+        ends[end.peer to s] = end
+        told()
+    }
+
+    fun remove(s: Long, end: StreamEnd) {
+        ends.remove(end.peer to s, end)
+        told()
+    }
+
     fun of(peer: String, s: Long): StreamEnd? = ends[peer to s]
 
     /** The link to [peer] went: every stream with it hears so. */
@@ -82,6 +94,16 @@ internal class StreamTable {
             ends.remove(key, end)
             runCatching { end.gone() }
         }
+        told()
+    }
+
+    // Under the lock, so true and false are never heard out of order.
+    @Synchronized
+    private fun told() {
+        val now = ends.isNotEmpty()
+        if (now == wasBusy) return
+        wasBusy = now
+        runCatching { busy(now) }
     }
 
     fun all(): List<StreamEnd> = ends.values.toList()
@@ -240,23 +262,54 @@ internal class Inflow(
 
     private val queue = ConcurrentLinkedQueue<Item>()
     private val draining = AtomicBoolean(false)
-    private val queued = AtomicInteger(0)
     @Volatile private var expected = at
     @Volatile var written = at
         private set
     @Volatile private var finished = false
-    private var sinceWindow = 0
+
+    // The window: pieces the sender may send in all, pieces that came, pieces written. The stream
+    // starts with the whole window; then this end keeps about [AHEAD_MS] of pieces on the link,
+    // at the rate it is taking them in, never fewer than [FEWEST] nor more than the window. A
+    // small frame on another channel (the clipboard, hand-off) waits behind no more than that.
+    private val granted = AtomicInteger(Wire.WINDOW_PIECES)
+    private val arrived = AtomicInteger(0)
+    private var done = 0
+    private var rate = 0.0
+    private var sampledAt = System.nanoTime()
+    private var sampledBytes = at
 
     override fun piece(at: Long, frame: Wire.Frame) {
         if (finished) return
         // A piece out of place, past what was promised, or more than the window allows: not to be trusted.
-        if (at != expected || at + frame.length > most || queued.incrementAndGet() > Wire.WINDOW_PIECES * 2) {
+        if (at != expected || at + frame.length > most || arrived.incrementAndGet() > granted.get()) {
             halt(Stopped.Why.CANCELLED)
             link.send(peer, Wire.CANCEL, Wire.header("s" to s))
             return
         }
         expected = at + frame.length
         offer(Bytes(at, frame))
+    }
+
+    /** After each piece written: more window, if fewer than the link should carry are on their way. */
+    private fun grant() {
+        done++
+        val now = System.nanoTime()
+        if (now - sampledAt > SAMPLE_NS) {
+            val instant = (written - sampledBytes) * 1e9 / (now - sampledAt)
+            rate = if (rate == 0.0) instant else rate * 0.7 + instant * 0.3
+            sampledAt = now
+            sampledBytes = written
+        }
+        val ahead = if (rate == 0.0) Wire.WINDOW_PIECES else (rate * AHEAD_MS / 1000 / Wire.PIECE_SIZE).toInt().coerceIn(FEWEST, Wire.WINDOW_PIECES)
+        val onTheWay = granted.get() - arrived.get()
+        // Never more than the window in all, on the link and waiting here to be written together,
+        // so a slow disk holds the sender back rather than filling memory.
+        val more = minOf(ahead - onTheWay, Wire.WINDOW_PIECES - (granted.get() - done))
+        // A few at a time, unless the sender has nothing left to send.
+        if (more >= 2 || (more > 0 && onTheWay == 0)) {
+            granted.addAndGet(more)
+            link.send(peer, Wire.WINDOW, Wire.header("s" to s, "n" to more))
+        }
     }
 
     override fun end(size: Long, sha: String) = offer(Finish(size, sha))
@@ -288,7 +341,6 @@ internal class Inflow(
             if (finished) continue
             when (item) {
                 is Bytes -> {
-                    queued.decrementAndGet()
                     try {
                         item.frame.write(out)
                         item.frame.update(digest)
@@ -300,10 +352,7 @@ internal class Inflow(
                     }
                     written = item.at + item.frame.length
                     listener.progress(written)
-                    if (++sinceWindow >= GRANT) {
-                        link.send(peer, Wire.WINDOW, Wire.header("s" to s, "n" to sinceWindow))
-                        sinceWindow = 0
-                    }
+                    grant()
                 }
                 is Finish -> {
                     finished = true
@@ -321,7 +370,10 @@ internal class Inflow(
     }
 
     companion object {
-        /** Window is given back this many pieces at a time. */
-        private const val GRANT = 4
+        /** How much of the link a stream keeps busy ahead of what is written: this long, at its rate. */
+        const val AHEAD_MS = 100L
+        /** Never fewer pieces on their way than this, so a quick link isn't held back by its own round trips. */
+        const val FEWEST = 4
+        private const val SAMPLE_NS = 200_000_000L
     }
 }

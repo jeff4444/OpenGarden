@@ -55,7 +55,14 @@ class DeviceServices(
     /** Where [Transfers.fetch] puts what it fetches when it isn't told where. A phone sets its own. */
     @Volatile var downloads: File = File(System.getProperty("user.home") ?: ".", "Downloads")
 
-    private val timer = Executors.newSingleThreadScheduledExecutor { Thread(it, "pages-timer").apply { isDaemon = true } }
+    /**
+     * Hears true when a file starts on its way into or out of this device (a copy, an open, a
+     * device fetching from here) and false when the last one ends: a phone holds a wake lock and a
+     * Wi-Fi lock for that long, a Mac a power assertion, a PC its execution state. Any thread.
+     */
+    @Volatile var onTransferring: (Boolean) -> Unit = {}
+
+    private val timer = java.util.concurrent.ScheduledThreadPoolExecutor(1) { Thread(it, "pages-timer").apply { isDaemon = true } }.apply { removeOnCancelPolicy = true }
     private val writers = Executors.newCachedThreadPool { Thread(it, "pages-write").apply { isDaemon = true } }
     private val link = Link(member)
     private val streams = StreamTable()
@@ -69,10 +76,11 @@ class DeviceServices(
         folder.mkdirs()
         client.engine = engine
         server.relays = engine
+        streams.busy = { onTransferring(it) }
         // A device this one takes out of the garden isn't told to features as a change of the
         // list, so the list is looked at now and then as well.
         timer.scheduleWithFixedDelay({ runCatching { sweep() } }, 2, SWEEP_EVERY_S, TimeUnit.SECONDS)
-        timer.scheduleWithFixedDelay({ runCatching { reconcile() } }, 1, 1, TimeUnit.SECONDS)
+        timer.scheduleWithFixedDelay({ runCatching { reconcile() } }, RECONCILE_EVERY_S, RECONCILE_EVERY_S, TimeUnit.SECONDS)
     }
 
     private val differs = HashMap<String, Int>()
@@ -235,6 +243,7 @@ class DeviceServices(
 
     companion object {
         const val CHANNEL = 16
-        private const val SWEEP_EVERY_S = 15L
+        private const val SWEEP_EVERY_S = 60L
+        private const val RECONCILE_EVERY_S = 3L
     }
 }

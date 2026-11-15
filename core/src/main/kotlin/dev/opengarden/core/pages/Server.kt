@@ -82,10 +82,13 @@ internal class Server(
     }
     private val held = ConcurrentHashMap<Pair<String, String>, Held>()
 
+    /** Files received and put in place in the last hour, by sender and transfer, in case the sender didn't hear. */
+    private val placed = ConcurrentHashMap<Pair<String, String>, Pair<FileEntry, Long>>()
+
     private val spool = File(folder, "spool").apply { deleteRecursively(); mkdirs() }
 
     init {
-        timer.scheduleWithFixedDelay({ runCatching { forgetIdle() } }, 1, 1, TimeUnit.MINUTES)
+        timer.scheduleWithFixedDelay({ runCatching { forgetIdle() } }, 5, 5, TimeUnit.MINUTES)
     }
 
     // ---- The catalogue and the overview -------------------------------------------------------
@@ -446,10 +449,20 @@ internal class Server(
         val transfer = call.need("transfer")
         val size = call.long("size")?.takeIf { it >= 0 } ?: throw ServiceError(ServiceError.Code.NOT_FOUND, "Something was missing from the request.")
         val key = call.from to transfer
+        // The last go may still be writing what reached it before the link dropped (or even
+        // finish it): this one goes on from where that one really ended.
+        held[key]?.flow?.let { old ->
+            old.halt(Stopped.Why.PAUSED)
+            if (!old.awaitOver(Client.ASK_MS)) throw ServiceError(ServiceError.Code.BUSY, "${link.selfName} is still writing the last part. Try again in a moment.")
+        }
+        // Put in place already, but the link dropped before the sender heard: it hears now.
+        if (!call.bool("restart")) placed[key]?.let { (entry, _) ->
+            content(call.from, call.id, Wire.json.encodeToString(FileEntry.serializer(), entry).toByteArray(Charsets.UTF_8), bin = false)
+            return
+        }
         var h = held[key]
         if (h != null && (call.bool("restart") || h.size != size)) {
             held.remove(key, h)
-            h.flow?.halt(Stopped.Why.CANCELLED)
             runCatching { h.incoming.abort() }
             h = null
         }
@@ -458,12 +471,6 @@ internal class Server(
             held[key] = h
         }
         val holding = h
-        // The last go may still be writing what reached it before the link dropped: this one
-        // carries on from where that one really ended.
-        holding.flow?.let { old ->
-            old.halt(Stopped.Why.PAUSED)
-            if (!old.awaitOver(Client.ASK_MS)) throw ServiceError(ServiceError.Code.BUSY, "${link.selfName} is still writing the last part. Try again in a moment.")
-        }
         val flow = Inflow(link, call.from, s, holding.incoming.stream, holding.digest, holding.written, size, writers, object : Inflow.Listener {
             override fun progress(written: Long) {
                 holding.written = written
@@ -490,6 +497,7 @@ internal class Server(
                     error(call.from, call.id, ServiceError(ServiceError.Code.FAILED, "It couldn't be saved on ${link.selfName}."))
                     return
                 }
+                placed[key] = entry to System.currentTimeMillis()
                 content(call.from, call.id, Wire.json.encodeToString(FileEntry.serializer(), entry).toByteArray(Charsets.UTF_8), bin = false)
             }
 
@@ -546,6 +554,7 @@ internal class Server(
             val active = h.flow?.let { flow -> streams.of(flow.peer, flow.s) === flow } == true
             if (!active && now - h.idleSince > HOLD_MS && held.remove(key, h)) runCatching { h.incoming.abort() }
         }
+        placed.entries.removeIf { now - it.value.second > HOLD_MS }
         for (file in spool.walkBottomUp()) if (file.isFile && now - file.lastModified() > HOLD_MS) file.delete()
     }
 
