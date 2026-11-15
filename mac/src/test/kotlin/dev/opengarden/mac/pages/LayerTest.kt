@@ -54,4 +54,24 @@ class LayerTest {
         repeat(5) { assertNull(layer.ask("hello")) }
         assertTrue(tries == 1, "tried once, then waits a while before trying again")
     }
+
+    @Test
+    fun startWithOneFileRunsThatFile() {
+        // A second one-file start once took the PC's layer for a troubles file, and the PC app
+        // came up with no layer at all.
+        val folder = kotlin.io.path.createTempDirectory("layer").toFile()
+        val script = File(folder, "layer.sh").apply {
+            writeText("#!/bin/sh\ntouch \"$0.ran\"\ncat >/dev/null\n")
+            setExecutable(true)
+        }
+        val native = assertNotNull(Native.start(script))
+        try {
+            val until = System.currentTimeMillis() + 5_000
+            while (!File(folder, "layer.sh.ran").exists() && System.currentTimeMillis() < until) Thread.sleep(50)
+            assertTrue(File(folder, "layer.sh.ran").exists(), "the file given is the one started")
+        } finally {
+            native.close()
+            folder.deleteRecursively()
+        }
+    }
 }

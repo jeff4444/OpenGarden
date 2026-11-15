@@ -59,7 +59,7 @@ object MacHost : Host {
      */
     override fun sources(native: Native?, platform: DesktopPlatform): Sources {
         // What the pages' layer says went wrong goes beside the pages' own log, for finding out why.
-        fun startOwn() = Native.start(File(platform.folder, "pages-native.log"))?.also { started -> Runtime.getRuntime().addShutdownHook(Thread { started.close() }) }
+        fun startOwn() = Native.startNoting(File(platform.folder, "pages-native.log"))?.also { started -> Runtime.getRuntime().addShutdownHook(Thread { started.close() }) }
         val own = startOwn() ?: native
         // For trying the pages out on made-up files and a made-up Messages database:
         // -Dopengarden.pages.home=<folder>. Never set in a build people use.

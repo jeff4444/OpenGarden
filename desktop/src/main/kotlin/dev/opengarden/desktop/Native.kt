@@ -133,7 +133,14 @@ class Native(binary: File, private val troubles: File? = null) : Closeable {
 
     companion object {
         /** Starts the native layer, from where the app's launcher or the build says it is. Null if it isn't there. */
-        fun start(troubles: File? = null): Native? = start(System.getProperty("opengarden.native")?.let(::File), troubles)
+        fun start(): Native? = start(System.getProperty("opengarden.native")?.let(::File))
+
+        /**
+         * The same, with what it says went wrong going to [troubles]. Its own name, not another
+         * `start`: `start(file)` is always the layer's binary, and a second one-file `start` would
+         * quietly take a binary's path for the troubles file (the PC app lost its layer that way).
+         */
+        fun startNoting(troubles: File): Native? = start(System.getProperty("opengarden.native")?.let(::File), troubles)
 
         /** Starts the native layer at [binary]. Null if it isn't there. [troubles] gets what it says went wrong. */
         fun start(binary: File?, troubles: File? = null): Native? {
