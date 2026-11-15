@@ -1,6 +1,7 @@
 package dev.opengarden.mac.pages
 
 import dev.opengarden.desktop.Native
+import kotlinx.serialization.json.put
 import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertNotNull
@@ -28,6 +29,18 @@ class LayerTest {
 
         assertNotNull(layer.ask("hello"), "a new layer answers")
         assertTrue(started == 1, "started once")
+    }
+
+    @Test
+    fun anArgumentCalledIdDoesNotLoseTheAnswer() {
+        // Photos once sent the photo's id as "id", the question's own number was lost, and every
+        // thumbnail went unanswered.
+        val native = Native(binary)
+        try {
+            assertNotNull(native.ask("hello") { put("id", "8F936AFD/L0/001") })
+        } finally {
+            native.close()
+        }
     }
 
     @Test

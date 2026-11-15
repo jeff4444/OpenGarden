@@ -49,8 +49,20 @@ interface Layer {
  * starts another with [start], at most every few seconds, and gives it what the last one had
  * been told: who listens for what, and what it was asked to watch.
  */
-class NativeLayer(private val start: () -> Native?, first: Native?) : Layer {
+class NativeLayer(private val start: () -> Native?, first: Native?, private val log: java.io.File? = null) : Layer {
     constructor(native: Native) : this({ null }, native)
+
+    /**
+     * Notes what went wrong, and what was asked about permissions, in [log]: the command and a
+     * one-word answer, never what was in it. For finding out why a page said it needs a permission.
+     */
+    private fun note(what: String) {
+        val file = log ?: return
+        runCatching {
+            if (file.length() > 256 * 1024) file.renameTo(java.io.File(file.path + ".old"))
+            file.appendText("${java.time.LocalTime.now().withNano(0)} $what\n")
+        }
+    }
 
     @Volatile private var native: Native? = first
     @Volatile private var startedAt = 0L
@@ -64,7 +76,9 @@ class NativeLayer(private val start: () -> Native?, first: Native?) : Layer {
             val now = System.currentTimeMillis()
             if (now - startedAt < RESTART_AFTER_MS) return null
             startedAt = now
-            val fresh = start() ?: return null
+            val fresh = start()
+            note(if (fresh == null) "layer stopped; couldn't start another" else "layer stopped; started another")
+            fresh ?: return null
             native?.close()
             native = fresh
             listeners.forEach { (event, heard) -> fresh.on(event, heard) }
@@ -76,7 +90,15 @@ class NativeLayer(private val start: () -> Native?, first: Native?) : Layer {
     }
 
     override fun ask(command: String, seconds: Long, with: JsonObjectBuilder.() -> Unit): JsonObject? {
-        val answer = current()?.ask(command, seconds, with)
+        val began = System.currentTimeMillis()
+        val layer = current()
+        val answer = layer?.ask(command, seconds, with)
+        when {
+            answer == null -> note("$command: no answer after ${System.currentTimeMillis() - began} ms" + if (layer == null) " (no layer)" else if (layer.stopped) " (stopped)" else "")
+            answer.error != null -> note("$command: ${answer.error}")
+            command.endsWith(".status") || command.endsWith(".ask") || command == "settings.open" ->
+                note("$command: " + answer.entries.filter { it.key != "re" && it.key != "ok" }.joinToString(" ") { "${it.key}=${it.value}" }.take(120))
+        }
         // A watch is asked once; a layer started again is asked again.
         if (answer != null && command.endsWith(".watch")) watches += command to with
         return answer

@@ -75,11 +75,17 @@ class MacPhotos(
         if (!watching) watching = layer.ask("photos.watch")?.bool("watching") == true
     }
 
-    /** What Photos says: whether the library may be read, and whether things may be added. */
+    @Volatile private var lastStatus: Pair<String, String>? = null
+
+    /**
+     * What Photos says: whether the library may be read, and whether things may be added. When
+     * the layer is too busy to say (making a large picture), what it said last: a page shouldn't
+     * flip to "needs a permission" because the answer was slow.
+     */
     private fun status(): Pair<String, String> {
-        val answer = layer.ask("photos.status", 3) ?: return "unknown" to "unknown"
+        val answer = layer.ask("photos.status", 10) ?: return lastStatus ?: ("unknown" to "unknown")
         val read = answer.str("read") ?: "unknown"
-        return (if (read == "limited") "allowed" else read) to (answer.str("add") ?: "unknown")
+        return ((if (read == "limited") "allowed" else read) to (answer.str("add") ?: "unknown")).also { lastStatus = it }
     }
 
     override fun readiness(): Pair<Readiness, String?> {
@@ -132,7 +138,7 @@ class MacPhotos(
     }
 
     override fun stat(id: String): Photo {
-        val photo = photo(call("photos.stat", 30) { put("id", id) }) ?: throw failed(pages.words.gone("photo"), ServiceError.Code.NOT_FOUND)
+        val photo = photo(call("photos.stat", 30) { put("item", id) }) ?: throw failed(pages.words.gone("photo"), ServiceError.Code.NOT_FOUND)
         return written[id]?.let { photo.copy(size = it.file.length()) } ?: photo
     }
 
@@ -140,15 +146,15 @@ class MacPhotos(
      * Whether the original is only in iCloud, so fetching it means Photos downloading it first
      * ("Getting it from iCloud on Jeff's MacBook Pro"). Null if Photos won't say.
      */
-    fun inCloud(id: String): Boolean? = runCatching { call("photos.stat", 30) { put("id", id) }.bool("inCloud") }.getOrNull()
+    fun inCloud(id: String): Boolean? = runCatching { call("photos.stat", 30) { put("item", id) }.bool("inCloud") }.getOrNull()
 
     override fun thumbnail(id: String, size: Int): ByteArray? = call("photos.picture", 30) {
-        put("id", id)
+        put("item", id)
         put("size", size)
     }.bytes("data")
 
     override fun preview(id: String, maxSide: Int): ByteArray = call("photos.picture", 90) {
-        put("id", id)
+        put("item", id)
         put("size", maxSide)
     }.bytes("data") ?: throw failed(pages.words.wrong())
 
@@ -203,7 +209,7 @@ class MacPhotos(
     private fun export(id: String): Original {
         // Long videos only in iCloud take minutes to come down.
         val answer = call("photos.original", 30 * 60) {
-            put("id", id)
+            put("item", id)
             put("folder", originals.absolutePath)
         }
         val file = answer.str("path")?.let(::File)?.takeIf { it.isFile } ?: throw failed(pages.words.gone("photo"), ServiceError.Code.NOT_FOUND)

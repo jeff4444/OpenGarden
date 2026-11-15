@@ -18,6 +18,9 @@
 
 package dev.opengarden.ui
 
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -248,7 +251,8 @@ internal fun PhotoViewer(model: DevicePageModel, nav: PageNavigation, compact: B
             failure(e, model.name)
         }
     }
-    Column(Modifier.fillMaxSize().background(look.colors.ink).semantics { contentDescription = "Photo viewer" }) {
+    // Dark to the very edges, its buttons clear of the phone's status bar and gesture bar.
+    Column(Modifier.fillMaxSize().background(look.colors.ink).windowInsetsPadding(WindowInsets.safeDrawing).semantics { contentDescription = "Photo viewer" }) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             RoundIcon(Icons.Close, "Close", { nav.viewing = null }, color = Color(0x33FFFFFF), tint = Color.White)
             Column(Modifier.weight(1f)) {

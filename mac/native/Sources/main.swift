@@ -95,7 +95,11 @@ SystemSettings.register()
 // by mistake. (Using Photos made macOS treat it as an app of its own, named "opengarden-native",
 // and quitting that left the Mac's device page without Photos, Contacts or Messages.) macOS's
 // questions about Photos and Contacts are still asked, in OpenGarden's name.
-NSApplication.shared.setActivationPolicy(.prohibited)
+NSApplication.shared.setActivationPolicy(.accessory)
+// And never ended by macOS for having no windows: AppKit's automatic termination ended it about
+// half a minute after it started serving Photos, and the app was left waiting for answers.
+ProcessInfo.processInfo.disableAutomaticTermination("OpenGarden needs this helper while it runs")
+ProcessInfo.processInfo.disableSuddenTermination()
 
 Bridge.listen()
 // Frameworks such as the pasteboard and Bluetooth deliver on the main run loop.

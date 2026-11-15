@@ -28,7 +28,7 @@ enum AddressBook {
     private static var saying = false
 
     static func register() {
-        Pages.on("contacts.status") { _, answer in answer(["status": status()]) }
+        Bridge.on("contacts.status") { _, answer in answer(["status": status()]) }
         Bridge.on("contacts.ask") { _, answer in
             CNContactStore().requestAccess(for: .contacts) { _, _ in answer(["status": status()]) }
         }
@@ -45,7 +45,7 @@ enum AddressBook {
                 return
             }
             let side = max(16, min(1024, Pages.int(ask, "size", 128)))
-            guard let id = Pages.string(ask, "id"),
+            guard let id = Pages.string(ask, "item"),
                   let contact = try? CNContactStore().unifiedContact(withIdentifier: id, keysToFetch: [CNContactThumbnailImageDataKey as CNKeyDescriptor, CNContactImageDataKey as CNKeyDescriptor]) else {
                 answer(["error": "missing"])
                 return

@@ -28,7 +28,8 @@ enum PhotoLibrary {
     private static var saying = false
 
     static func register() {
-        Pages.on("photos.status") { _, answer in answer(status()) }
+        // Answered at once, never behind pictures being made: a page that can't hear it says it needs a permission.
+        Bridge.on("photos.status") { _, answer in answer(status()) }
         Bridge.on("photos.ask") { _, answer in
             PHPhotoLibrary.requestAuthorization(for: .readWrite) { _ in answer(status()) }
         }
@@ -52,29 +53,32 @@ enum PhotoLibrary {
         }
         Pages.on("photos.stat") { ask, answer in
             guard readable(answer) else { return }
-            guard let asset = asset(Pages.string(ask, "id")) else {
+            guard let asset = asset(Pages.string(ask, "item")) else {
                 answer(["error": "missing"])
                 return
             }
             answer(describe(asset, detail: true))
         }
-        Pages.on("photos.picture") { ask, answer in
-            guard readable(answer) else { return }
-            guard let asset = asset(Pages.string(ask, "id")) else {
-                answer(["error": "missing"])
-                return
+        // A few at a time, on their own: a picture can wait on iCloud, and a page asks for dozens.
+        Bridge.on("photos.picture") { ask, answer in
+            pictures.addOperation {
+                guard readable(answer) else { return }
+                guard let asset = asset(Pages.string(ask, "item")) else {
+                    answer(["error": "missing"])
+                    return
+                }
+                let side = max(16, min(4096, Pages.int(ask, "size", 256)))
+                let quality = side <= 512 ? 0.7 : 0.85
+                guard let image = picture(asset, side: side), let data = Pages.encode(image, side: side, quality: quality) else {
+                    answer(["none": true])
+                    return
+                }
+                answer(["data": data.base64EncodedString()])
             }
-            let side = max(16, min(4096, Pages.int(ask, "size", 256)))
-            let quality = side <= 512 ? 0.7 : 0.85
-            guard let image = picture(asset, side: side), let data = Pages.encode(image, side: side, quality: quality) else {
-                answer(["none": true])
-                return
-            }
-            answer(["data": data.base64EncodedString()])
         }
         Pages.on("photos.original") { ask, answer in
             guard readable(answer) else { return }
-            guard let asset = asset(Pages.string(ask, "id")), let folder = Pages.string(ask, "folder") else {
+            guard let asset = asset(Pages.string(ask, "item")), let folder = Pages.string(ask, "folder") else {
                 answer(["error": "missing"])
                 return
             }
@@ -240,12 +244,25 @@ enum PhotoLibrary {
     }
 
     /// A picture of it no wider or taller than about `side`, fetched from iCloud if need be.
+    /** Pictures being made, four at a time at most. */
+    private static let pictures: OperationQueue = {
+        let queue = OperationQueue()
+        queue.name = "opengarden.native.pictures"
+        queue.maxConcurrentOperationCount = 4
+        queue.qualityOfService = .userInitiated
+        return queue
+    }()
+
+    /// A thumbnail (up to 512) is the small copy Photos keeps on this Mac, never a download: in a
+    /// library whose originals are in iCloud each one would wait for its original. A preview may
+    /// fetch the original from iCloud.
     private static func picture(_ asset: PHAsset, side: Int) -> CGImage? {
+        let thumbnail = side <= 512
         let options = PHImageRequestOptions()
         options.isSynchronous = true
-        options.deliveryMode = .highQualityFormat
+        options.deliveryMode = thumbnail ? .fastFormat : .highQualityFormat
         options.resizeMode = .fast
-        options.isNetworkAccessAllowed = true
+        options.isNetworkAccessAllowed = !thumbnail
         var image: CGImage?
         PHImageManager.default().requestImage(for: asset, targetSize: CGSize(width: side, height: side), contentMode: .aspectFit, options: options) { found, _ in
             image = found?.cgImage(forProposedRect: nil, context: nil, hints: nil)

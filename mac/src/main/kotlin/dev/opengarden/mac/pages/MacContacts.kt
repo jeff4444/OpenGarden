@@ -45,7 +45,10 @@ class MacContacts(private val layer: Layer, private val pages: MacPages) : Conta
         thread(name = "pages-contacts", isDaemon = true) { if (status() == "allowed") watch() }
     }
 
-    private fun status(): String = layer.ask("contacts.status", 3)?.str("status") ?: "unknown"
+    @Volatile private var lastStatus: String? = null
+
+    /** What Contacts says; when the layer is too slow to say, what it said last (see MacPhotos.status). */
+    private fun status(): String = layer.ask("contacts.status", 10)?.str("status")?.also { lastStatus = it } ?: lastStatus ?: "unknown"
 
     override fun readiness(): Pair<Readiness, String?> = when (status()) {
         "allowed" -> Readiness.READY to null
@@ -79,7 +82,7 @@ class MacContacts(private val layer: Layer, private val pages: MacPages) : Conta
 
     override fun photo(id: String, size: Int): ByteArray? {
         val answer = layer.ask("contacts.photo", 15) {
-            put("id", id)
+            put("item", id)
             put("size", size)
         } ?: throw failed(pages.words.noNative(), ServiceError.Code.BUSY)
         return when (answer.error) {

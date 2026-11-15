@@ -25,6 +25,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.long
+import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import java.io.Closeable
 import java.io.File
@@ -40,29 +41,52 @@ import kotlin.concurrent.thread
  * it what happens; it makes no decisions. They talk in lines of JSON over the layer's standard
  * input and output, the same lines on both systems, and it stops when the app does.
  */
-class Native(binary: File) : Closeable {
-    private val process = ProcessBuilder(binary.absolutePath).redirectError(ProcessBuilder.Redirect.INHERIT).start()
+class Native(binary: File, private val troubles: File? = null) : Closeable {
+    private val process = ProcessBuilder(binary.absolutePath)
+        .redirectError(troubles?.let { ProcessBuilder.Redirect.appendTo(it) } ?: ProcessBuilder.Redirect.INHERIT)
+        .start()
+
+    /** Notes in [troubles], when there is one, why the app stopped hearing the layer. Never what it said. */
+    private fun trouble(what: String) {
+        val file = troubles ?: return
+        runCatching { file.appendText("${java.time.LocalTime.now().withNano(0)} app: $what\n") }
+    }
     private val toNative = process.outputStream.bufferedWriter()
     private val asked = ConcurrentHashMap<Long, CompletableFuture<JsonObject>>()
     private val listeners = ConcurrentHashMap<String, (JsonObject) -> Unit>()
     private val nextId = AtomicLong(1)
     /** The native process has ended; whatever it did for the app is off. */
-    @Volatile var stopped = false
-        private set
+    @Volatile private var ended = false
+
+    /**
+     * The native process has ended. Its output closing says so, and so does the process itself:
+     * something it started can keep that output open after it has gone, and the app would wait.
+     */
+    val stopped: Boolean get() = ended || !process.isAlive
 
     init {
         thread(name = "native-reader", isDaemon = true) {
-            process.inputStream.bufferedReader().forEachLine { line ->
-                val message = runCatching { Json.parseToJsonElement(line).jsonObject }.getOrNull() ?: return@forEachLine
-                val answerTo = message["re"]?.jsonPrimitive?.long
-                if (answerTo != null) {
-                    asked.remove(answerTo)?.complete(message)
-                } else {
-                    message["on"]?.jsonPrimitive?.content?.let { event -> runCatching { listeners[event]?.invoke(message) } }
+            try {
+                process.inputStream.bufferedReader().forEachLine { line ->
+                    val message = runCatching { Json.parseToJsonElement(line).jsonObject }.getOrNull() ?: return@forEachLine
+                    val answerTo = message["re"]?.jsonPrimitive?.longOrNull
+                    if (answerTo != null) {
+                        asked.remove(answerTo)?.complete(message)
+                    } else {
+                        message["on"]?.jsonPrimitive?.content?.let { event -> runCatching { listeners[event]?.invoke(message) } }
+                    }
                 }
+                trouble("the layer's output ended")
+            } catch (e: Throwable) {
+                trouble("stopped reading the layer: ${e::class.java.simpleName}")
             }
             // It has stopped: nobody still waiting will get an answer, and nobody asking later waits for one.
-            stopped = true
+            ended = true
+            asked.values.forEach { it.completeExceptionally(IllegalStateException("the native layer stopped")) }
+        }
+        // The process ending is enough to know, even while something it started holds its output open.
+        process.onExit().thenRun {
+            ended = true
             asked.values.forEach { it.completeExceptionally(IllegalStateException("the native layer stopped")) }
         }
     }
@@ -72,14 +96,18 @@ class Native(binary: File) : Closeable {
         listeners[event] = heard
     }
 
-    /** Asks for something and waits for the answer. Null if it failed, stopped or took too long. */
+    /**
+     * Asks for something and waits for the answer. Null if it failed, stopped or took too long.
+     * "id" and "do" are this conversation's own: [with] can't use them (they are written last, so
+     * an argument of that name would be lost, not mistaken for the question's number).
+     */
     fun ask(command: String, seconds: Long = 10, with: JsonObjectBuilder.() -> Unit = {}): JsonObject? {
         if (stopped) return null
         val id = nextId.getAndIncrement()
         val answer = CompletableFuture<JsonObject>()
         asked[id] = answer
         return runCatching {
-            write(buildJsonObject { put("id", id); put("do", command); with() })
+            write(buildJsonObject { with(); put("id", id); put("do", command) })
             answer.get(seconds, TimeUnit.SECONDS).takeIf { it["ok"]?.jsonPrimitive?.content == "true" }
         }.getOrNull().also { asked.remove(id) }
     }
@@ -105,12 +133,12 @@ class Native(binary: File) : Closeable {
 
     companion object {
         /** Starts the native layer, from where the app's launcher or the build says it is. Null if it isn't there. */
-        fun start(): Native? = start(System.getProperty("opengarden.native")?.let(::File))
+        fun start(troubles: File? = null): Native? = start(System.getProperty("opengarden.native")?.let(::File), troubles)
 
-        /** Starts the native layer at [binary]. Null if it isn't there. */
-        fun start(binary: File?): Native? {
+        /** Starts the native layer at [binary]. Null if it isn't there. [troubles] gets what it says went wrong. */
+        fun start(binary: File?, troubles: File? = null): Native? {
             val found = binary?.takeIf { it.canExecute() } ?: return null
-            return runCatching { Native(found) }.getOrNull()
+            return runCatching { Native(found, troubles) }.getOrNull()
         }
     }
 }
