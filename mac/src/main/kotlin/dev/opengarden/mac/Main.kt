@@ -76,7 +76,7 @@ object MacHost : Host {
      * Hands the sources the device services' [Changes], so other devices' open pages hear what
      * changes here. Becomes `override` once desktop's Host has `serving` (pages-screens).
      */
-    fun serving(services: DeviceServices) {
+    override fun serving(services: DeviceServices) {
         pages?.changes = services.changes
     }
 

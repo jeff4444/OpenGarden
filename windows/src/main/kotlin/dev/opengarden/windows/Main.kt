@@ -86,7 +86,7 @@ object WindowsHost : Host {
      * DeviceServices.downloads, copies fetched here also go to the real Downloads:
      * `pages?.downloads?.let { services.downloads = it }`.
      */
-    fun serving(services: DeviceServices) {
+    override fun serving(services: DeviceServices) {
         pages?.serving(services.changes)
     }
 
