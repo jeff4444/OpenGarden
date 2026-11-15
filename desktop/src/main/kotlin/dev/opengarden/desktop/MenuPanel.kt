@@ -86,8 +86,8 @@ fun MenuPanel(
                         when {
                             members.isEmpty() -> "Just ${desktop.self}"
                             away.isEmpty() -> "All in sync"
-                            away.size == 1 -> "${away[0]} isn’t nearby"
-                            else -> "${Wording.counted(away.size)} aren’t nearby"
+                            away.size == 1 -> "${away[0]} isn’t connected"
+                            else -> "${Wording.counted(away.size)} aren’t connected"
                         },
                         look.type.tiny,
                         color = look.colors.quiet,

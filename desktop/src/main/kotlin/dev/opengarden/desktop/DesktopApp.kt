@@ -154,7 +154,7 @@ fun desktopApp(host: Host, args: Array<String>) {
         val clipboardView = clipboard?.let {
             DesktopClipboardView(
                 on = sharing,
-                // "Nobody nearby" would be wrong when a device is nearby and only isn't sharing.
+                // "Nobody connected" would be wrong when a device is connected and only isn't sharing.
                 with = state.linked.filter { it in sharingWith }.mapNotNull(::name).sorted().let { names ->
                     if (names.isEmpty() && state.linked.isNotEmpty()) "Not shared with anyone yet" else Wording.sharedWith(names)
                 },
@@ -507,7 +507,7 @@ private fun InGarden(
         } else {
             ConfirmSheet(
                 title = "Remove ${record.name}?",
-                body = "It leaves your garden the next time it’s nearby, and stops sharing with your other devices. It can join again with one scan.",
+                body = "It leaves your garden the next time it’s connected, and stops sharing with your other devices. It can join again with one scan.",
                 yes = "Remove",
                 onYes = {
                     removing = null

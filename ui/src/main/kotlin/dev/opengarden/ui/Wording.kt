@@ -38,8 +38,8 @@ object Wording {
     fun summary(devices: Int, away: List<String>, self: DeviceKind = DeviceKind.PHONE): String = when {
         devices <= 1 -> "Just ${device(self)} so far."
         away.isEmpty() -> "${counted(devices)} devices, all in sync."
-        away.size == 1 -> "${counted(devices)} devices. ${away[0]} isn’t nearby."
-        else -> "${counted(devices)} devices. ${counted(away.size)} aren’t nearby."
+        away.size == 1 -> "${counted(devices)} devices. ${away[0]} isn’t connected."
+        else -> "${counted(devices)} devices. ${counted(away.size)} aren’t connected."
     }
 
     /** When a member was last linked: "Last here yesterday". */
@@ -77,7 +77,7 @@ object Wording {
 
     /** Who the clipboard is shared with right now: "Shared with Pixel 10 Pro". */
     fun sharedWith(names: List<String>): String = when (names.size) {
-        0 -> "Nobody nearby to share with"
+        0 -> "Nobody connected to share with"
         1 -> "Shared with ${names[0]}"
         // Two names fit only when they are short.
         2 -> if (names[0].length + names[1].length <= 26) "Shared with ${names[0]} and ${names[1]}" else "Shared with two devices"
@@ -90,7 +90,7 @@ object Wording {
      */
     fun notSharing(devices: List<DeviceRecord>): String? = when {
         devices.isEmpty() -> null
-        devices.size > 1 -> "${counted(devices.size)} nearby devices aren’t sharing their clipboard yet"
+        devices.size > 1 -> "${counted(devices.size)} connected devices aren’t sharing their clipboard yet"
         devices[0].kind == DeviceKind.PHONE -> "${devices[0].name} isn’t sharing yet: set up Clipboard on its own page"
         else -> "${devices[0].name} has clipboard sharing switched off"
     }

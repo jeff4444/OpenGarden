@@ -655,7 +655,7 @@ fun DevicePageRoute(
             } else {
                 ConfirmSheet(
                     title = "Remove ${record.name}?",
-                    body = "It leaves your garden the next time it’s nearby, and stops sharing with your other devices. It can join again with one scan.",
+                    body = "It leaves your garden the next time it’s connected, and stops sharing with your other devices. It can join again with one scan.",
                     yes = "Remove",
                     onYes = {
                         confirming = false

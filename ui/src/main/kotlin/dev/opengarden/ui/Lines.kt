@@ -35,7 +35,7 @@ object Lines {
     /** [toDo] is something still to be set up on this device, said on its own row ("Clipboard not set up"). */
     fun member(record: DeviceRecord, state: Member.State, toDo: String? = null): DeviceLine = when {
         record.id == state.selfId -> DeviceLine(record.id, PictureOf(record), record.name, detail = listOfNotNull(Wording.device(record.kind).replaceFirstChar { it.uppercase() }, toDo).joinToString(" · "))
-        record.id in state.linked -> DeviceLine(record.id, PictureOf(record), record.name, live = "Nearby · Wi-Fi")
+        record.id in state.linked -> DeviceLine(record.id, PictureOf(record), record.name, live = "Connected · Wi-Fi")
         else -> DeviceLine(record.id, PictureOf(record), record.name, detail = Wording.lastHere(state.lastHere[record.id]))
     }
 
@@ -50,7 +50,7 @@ object Lines {
             kind = Wording.kind(record.kind),
             picture = line.picture,
             name = line.name,
-            live = if (record.id in state.linked) "Nearby · Connected over Wi-Fi" else null,
+            live = if (record.id in state.linked) "Connected over Wi-Fi" else null,
             detail = line.detail,
             facts = listOfNotNull(record.system.takeIf { it.isNotEmpty() }, Wording.joined(record)),
             remove = if (record.id == state.selfId) "Leave your garden" else "Remove from your garden",

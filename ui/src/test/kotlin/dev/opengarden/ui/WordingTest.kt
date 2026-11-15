@@ -16,8 +16,8 @@ class WordingTest {
     fun theLineUnderYourGarden() {
         assertEquals("Just this phone so far.", Wording.summary(1, emptyList()))
         assertEquals("Five devices, all in sync.", Wording.summary(5, emptyList()))
-        assertEquals("Five devices. Pixel 6a isn’t nearby.", Wording.summary(5, listOf("Pixel 6a")))
-        assertEquals("Five devices. Two aren’t nearby.", Wording.summary(5, listOf("Pixel 6a", "Mac")))
+        assertEquals("Five devices. Pixel 6a isn’t connected.", Wording.summary(5, listOf("Pixel 6a")))
+        assertEquals("Five devices. Two aren’t connected.", Wording.summary(5, listOf("Pixel 6a", "Mac")))
         assertEquals("12 devices, all in sync.", Wording.summary(12, emptyList()))
     }
 
