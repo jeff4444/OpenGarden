@@ -512,8 +512,9 @@ sessions with each other ("Pixel 10 Pro is away."). Switching a kind off ends th
 that kind the device is sending, and disallowing separate screens ends those on a separate
 screen, each with words saying so.
 
-**Opening** (OPEN) takes only `http` and `https` links: never a file, an app's own scheme or a
-script. A device whose app has no live sessions refuses it, `NOT_OFFERED`.
+**Opening** (OPEN) takes only `http` and `https` links, and OpenGarden's own `opengarden:` links,
+which the app there handles itself and never hands to the system: never a file, another app's
+scheme or a script. A device whose app has no live sessions refuses it, `NOT_OFFERED`.
 
 ### The session's connection
 

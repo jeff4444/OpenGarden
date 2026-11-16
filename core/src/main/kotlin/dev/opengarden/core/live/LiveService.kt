@@ -607,9 +607,13 @@ class LiveService(
             Kind.CAMERA -> if (article) "a camera" else "camera"
         }
 
+        /**
+         * What OPEN takes: a web link, or one of OpenGarden's own (`opengarden://live/watch…`,
+         * `opengarden://downloads/…`), which the app handles itself and never hands the system.
+         */
         private fun web(url: String): Boolean {
             val scheme = url.substringBefore(':', "").lowercase()
-            return (scheme == "https" || scheme == "http") && url.length <= 8192
+            return (scheme == "https" || scheme == "http" || scheme == "opengarden") && url.length <= 8192
         }
 
         private fun names(descriptor: SerialDescriptor): Set<String> = (0 until descriptor.elementsCount).map(descriptor::getElementName).toSet()

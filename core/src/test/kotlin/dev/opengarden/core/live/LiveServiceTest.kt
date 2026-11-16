@@ -410,13 +410,16 @@ class LiveServiceTest {
         eventually("the Mac's screens hear it was opened") { macHeard.opened.toList() == listOf(phone.id to "https://www.youtube.com/watch?v=x") }
         phone.live.open(mac.id, "http://example.com/a").await()
         assertEquals(null, mac.host.opened.last().second)
+        // OpenGarden's own links go to the app there, which handles them itself.
+        phone.live.open(mac.id, "opengarden://downloads/Report.pdf").await()
+        assertEquals("opengarden://downloads/Report.pdf", mac.host.opened.last().first)
 
-        // Only web links: never a file, an app's own scheme or a script.
+        // Only web links: never a file, another app's scheme or a script.
         for (url in listOf("file:///etc/hosts", "javascript:alert(1)", "smb://server/share", "x-apple.systempreferences:")) {
             val error = phone.live.open(mac.id, url).refused()
             assertEquals(LiveError.Code.NOT_OFFERED, error.code)
             assertEquals("Only web links can be opened on Jeff's MacBook Pro.", error.words)
         }
-        assertEquals(2, mac.host.opened.size)
+        assertEquals(3, mac.host.opened.size)
     }
 }
