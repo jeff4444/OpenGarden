@@ -1,0 +1,217 @@
+// OpenGarden Camera from Media's side: see webcam.h.
+
+#include "webcam.h"
+#include "../src/bridge.h"
+
+#include <mfapi.h>
+#include <shlobj.h>
+
+#include <cstring>
+#include <filesystem>
+
+namespace live {
+
+namespace {
+
+std::wstring classKey() { return std::wstring(L"SOFTWARE\\Classes\\CLSID\\") + camera::CLSID_TEXT + L"\\InprocServer32"; }
+
+/** Where the camera's DLL goes: Program Files, which the Frame Server (LOCAL SERVICE) may read. */
+std::filesystem::path installedDll() {
+    PWSTR programs = nullptr;
+    std::filesystem::path out;
+    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_ProgramFiles, 0, nullptr, &programs))) out = std::filesystem::path(programs) / L"OpenGarden Camera" / L"opengarden-camera.dll";
+    CoTaskMemFree(programs);
+    return out;
+}
+
+std::wstring registeredDll() {
+    wchar_t path[MAX_PATH];
+    DWORD size = sizeof(path);
+    if (RegGetValueW(HKEY_LOCAL_MACHINE, classKey().c_str(), nullptr, RRF_RT_REG_SZ | RRF_SUBKEY_WOW6464KEY, nullptr, path, &size) != ERROR_SUCCESS) return L"";
+    return path;
+}
+
+using Registration = HRESULT(STDAPICALLTYPE*)();
+
+HRESULT callExport(std::filesystem::path const& dll, char const* name) {
+    HMODULE module = LoadLibraryExW(dll.c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
+    if (!module) return HRESULT_FROM_WIN32(GetLastError());
+    auto call = reinterpret_cast<Registration>(GetProcAddress(module, name));
+    HRESULT hr = call ? call() : E_NOINTERFACE;
+    FreeLibrary(module);
+    return hr;
+}
+
+} // namespace
+
+bool cameraInstalled() {
+    std::wstring dll = registeredDll();
+    return !dll.empty() && GetFileAttributesW(dll.c_str()) != INVALID_FILE_ATTRIBUTES;
+}
+
+int installCamera(std::wstring const& dll) {
+    auto to = installedDll();
+    if (to.empty()) return 2;
+    std::error_code error;
+    std::filesystem::create_directories(to.parent_path(), error);
+    // A camera in use can't be overwritten: the old one is moved aside, and goes at the next start.
+    if (std::filesystem::exists(to)) {
+        auto aside = to;
+        aside += L".old";
+        DeleteFileW(aside.c_str());
+        if (!MoveFileExW(to.c_str(), aside.c_str(), MOVEFILE_REPLACE_EXISTING)) return 3;
+        MoveFileExW(aside.c_str(), nullptr, MOVEFILE_DELAY_UNTIL_REBOOT);
+    }
+    if (!CopyFileW(dll.c_str(), to.c_str(), FALSE)) return 4;
+    return SUCCEEDED(callExport(to, "DllRegisterServer")) ? 0 : 5;
+}
+
+int uninstallCamera() {
+    auto at = installedDll();
+    if (!at.empty() && std::filesystem::exists(at)) callExport(at, "DllUnregisterServer");
+    else RegDeleteTreeW(HKEY_LOCAL_MACHINE, (std::wstring(L"SOFTWARE\\Classes\\CLSID\\") + camera::CLSID_TEXT).c_str());
+    if (!at.empty() && std::filesystem::exists(at) && !DeleteFileW(at.c_str())) MoveFileExW(at.c_str(), nullptr, MOVEFILE_DELAY_UNTIL_REBOOT);
+    if (!at.empty()) RemoveDirectoryW(at.parent_path().c_str());
+    return 0;
+}
+
+bool VirtualCamera::start(std::wstring& why) {
+    if (camera) return true;
+    if (!cameraInstalled()) {
+        why = L"OpenGarden Camera isn't installed";
+        return false;
+    }
+    winrt::com_ptr<IMFVirtualCamera> made;
+    HRESULT hr = MFCreateVirtualCamera(MFVirtualCameraType_SoftwareCameraSource, MFVirtualCameraLifetime_Session, MFVirtualCameraAccess_CurrentUser,
+                                       camera::NAME, camera::CLSID_TEXT, nullptr, 0, made.put());
+    if (SUCCEEDED(hr)) hr = made->Start(nullptr);
+    if (FAILED(hr)) {
+        wchar_t code[16];
+        swprintf_s(code, L"%08X", static_cast<unsigned>(hr));
+        why = std::wstring(L"Windows didn't make the camera (") + code + L")";
+        if (made) made->Shutdown();
+        return false;
+    }
+    camera = made;
+    return true;
+}
+
+void VirtualCamera::stop() {
+    if (!camera) return;
+    camera->Remove();
+    camera->Shutdown();
+    camera = nullptr;
+}
+
+bool CameraMeeting::open() {
+    if (shared) return true;
+    // Not too often: the camera makes it only while an app has it.
+    ULONGLONG now = GetTickCount64();
+    if (triedAt && now - triedAt < 500) return false;
+    triedAt = now;
+    for (auto [sectionName, eventName] : {std::pair{camera::SECTION, camera::FRAME_EVENT}, std::pair{L"Local\\OpenGardenCamera", L"Local\\OpenGardenCameraFrame"}}) {
+        section = OpenFileMappingW(FILE_MAP_READ | FILE_MAP_WRITE, FALSE, sectionName);
+        if (!section) continue;
+        shared = static_cast<camera::Shared*>(MapViewOfFile(section, FILE_MAP_READ | FILE_MAP_WRITE, 0, 0, sizeof(camera::Shared)));
+        if (!shared || shared->magic != camera::MAGIC || shared->version != camera::VERSION) {
+            if (shared) UnmapViewOfFile(shared);
+            shared = nullptr;
+            CloseHandle(section);
+            section = nullptr;
+            continue;
+        }
+        frame = OpenEventW(EVENT_MODIFY_STATE | SYNCHRONIZE, FALSE, eventName);
+        return true;
+    }
+    return false;
+}
+
+void CameraMeeting::close() {
+    std::lock_guard<std::mutex> held(lock);
+    if (shared) UnmapViewOfFile(shared);
+    if (frame) CloseHandle(frame);
+    if (section) CloseHandle(section);
+    shared = nullptr;
+    frame = nullptr;
+    section = nullptr;
+    staging = nullptr;
+}
+
+CameraMeeting::Readers CameraMeeting::readers() {
+    std::lock_guard<std::mutex> held(lock);
+    Readers out;
+    if (!open()) return out;
+    // A camera that hasn't said it is there for a few seconds has gone (the Frame Server let it go).
+    ULONGLONG alive = static_cast<ULONGLONG>(InterlockedCompareExchange64(&shared->alive, 0, 0));
+    if (GetTickCount64() - alive > 3000 && InterlockedCompareExchange(&shared->readers, 0, 0) == 0) {
+        UnmapViewOfFile(shared);
+        CloseHandle(section);
+        if (frame) CloseHandle(frame);
+        shared = nullptr;
+        section = nullptr;
+        frame = nullptr;
+        return out;
+    }
+    out.count = InterlockedCompareExchange(&shared->readers, 0, 0);
+    out.width = InterlockedCompareExchange(&shared->width, 0, 0);
+    out.height = InterlockedCompareExchange(&shared->height, 0, 0);
+    return out;
+}
+
+void CameraMeeting::put(uint8_t const* nv12, int width, int height) {
+    std::lock_guard<std::mutex> held(lock);
+    if (!open() || width <= 0 || height <= 0 || static_cast<size_t>(width) * height * 3 / 2 > camera::MAX_FRAME) return;
+    LONG64 next = InterlockedCompareExchange64(&shared->written, 0, 0) + 1;
+    int slot = static_cast<int>(next % 2);
+    // Odd while it is written, so that the camera, reading the slot meanwhile, copies it again.
+    InterlockedIncrement64(&shared->slotWriting[slot]);
+    std::memcpy(shared->slots[slot], nv12, static_cast<size_t>(width) * height * 3 / 2);
+    InterlockedExchange(&shared->frameWidth, width);
+    InterlockedExchange(&shared->frameHeight, height);
+    InterlockedIncrement64(&shared->slotWriting[slot]);
+    InterlockedExchange64(&shared->writtenAt, static_cast<LONG64>(GetTickCount64()));
+    InterlockedExchange64(&shared->written, next);
+    if (frame) SetEvent(frame);
+}
+
+void CameraMeeting::put(Gpu& gpu, ID3D11Texture2D* texture, UINT subresource, int width, int height) {
+    std::lock_guard<std::mutex> held(lock);
+    if (!open() || width <= 0 || height <= 0 || static_cast<size_t>(width) * height * 3 / 2 > camera::MAX_FRAME) return;
+    D3D11_TEXTURE2D_DESC desc{};
+    if (staging) staging->GetDesc(&desc);
+    if (!staging || desc.Width != static_cast<UINT>(width) || desc.Height != static_cast<UINT>(height)) {
+        desc = {};
+        desc.Width = static_cast<UINT>(width);
+        desc.Height = static_cast<UINT>(height);
+        desc.MipLevels = 1;
+        desc.ArraySize = 1;
+        desc.Format = DXGI_FORMAT_NV12;
+        desc.SampleDesc.Count = 1;
+        desc.Usage = D3D11_USAGE_STAGING;
+        desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+        staging = nullptr;
+        if (FAILED(gpu.device->CreateTexture2D(&desc, nullptr, staging.put()))) return;
+    }
+    D3D11_BOX box{0, 0, 0, static_cast<UINT>(width), static_cast<UINT>(height), 1};
+    gpu.context->CopySubresourceRegion(staging.get(), 0, 0, 0, 0, texture, subresource, &box);
+    D3D11_MAPPED_SUBRESOURCE mapped{};
+    if (FAILED(gpu.context->Map(staging.get(), 0, D3D11_MAP_READ, 0, &mapped))) return;
+    LONG64 next = InterlockedCompareExchange64(&shared->written, 0, 0) + 1;
+    int slot = static_cast<int>(next % 2);
+    InterlockedIncrement64(&shared->slotWriting[slot]);
+    uint8_t* to = shared->slots[slot];
+    auto const* from = static_cast<uint8_t const*>(mapped.pData);
+    for (int y = 0; y < height; y++) std::memcpy(to + static_cast<size_t>(y) * width, from + static_cast<size_t>(y) * mapped.RowPitch, static_cast<size_t>(width));
+    uint8_t const* fromUv = from + static_cast<size_t>(mapped.RowPitch) * height;
+    uint8_t* toUv = to + static_cast<size_t>(width) * height;
+    for (int y = 0; y < height / 2; y++) std::memcpy(toUv + static_cast<size_t>(y) * width, fromUv + static_cast<size_t>(y) * mapped.RowPitch, static_cast<size_t>(width));
+    gpu.context->Unmap(staging.get(), 0);
+    InterlockedExchange(&shared->frameWidth, width);
+    InterlockedExchange(&shared->frameHeight, height);
+    InterlockedIncrement64(&shared->slotWriting[slot]);
+    InterlockedExchange64(&shared->writtenAt, static_cast<LONG64>(GetTickCount64()));
+    InterlockedExchange64(&shared->written, next);
+    if (frame) SetEvent(frame);
+}
+
+} // namespace live
