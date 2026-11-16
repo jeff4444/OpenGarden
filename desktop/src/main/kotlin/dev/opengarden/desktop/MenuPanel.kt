@@ -185,6 +185,7 @@ fun MenuPanel(
         } else {
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (airPods != null) Earbuds(airPods, onBring)
+                MenuCamera(state)
                 quick?.playing?.let { Playing(it, quick) }
                 if (quick != null) Devices(quick)
                 else if (members.isNotEmpty()) PlainDevices(members.map { Lines.member(it, state) })

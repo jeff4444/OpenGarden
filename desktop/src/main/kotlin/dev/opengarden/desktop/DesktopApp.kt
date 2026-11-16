@@ -145,6 +145,7 @@ fun desktopApp(host: Host, args: Array<String>) {
                 host.nameDevices { id -> member.state.devices.firstOrNull { device -> device.id == id }?.name }
             }
         }
+        val webcam = remember(live) { host.webcam(live) }
         // "Show this Mac on a phone" in the panel: the platform's picker, then the session, to the
         // first linked phone that can show a computer's screen. Hidden where there's none.
         val showOn = remember(live) { host.showHere() }
@@ -311,7 +312,7 @@ fun desktopApp(host: Host, args: Array<String>) {
                     live = live,
                 )
                 DesktopLook(dark = dark, ownPicture = ownPicture, ownModel = platform.model, shared = shared, desktop = desktop) {
-                  androidx.compose.runtime.CompositionLocalProvider(dev.opengarden.ui.LocalLive provides live) {
+                  androidx.compose.runtime.CompositionLocalProvider(dev.opengarden.ui.LocalLive provides live, dev.opengarden.ui.LocalWebcam provides webcam) {
                     MenuPanel(
                         state = state,
                         airPods = airPodsView,
@@ -375,6 +376,7 @@ fun desktopApp(host: Host, args: Array<String>) {
                       dev.opengarden.ui.LocalDevicePages provides services.pages,
                       dev.opengarden.ui.LocalSharing provides services.sharing,
                       dev.opengarden.ui.LocalLive provides live,
+                      dev.opengarden.ui.LocalWebcam provides webcam,
                       dev.opengarden.ui.LocalPageHost provides remember { DesktopPageHost(desktop) },
                   ) {
                     when (state.inGarden) {

@@ -137,10 +137,10 @@ private fun Content(
         else -> PaddingValues(start = 32.dp, end = 32.dp, top = 28.dp, bottom = 24.dp)
     }
     // Files and Photos take drops where they say; the other tabs anywhere on them.
-    val ownDrops = nav.tab == Category.FILES || nav.tab == Category.PHOTOS
+    val ownDrops = !nav.camera && (nav.tab == Category.FILES || nav.tab == Category.PHOTOS)
     val drop = if (!ownDrops && model.takesFiles && host != null) host.dropTarget(hover = { nav.hovering = it }, drop = { nav.hovering = null; model.send(it) }) else Modifier
     Box(modifier.fillMaxHeight().then(drop).padding(padding)) {
-        when (nav.tab) {
+        if (nav.camera) CameraTab(model, nav, compact) else when (nav.tab) {
             Category.OVERVIEW -> OverviewTab(model, compact, remove, onRemove, sections)
             Category.FILES -> FilesTab(model, nav, compact)
             Category.PHOTOS -> PhotosTab(model, nav, compact)

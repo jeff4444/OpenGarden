@@ -206,7 +206,7 @@ private val shareable = listOf(Category.FILES, Category.PHOTOS, Category.CONTACT
 @Composable
 internal fun OwnSections(model: DevicePageModel, compact: Boolean) {
     val sharing = LocalSharing.current ?: return
-    SharedWithGarden(sharing, Wording.device(model.device.kind), model.device.kind)
+    SharedWithGarden(sharing, Wording.device(model.device.kind), model.device.kind, model.device.others.associate { it.id to it.name })
     WhoLooked(sharing, model.device.others.associate { it.id to it.name })
 }
 
@@ -217,12 +217,12 @@ internal fun OwnSections(model: DevicePageModel, compact: Boolean) {
  * its computers open its apps on a screen of their own.
  */
 @Composable
-fun SharedWithGarden(sharing: Sharing, self: String, kind: DeviceKind? = null) {
+fun SharedWithGarden(sharing: Sharing, self: String, kind: DeviceKind? = null, names: Map<String, String> = emptyMap()) {
     // The switches aren't observable; this counts changes so the screen draws them again.
     var changes by remember { mutableIntStateOf(0) }
     var asking by remember { mutableStateOf(false) }
     val offered = shareable.filter { it in sharing.offerable }
-    val live = LocalLive.current?.takeIf { it.hasScreenSwitch() }
+    val live = LocalLive.current?.takeIf { it.hasScreenSwitch() || it.hasCameraSwitch() }
     if (offered.isEmpty() && live == null) return
     Section("Shared with your garden") {
         @Suppress("UNUSED_EXPRESSION") changes
@@ -244,7 +244,8 @@ fun SharedWithGarden(sharing: Sharing, self: String, kind: DeviceKind? = null) {
                 })
             }
         }
-        if (live != null) ScreenSwitches(live, self, phone = kind == DeviceKind.PHONE, first = offered.isEmpty())
+        if (live != null && live.hasScreenSwitch()) ScreenSwitches(live, self, phone = kind == DeviceKind.PHONE, first = offered.isEmpty())
+        if (live != null && live.hasCameraSwitch()) CameraSwitch(live, self, names, first = offered.isEmpty() && !live.hasScreenSwitch())
     }
     if (asking) {
         ConfirmSheet(

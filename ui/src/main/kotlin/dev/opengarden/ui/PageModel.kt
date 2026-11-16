@@ -257,6 +257,8 @@ class PageNavigation(tab: Category = Category.OVERVIEW) {
     val selected = mutableStateListOf<String>()
     /** How many files a drag holds over the page (0 when it can't tell); null with no drag. */
     var hovering by mutableStateOf<Int?>(null)
+    /** The Camera tab is open, in place of [tab] (CameraTab.kt). */
+    var camera by mutableStateOf(false)
 
     /** Whether a phone's Back has somewhere to go inside the page before it leaves it. */
     val canGoBack: Boolean
@@ -277,6 +279,7 @@ class PageNavigation(tab: Category = Category.OVERVIEW) {
     }
 
     fun open(tab: Category) {
+        camera = false
         if (tab == this.tab) return
         stopSelecting()
         viewing = null

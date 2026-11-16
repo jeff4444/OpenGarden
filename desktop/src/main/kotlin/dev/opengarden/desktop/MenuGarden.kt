@@ -151,7 +151,7 @@ internal object MenuGarden {
                 id = record.id,
                 name = record.name,
                 live = linked,
-                line = if (linked) line(overview) else Wording.lastHere(state.lastHere[record.id]),
+                line = if (linked) line(overview) + cameraInUse(live, record.id) else Wording.lastHere(state.lastHere[record.id]),
                 canRing = linked && catalogue?.offer(Category.OVERVIEW)?.abilities?.contains(Abilities.RING) == true,
                 canSend = catalogue?.offer(Category.FILES) != null,
                 sending = sending(transfers.filter { it.outgoing && it.device == record.id && it.from == null }),

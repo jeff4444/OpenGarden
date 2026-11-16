@@ -98,9 +98,9 @@ fun PhoneDevicePage(
             }
             Column(Modifier.weight(1f).padding(start = 16.dp, end = 16.dp, top = 12.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 if (nav.selecting) SmallCard(model) else HeadCard(model)
-                if (model.tabs.size > 1) TabChips(model, nav)
+                if (model.tabs.size > 1 || hasCameraTab(model)) TabChips(model, nav)
                 Box(Modifier.weight(1f).fillMaxWidth()) {
-                    when (nav.tab) {
+                    if (nav.camera) CameraTab(model, nav, compact = true) else when (nav.tab) {
                         Category.OVERVIEW -> OverviewTab(model, compact = true, remove, onRemove, sections)
                         Category.FILES -> FilesTab(model, nav, compact = true)
                         Category.PHOTOS -> PhotosTab(model, nav, compact = true)
@@ -110,7 +110,7 @@ fun PhoneDevicePage(
                     }
                 }
             }
-            val sendable = model.takesFiles && host?.canPick == true && !nav.selecting && nav.tab in setOf(Category.OVERVIEW, Category.FILES, Category.PHOTOS)
+            val sendable = model.takesFiles && host?.canPick == true && !nav.selecting && !nav.camera && nav.tab in setOf(Category.OVERVIEW, Category.FILES, Category.PHOTOS)
             if (sendable) {
                 MainButton(
                     "Send to ${Wording.device(model.device.kind)}",
