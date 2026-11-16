@@ -111,6 +111,8 @@ private:
     std::unique_ptr<Loopback> sound;
     std::unique_ptr<Injector> injector;
     std::function<RECT()> area;
+    /** The window shared, when one is (under areaLock): brought in front before the phone presses. */
+    HWND window = nullptr;
     std::mutex areaLock;
     Outbox outbox;
     std::atomic<bool> ended{false};

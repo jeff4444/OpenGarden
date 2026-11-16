@@ -66,10 +66,19 @@ SendSession::SendSession(std::wstring id, Id const& session, Bytes const& key, b
     }
     bitrate = std::min(cap.value_or(8'000'000), 8'000'000);
     // Made once, before any thread uses it; it asks where the picture is at each touch.
-    injector = std::make_unique<Injector>([this] {
-        std::lock_guard<std::mutex> held(areaLock);
-        return area ? area() : RECT{};
-    });
+    injector = std::make_unique<Injector>(
+        [this] {
+            std::lock_guard<std::mutex> held(areaLock);
+            return area ? area() : RECT{};
+        },
+        [this] {
+            HWND shared;
+            {
+                std::lock_guard<std::mutex> held(areaLock);
+                shared = window;
+            }
+            bringForward(shared);
+        });
     listener = std::make_unique<Channel::Listener>(session, key, given);
 }
 
@@ -127,7 +136,9 @@ void SendSession::chose(GraphicsCaptureItem const& chosen) {
     item = chosen;
     {
         std::lock_guard<std::mutex> held(areaLock);
-        area = locate(chosen);
+        auto found = locate(chosen);
+        area = found.area;
+        window = found.window;
     }
     prepare();
 }

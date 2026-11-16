@@ -97,6 +97,21 @@ int testEncode(int seconds, std::wstring const& path) {
     return 1;
 }
 
+/** `--test-forward <title>`: the window of that title brought in front from this background program, as for a phone's press; whether it came. */
+int testForward(std::wstring const& title) {
+    HWND window = FindWindowW(nullptr, title.c_str());
+    if (!window) {
+        print("no window of that title");
+        return 2;
+    }
+    HWND before = GetForegroundWindow();
+    live::bringForward(window);
+    Sleep(200);
+    HWND after = GetForegroundWindow();
+    print(std::string("in front before: ") + (before == window ? "it" : "another") + "; after: " + (after == window ? "it" : "another"));
+    return after == window ? 0 : 1;
+}
+
 /** `--test-sizes`: this PC's encoder set up at sizes a window might have; which it takes. */
 int testSizes() {
     winrt::init_apartment(winrt::apartment_type::multi_threaded);
@@ -668,6 +683,7 @@ int wmain(int argc, wchar_t** argv) {
         if (arg == L"--test-decode-file" && i + 2 < argc)
             return testDecodeFile(argv[i + 1], argv[i + 2], i + 4 < argc ? _wtoi(argv[i + 3]) : 0, i + 4 < argc ? _wtoi(argv[i + 4]) : 0);
         if (arg == L"--test-sizes") return testSizes();
+        if (arg == L"--test-forward" && i + 1 < argc) return testForward(argv[i + 1]);
         if (arg == L"--test-decode") return testDecode(i + 1 < argc ? _wtoi(argv[i + 1]) : 3);
         if (arg == L"--test-encode") return testEncode(i + 1 < argc ? _wtoi(argv[i + 1]) : 3, i + 2 < argc ? argv[i + 2] : L"test.h264");
         if (arg == L"--test-moves" && i + 4 < argc) return testMoves(argv[i + 1], _wtoi(argv[i + 2]), argv[i + 3], argv[i + 4]);

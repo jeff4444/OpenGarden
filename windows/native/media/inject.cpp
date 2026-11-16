@@ -77,6 +77,11 @@ void send(INPUT* inputs, UINT count) { SendInput(count, inputs, sizeof(INPUT)); 
 void Injector::handle(bridge::JsonObject const& message) {
     std::lock_guard<std::mutex> held(lock);
     std::wstring t = bridge::text(message, L"t");
+    // A window, not a whole display, is shared: what presses or types goes to it, so it comes in
+    // front first, as it would if the person at the PC clicked it.
+    std::wstring a = bridge::text(message, L"a");
+    bool presses = ((t == L"mouse" || t == L"touch") && a == L"down") || (t == L"key" && a == L"down") || t == L"text";
+    if (presses && forward) forward();
     if (t == L"mouse") mouse(message);
     else if (t == L"touch") touch(message);
     else if (t == L"scroll") scroll(message);
