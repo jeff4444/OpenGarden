@@ -245,8 +245,6 @@ class ScreenViewer : ComponentActivity() {
                     connected.close()
                     return@thread
                 }
-                // What the person last chose: the sound here (the computer quiet), or not.
-                if (watch.request.audio != null) control(LiveJson.message("divert").put("on", soundOn))
                 while (!over.get()) {
                     val f = connected.receive()
                     when (f.track) {
@@ -528,8 +526,10 @@ class ScreenViewer : ComponentActivity() {
     private fun toggleSound() {
         soundOn = !soundOn
         sound.muted = !soundOn
-        // Here: the computer goes quiet. Not here: it keeps its own sound.
-        control(LiveJson.message("divert").put("on", soundOn))
+        // Not here: the computer keeps its own sound. Here again: as it was asked for (quiet there
+        // only if the request said so).
+        val diverted = soundOn && watch?.request?.audio?.divert == true
+        control(LiveJson.message("divert").put("on", diverted))
     }
 
     companion object {
