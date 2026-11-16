@@ -173,6 +173,7 @@ final class SendSession: NSObject, SCStreamOutput, SCStreamDelegate {
     private var injector = Injector(area: CGDisplayBounds(CGMainDisplayID()))
     private let outbox = Outbox()
     private var ended = false
+    private var endedWhy: String?
     private var paused = false
     private var maxSide: Int
     private var fps: Int
@@ -202,11 +203,14 @@ final class SendSession: NSObject, SCStreamOutput, SCStreamDelegate {
 
     /// What the person chose in the picker for this session, if they chose first (Picker.keep).
     private let choice: String?
+    /// The watcher's name, for words ("Pixel 10 Pro didn't connect").
+    private let watcher: String
 
-    init(id: String, session: Data, key: Data, request: Message, video: VideoCodec, audio: String?, choice: String? = nil) throws {
+    init(id: String, session: Data, key: Data, request: Message, video: VideoCodec, audio: String?, choice: String? = nil, watcher: String = "The phone") throws {
         self.id = id
         self.request = request
         self.choice = choice
+        self.watcher = watcher
         self.video = video
         self.audio = audio
         let want = request.object("video") ?? [:]
@@ -231,7 +235,7 @@ final class SendSession: NSObject, SCStreamOutput, SCStreamDelegate {
                 let channel = try listener.accept()
                 DispatchQueue.main.async { self.arrived(channel) }
             } catch {
-                DispatchQueue.main.async { self.finish(why: "The phone didn't connect", tellApp: true) }
+                DispatchQueue.main.async { self.finish(why: "\(self.watcher) didn't connect", tellApp: true) }
             }
         }
         if let display = request.string("display") {
@@ -256,7 +260,7 @@ final class SendSession: NSObject, SCStreamOutput, SCStreamDelegate {
         SCShareableContent.getExcludingDesktopWindows(false, onScreenWindowsOnly: true) { content, error in
             DispatchQueue.main.async {
                 guard let content, let screen = content.displays.first(where: { $0.displayID == wanted }) ?? content.displays.first else {
-                    self.finish(why: "macOS didn't let OpenGarden show the screen", tellApp: true)
+                    self.finish(why: error == nil ? "That display isn't there" : "macOS didn't let OpenGarden show the screen", tellApp: true)
                     return
                 }
                 // Not OpenGarden's own windows: a mirror inside a mirror.
@@ -276,7 +280,12 @@ final class SendSession: NSObject, SCStreamOutput, SCStreamDelegate {
 
     private func arrived(_ channel: LiveChannel) {
         guard !ended else {
-            channel.close()
+            // It ended before the watcher was in: it hears why, not only that the connection went.
+            let why = endedWhy
+            DispatchQueue.global().async {
+                try? channel.send(json: LiveWire.Track.control, "ended", why.map { ["why": $0] } ?? [:])
+                channel.close()
+            }
             return
         }
         self.channel = channel
@@ -509,6 +518,7 @@ final class SendSession: NSObject, SCStreamOutput, SCStreamDelegate {
     func finish(why: String?, tellApp: Bool, tellWatcher: Bool = true) {
         guard !ended else { return }
         ended = true
+        endedWhy = why
         listener.close()
         stream?.stopCapture(completionHandler: nil)
         stream = nil

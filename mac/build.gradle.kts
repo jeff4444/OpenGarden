@@ -52,6 +52,8 @@ tasks.matching { it.name == "run" }.configureEach { dependsOn(buildMedia) }
 tasks.test {
     useJUnitPlatform()
     dependsOn(buildNative, buildMedia)
+    // Run again when Media changes, not only when the tests do.
+    inputs.files(buildMedia)
     systemProperty("opengarden.native", layout.buildDirectory.file("native/opengarden-native").get().asFile.absolutePath)
     // Media's self-test, and core's test vectors for the session's connection.
     systemProperty("opengarden.media", mediaBinary)

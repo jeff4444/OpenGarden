@@ -128,8 +128,8 @@ final class Injector {
         guard x != 0 || y != 0 else { return }
         scrollLeft.y -= Double(y)
         scrollLeft.x -= Double(x)
-        // Positive dx is towards the right of the content, the Mac's wheel the other way round.
-        post(CGEvent(scrollWheelEvent2Source: source, units: .pixel, wheelCount: 2, wheel1: y, wheel2: -x, wheel3: 0))
+        // dy > 0 scrolls down and dx > 0 right, as a web page's wheel; the Mac's wheel counts the other way.
+        post(CGEvent(scrollWheelEvent2Source: source, units: .pixel, wheelCount: 2, wheel1: -y, wheel2: -x, wheel3: 0))
     }
 
     private func key(_ message: Message) {

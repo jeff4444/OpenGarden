@@ -14,6 +14,7 @@ export JAVA_HOME
 
 ./gradlew -q :mac:bundleJars :mac:snapshots 2>&1 | grep -v "^WARNING\|^drew " || true
 sh mac/native/build.sh
+sh mac/media/build.sh
 value() { sed -n "s/^$1=//p" version.properties; }
 version="$(value major).$(value minor).$(value patch)"
 
@@ -35,6 +36,14 @@ for size in 16 32 128 256 512; do
     sips -z $((size * 2)) $((size * 2)) mac/build/snapshots/icon.png --out "$set/icon_${size}x${size}@2x.png" >/dev/null
 done
 iconutil -c icns "$set" -o "$app/Contents/Resources/OpenGarden.icns"
+
+# OpenGarden Media (mac/media), the app inside the app that shows and sends live sessions: its own
+# name, icon and bundle id, so a mirror window gets a Dock icon and full screen. The JVM starts it.
+media="$app/Contents/Helpers/OpenGarden Media.app"
+mkdir -p "$app/Contents/Helpers"
+# Without the extended attributes a build under Documents picks up, which signing refuses.
+ditto --norsrc --noextattr --noacl "mac/build/media/OpenGarden Media.app" "$media"
+cp "$app/Contents/Resources/OpenGarden.icns" "$media/Contents/Resources/OpenGarden.icns"
 
 cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -63,6 +72,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
     <key>NSDesktopFolderUsageDescription</key><string>OpenGarden lets your other devices see your Desktop and send files to it.</string>
     <key>NSDocumentsFolderUsageDescription</key><string>OpenGarden lets your other devices see your Documents folder and send files to it.</string>
     <key>NSDownloadsFolderUsageDescription</key><string>OpenGarden saves what your other devices send to this Mac in Downloads, and lets them see it.</string>
+    <key>NSScreenCaptureUsageDescription</key><string>OpenGarden shows this Mac's screen on your phone when you ask it to.</string>
 </dict>
 </plist>
 PLIST
@@ -75,10 +85,13 @@ xcrun clang -O2 -arch arm64 -mmacosx-version-min=13.0 -Wall -Werror mac/launcher
 # ties those to the signature, and an ad hoc signature is new with every build. Without one, ad
 # hoc. OPENGARDEN_SIGN_IDENTITY names another certificate, or "-" for ad hoc.
 identity="${OPENGARDEN_SIGN_IDENTITY:-$(security find-identity -v -p codesigning 2>/dev/null | sed -n 's/.*"\(Developer ID Application: [^"]*\)".*/\1/p' | head -1)}"
+# Inside out: OpenGarden Media first, as an app of its own, then OpenGarden around it.
 if [ -n "$identity" ] && [ "$identity" != "-" ]; then
+    codesign --force --timestamp=none --sign "$identity" "$media" || { echo "Couldn't sign OpenGarden Media with \"$identity\"." >&2; exit 1; }
     codesign --force --deep --timestamp=none --sign "$identity" "$app" || { echo "Couldn't sign with \"$identity\"." >&2; exit 1; }
     echo "Signed with $identity"
 else
+    codesign --force --sign - "$media" 2>/dev/null
     codesign --force --deep --sign - "$app" 2>/dev/null || echo "Not signed; it still runs on this Mac." >&2
 fi
 

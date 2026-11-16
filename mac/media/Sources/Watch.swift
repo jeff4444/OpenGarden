@@ -41,6 +41,9 @@ final class WatchSession: MirrorDelegate {
     /// Input and control go out on a queue of their own, so a slow network never holds up the window.
     private let outgoing = DispatchQueue(label: "opengarden.media.watch.out", qos: .userInteractive)
 
+    /// Sound packets heard, for the app's tests.
+    var soundPackets: Int { player?.packets ?? 0 }
+
     /// Every session watched now, by id. Main thread.
     static var all: [String: WatchSession] = [:]
 

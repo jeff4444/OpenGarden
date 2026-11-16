@@ -219,7 +219,19 @@ class MacLive(
         }
     }
 
+    /**
+     * "Open on Mac": a web link in the default browser (at [at] seconds, for a video that says
+     * where), or a file [from] sent to Downloads, `opengarden://downloads/<name>` (opened if it is
+     * a document, shown in Finder if it could run). No other `opengarden:` link is opened.
+     */
     override fun open(url: String, at: Double?, from: String) {
+        val download = "opengarden://downloads/"
+        if (url.startsWith(download)) {
+            val name = runCatching { java.net.URLDecoder.decode(url.removePrefix(download), Charsets.UTF_8) }.getOrNull() ?: return
+            layer.ask("open.download", 5) { put("name", name) }
+            return
+        }
+        if (url.startsWith("opengarden:")) return
         layer.ask("open", 5) {
             put("url", url)
             at?.let { put("at", it) }
@@ -280,6 +292,10 @@ class MacLive(
         }
         return result
     }
+
+    /** Of [devices], those that can show this Mac's screen (their offer shows a computer's): for choosing a phone. */
+    fun phonesForShowing(devices: Collection<String>): List<String> =
+        devices.filter { device -> runCatching { service?.offer(device)?.shows?.contains(Kind.COMPUTER) }.getOrNull() == true }
 
     /** Asks macOS for Screen Recording or Accessibility: only when the person pressed a button for it. */
     fun askScreenRecording(): Boolean = layer.ask("permission.ask") { put("what", "screen") }?.bool("given") ?: false

@@ -16,6 +16,7 @@
     along with this program.  If not, see <https://www.gnu.org/licenses/>.
 */
 
+import AppKit
 import CoreMedia
 import CoreVideo
 import Foundation
@@ -52,7 +53,12 @@ enum TestPeer {
             try? channel.send(track: LiveWire.Track.video, flags: unit.key ? LiveWire.Flags.key : 0, pts: unit.pts, payload: unit.data)
         }) else { return }
         try? channel.send(json: LiveWire.Track.control, "format", ["width": width, "height": height, "rotation": 0, "mirrored": false, "codec": "h264", "fps": 30])
+        // Silence with it, 20 ms at a time, as a phone's PCM comes.
+        try? channel.send(json: LiveWire.Track.control, "audio", ["codec": "pcm", "rate": 48_000, "channels": 2])
         for i in 0..<count {
+            if i % 2 == 0 {
+                for half in 0..<3 { try? channel.send(track: LiveWire.Track.audio, pts: Int64(i * 33_333 + half * 20_000), payload: Data(count: 3_840)) }
+            }
             var made: CVPixelBuffer?
             CVPixelBufferCreate(kCFAllocatorDefault, width, height, kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
                                 [kCVPixelBufferIOSurfacePropertiesKey: [:] as CFDictionary] as CFDictionary, &made)
@@ -76,6 +82,32 @@ enum TestPeer {
     }
 
     static func register() {
+        /// The newest mirror window's layout, and a picture of its controls (not the video, which
+        /// the system draws) to {path}: for checking the window without anyone looking.
+        Bridge.on("test.window") { ask, answer in
+            guard let mirror = MirrorWindow.open.last, let content = mirror.window.contentView else {
+                answer(["error": "missing"])
+                return
+            }
+            var said: Message = ["title": mirror.window.title, "frame": "\(mirror.window.frame)", "content": "\(content.frame)",
+                                 "video": "\(mirror.view.frame)", "layer": "\(mirror.output.layer.frame)",
+                                 "policy": NSApp.activationPolicy() == .regular ? "regular" : "accessory"]
+            if let format = mirror.view.format { said["format"] = "\(format.width)x\(format.height)" }
+            said["soundPackets"] = WatchSession.all.values.map(\.soundPackets).reduce(0, +)
+            said["pictures"] = mirror.output.shown
+            func tree(_ view: NSView, _ depth: Int) -> [String] {
+                let name = (view as? NSTextField)?.stringValue ?? (view as? NSButton)?.title ?? ""
+                let own = String(repeating: " ", count: depth) + "\(type(of: view)) \(view.frame) \(view.isHidden ? "hidden" : "") \(name)"
+                return [own] + view.subviews.flatMap { tree($0, depth + 1) }
+            }
+            said["views"] = tree(content, 0)
+            if let path = ask.string("path"), let bitmap = content.bitmapImageRepForCachingDisplay(in: content.bounds) {
+                content.cacheDisplay(in: content.bounds, to: bitmap)
+                said["saved"] = (try? bitmap.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))) != nil
+            }
+            answer(said)
+        }
+
         /// A source: {session, key, frames}. Answers the port; once a watcher is in it sends a
         /// format, the frames, and an input it expects to come back, then reports what it hears.
         Bridge.on("test.serve") { ask, answer in

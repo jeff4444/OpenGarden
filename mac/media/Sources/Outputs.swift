@@ -79,7 +79,8 @@ final class LayerOutput: VideoOutput {
     /// Seconds to hold each picture back; nil to show at once (see holdBack).
     private var delay: (() -> Double)?
     private var description: CMVideoFormatDescription?
-    private var shown = 0
+    /// Pictures handed to the layer, for the app's tests.
+    private(set) var shown = 0
     private var timebase: CMTimebase?
 
     init() {

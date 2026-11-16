@@ -100,6 +100,8 @@ final class MirrorWindow: NSObject, NSWindowDelegate {
             if !separate { tabs.setToolTip("Switch on Apps on the Mac on the phone itself first", forSegment: 1) }
             tabs.controlSize = .regular
             bar.addArrangedSubview(tabs)
+            // In a narrow window the buttons stay and the choice of screen steps aside.
+            bar.setVisibilityPriority(.detachOnlyIfNecessary, for: tabs)
         }
         let spacer = NSView()
         spacer.setContentHuggingPriority(.init(1), for: .horizontal)
@@ -176,6 +178,10 @@ final class MirrorWindow: NSObject, NSWindowDelegate {
         button.bezelStyle = .circular
         button.toolTip = name
         button.setAccessibilityLabel(name)
+        // Round and 30 points across, as drawn.
+        button.translatesAutoresizingMaskIntoConstraints = false
+        button.widthAnchor.constraint(equalToConstant: 30).isActive = true
+        button.heightAnchor.constraint(equalToConstant: 30).isActive = true
         return button
     }
 
@@ -487,12 +493,13 @@ final class MirrorView: NSView, NSTextInputClient, NSMenuItemValidation {
         send("mouse", ["a": "up", "b": "middle", "x": at.x, "y": at.y])
     }
 
-    /// In lines, positive dy towards the top of the content and dx towards its right.
+    /// In lines, as a web page's wheel counts them: dy > 0 scrolls down, dx > 0 scrolls right.
+    /// (The Mac's own deltas say which way the content moves, so they are turned round.)
     override func scrollWheel(with event: NSEvent) {
         guard inside(event) else { return }
         let at = position(event)
         let perLine: CGFloat = event.hasPreciseScrollingDeltas ? 10 : 1
-        let dy = event.scrollingDeltaY / perLine
+        let dy = -event.scrollingDeltaY / perLine
         let dx = -event.scrollingDeltaX / perLine
         guard dx != 0 || dy != 0 else { return }
         send("scroll", ["x": at.x, "y": at.y, "dx": Double(dx), "dy": Double(dy)])

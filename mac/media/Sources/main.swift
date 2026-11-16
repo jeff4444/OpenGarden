@@ -27,6 +27,7 @@
 
 import AppKit
 import Foundation
+import UniformTypeIdentifiers
 
 if CommandLine.arguments.contains("--self-test") {
     exit(SelfTest.run(CommandLine.arguments) ? 0 : 1)
@@ -85,7 +86,8 @@ Bridge.on("send") { ask, answer in
         return
     }
     do {
-        let sending = try SendSession(id: id, session: session, key: key, request: request, video: video, audio: codecs.audio, choice: ask.string("choice"))
+        let sending = try SendSession(id: id, session: session, key: key, request: request, video: video, audio: codecs.audio,
+                                      choice: ask.string("choice"), watcher: ask.string("watcher") ?? "The phone")
         sending.start()
         var said: Message = ["port": sending.port, "video": video.rawValue]
         if let audio = codecs.audio { said["audio"] = audio }
@@ -130,6 +132,43 @@ Bridge.on("open") { ask, answer in
         url = parts.url ?? url
     }
     answer(["opened": NSWorkspace.shared.open(url)])
+}
+
+/// "Open on Mac" for a file the phone sent: {name}, in Downloads (the newest of that name, if the
+/// Mac renamed it as it came). Pictures, films, sound, PDFs, text and documents open in their own
+/// apps; anything that could run (an app, a script, an installer) is only shown in Finder, since
+/// it came from another device and nobody at this Mac chose to run it.
+Bridge.on("open.download") { ask, answer in
+    guard let name = ask.string("name").map({ ($0 as NSString).lastPathComponent }), !name.isEmpty, name != "..", name != "." else {
+        answer(["error": "failed"])
+        return
+    }
+    let downloads = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask)[0]
+    let stem = (name as NSString).deletingPathExtension
+    let ext = (name as NSString).pathExtension
+    let found = ((try? FileManager.default.contentsOfDirectory(at: downloads, includingPropertiesForKeys: [.contentModificationDateKey])) ?? [])
+        .filter { url in
+            let other = url.deletingPathExtension().lastPathComponent
+            return url.lastPathComponent == name || (url.pathExtension == ext && other.hasPrefix(stem + " ") && other.count <= stem.count + 5)
+        }
+        .max { a, b in
+            let one = (try? a.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+            let two = (try? b.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+            return one < two
+        }
+    guard let file = found else {
+        answer(["error": "missing"])
+        return
+    }
+    let type = (try? file.resourceValues(forKeys: [.contentTypeKey]))?.contentType
+    let runs: [UTType] = [.executable, .application, .applicationBundle, .script, .shellScript, .unixExecutable, .package, .diskImage, UTType("com.apple.installer-package-archive") ?? .package]
+    let opens: [UTType] = [.image, .movie, .audio, .pdf, .plainText, .presentation, .spreadsheet, .rtf]
+    if let type, !runs.contains(where: type.conforms), opens.contains(where: type.conforms) {
+        answer(["opened": NSWorkspace.shared.open(file)])
+    } else {
+        NSWorkspace.shared.activateFileViewerSelecting([file])
+        answer(["shown": true])
+    }
 }
 
 /// Asks macOS for Screen Recording ("screen") or Accessibility ("accessibility"): only when the
