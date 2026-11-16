@@ -95,7 +95,36 @@ class LiveProbe : Activity() {
                     live.show(Watch(session, "probe", "Test picture", DeviceKind.MAC, request, Output.WINDOW, connect), this)
                 }
             }
-            else -> say("what: viewer, relay, codecs or offer")
+            // A real session with a garden device: this phone invites it to watch.
+            //   ... --es what invite --es to "Jeff's MacBook Pro" [--es kind screen|app|newdisplay] [--ez picture true]
+            //   ... --es what sessions      the sessions running, by kind and peer
+            //   ... --es what stop          ends them all
+            "invite", "sessions", "stop" -> {
+                val garden = (application as me.kavishdevar.librepods.LibrePodsApplication).garden
+                val state = garden.member.state
+                when (what) {
+                    "sessions" -> say("sessions: " + garden.live.sessions.joinToString { "${it.kind} ${if (it.sending) "to" else "from"} ${state.devices.firstOrNull { d -> d.id == it.peer }?.name} ${it.output}" })
+                    "stop" -> garden.live.sessions.forEach { garden.live.stop(it.id) }.also { say("stopping ${garden.live.sessions.size}") }
+                    else -> {
+                        val name = intent.getStringExtra("to").orEmpty()
+                        val device = state.devices.firstOrNull { it.name.equals(name, ignoreCase = true) || it.id.startsWith(name) }
+                        if (device == null) {
+                            say("no device called '$name'; linked: " + state.devices.filter { it.id in state.linked }.joinToString { it.name })
+                        } else {
+                            val request = when (intent.getStringExtra("kind") ?: "screen") {
+                                "app" -> Request(Kind.APP, video = if (intent.getBooleanExtra("picture", false)) dev.opengarden.core.live.VideoWant() else null, audio = AudioWant(divert = true), control = intent.getBooleanExtra("picture", false))
+                                "newdisplay" -> Request(Kind.SCREEN, display = Request.NEW_DISPLAY, control = true)
+                                else -> Request(Kind.SCREEN, display = Request.MAIN_DISPLAY, control = true)
+                            }
+                            val started = SystemClock.elapsedRealtime()
+                            garden.live.invite(device.id, request).whenComplete { _, error ->
+                                say(if (error == null) "invited ${device.name} in ${SystemClock.elapsedRealtime() - started} ms: ${request.kind}" else "invite refused: ${(error.cause ?: error).message}")
+                            }
+                        }
+                    }
+                }
+            }
+            else -> say("what: viewer, relay, codecs, offer, invite, sessions or stop")
         }
         finish()
     }

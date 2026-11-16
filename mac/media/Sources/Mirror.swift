@@ -204,6 +204,7 @@ final class MirrorWindow: NSObject, NSWindowDelegate {
     /// Closes without telling the session (it ended at the other end, or the app ended it).
     func close() {
         stopping = true
+        window.orderOut(nil)
         window.close()
     }
 
@@ -280,7 +281,10 @@ final class MirrorWindow: NSObject, NSWindowDelegate {
         frame.origin.x = max(visible.minX, min(frame.origin.x, visible.maxX - frame.width))
         frame.origin.y = max(visible.minY, min(frame.origin.y, visible.maxY - frame.height))
         window.contentMinSize = NSSize(width: max(200, width / 4) + 2 * Self.side, height: max(200, height / 4) + Self.top + Self.bottom)
-        window.setFrame(frame, display: true, animate: window.isVisible)
+        // Not animated: in this menu-bar-only app the resize animation could stall (a blocking
+        // NSAnimation that never ended), and a window still animating ignored close(), so the
+        // mirror stayed open after its session ended.
+        window.setFrame(frame, display: true, animate: false)
     }
 
     // MARK: NSWindowDelegate
