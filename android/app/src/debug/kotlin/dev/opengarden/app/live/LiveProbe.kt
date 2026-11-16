@@ -99,6 +99,24 @@ class LiveProbe : Activity() {
             //   ... --es what invite --es to "Jeff's MacBook Pro" [--es kind screen|app|newdisplay] [--ez picture true]
             //   ... --es what sessions      the sessions running, by kind and peer
             //   ... --es what stop          ends them all
+            // This phone asks a computer for its screen, as the computer's page's "Show its screen" does.
+            //   ... --es what watch --es from "Desktop"
+            "watch" -> {
+                val garden = (application as me.kavishdevar.librepods.LibrePodsApplication).garden
+                val state = garden.member.state
+                val name = intent.getStringExtra("from").orEmpty()
+                val device = state.devices.firstOrNull { it.name.equals(name, ignoreCase = true) || it.id.startsWith(name) }
+                if (device == null) {
+                    say("no device called '$name'; linked: " + state.devices.filter { it.id in state.linked }.joinToString { it.name })
+                } else {
+                    val offer = garden.live.offer(device.id)
+                    val request = Request(Kind.COMPUTER, video = dev.opengarden.core.live.VideoWant(), audio = AudioWant(divert = false), control = offer?.control == true)
+                    val started = SystemClock.elapsedRealtime()
+                    garden.live.start(device.id, request, Output.WINDOW).whenComplete { id, error ->
+                        say(if (error == null) "watching ${device.name} (session ${id.take(6)}) in ${SystemClock.elapsedRealtime() - started} ms" else "refused: ${(error.cause ?: error).message}")
+                    }
+                }
+            }
             "invite", "sessions", "stop" -> {
                 val garden = (application as me.kavishdevar.librepods.LibrePodsApplication).garden
                 val state = garden.member.state
