@@ -111,6 +111,10 @@ final class LiveHub {
     /** Other features' kinds, by name ("camera"). Set before the app connects. */
     static final Map<String, Maker> makers = new HashMap<>();
 
+    static {
+        makers.put("camera", new CameraSession.Maker());
+    }
+
     private final class Slot implements Sink {
         final int id;
         final String kind;
@@ -343,11 +347,7 @@ final class LiveHub {
                     break;
                 default: {
                     Maker maker = makers.get(kind);
-                    if (maker == null) {
-                        throw new Refused("camera".equals(kind)
-                                ? "The phone's helper can't send its camera yet."
-                                : "The phone's helper doesn't send that.");
-                    }
+                    if (maker == null) throw new Refused("The phone's helper doesn't send that.");
                     s.other = maker.start(id, m, s);
                     JSONObject chosen = s.other.chosen();
                     if (chosen != null) {

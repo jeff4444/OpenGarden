@@ -222,6 +222,9 @@ final class LiveTest {
             case "tone":
                 tone(Double.parseDouble(arg));
                 break;
+            case "msg": // any live.* message for the slot, e.g. msg:{"t":"live.camera.zoom","ratio":2}
+                send(channel, new JSONObject(arg).put("slot", SLOT));
+                break;
             case "bitrate":
                 send(channel, new JSONObject().put("t", "live.bitrate").put("slot", SLOT).put("bps", Integer.parseInt(arg)));
                 break;
