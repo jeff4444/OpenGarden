@@ -97,6 +97,15 @@ import dev.opengarden.core.SecureChannel;
  *   to the app    {"t":"mic.wanted","on"}   an app started or stopped recording through it
  * The microphone goes back to the phone's own when the app's connection does.
  *
+ * And live sessions (see LiveHub): the phone's screen, mirrored or on a separate display, one
+ * app's sound and picture, and input, for the app to relay to a watcher. Only the shell may
+ * capture the screen without asking every time, take other apps' sound, and put input in.
+ *   from the app  {"t":"live.start","slot","kind",...}, live.stop, live.keyframe, live.bitrate,
+ *                 live.switch, live.divert, live.pause, live.offer; input on channel 7
+ *   to the app    live.started, live.format, live.audio, live.ended, live.offer;
+ *                 pictures on channel 5, sound on channel 6
+ * They all stop when the app's connection does.
+ *
  * Most of the clipboard handling is ClipBridge's helper, kept as it was.
  */
 public final class Main {
@@ -111,6 +120,10 @@ public final class Main {
     static final int CH_DATA = 2;
     static final int CH_HEAD = 3;
     static final int CH_MIC = 4;
+    /** Live sessions: pictures out, sound out, input in (see LiveHub). */
+    static final int CH_VIDEO = 5;
+    static final int CH_SOUND = 6;
+    static final int CH_INPUT = 7;
     static final int CHUNK = 256 * 1024;
     static final String LABEL = "OpenGarden";
     static final String EXTRA_SUPPRESS_OVERLAY = "com.android.systemui.SUPPRESS_CLIPBOARD_OVERLAY";
@@ -457,6 +470,7 @@ public final class Main {
         if (old != null) old.close(); // a new connection replaces the old one
         headStop(); // and whatever head tracker the old one asked for goes with it
         micStop();
+        live.attach(s); // and its live sessions
         Log.i("the app connected");
         if (interactive != awake) notifyAwake(); // the screen changed while we were saying hello
         sender.execute(() -> deliver(s)); // a copy made while no app was connected
@@ -472,8 +486,12 @@ public final class Main {
             Log.i("the app disconnected");
             headStop(); // nobody is left to say where the head points
             micStop(); // nor to send the AirPods' sound
+            live.detach(s); // nor to relay what is captured
         }
     }
+
+    /** Live sessions: screen, sound and input, by slot. */
+    private final LiveHub live = new LiveHub();
 
     /** Whether the person wants what they copy shared; the app says so each time it connects and when it changes. */
     private volatile boolean share = false;
@@ -970,6 +988,10 @@ public final class Main {
                     micSound(f.getBody());
                     continue;
                 }
+                if (f.getChannel() == CH_INPUT) {
+                    live.input(f.getBody());
+                    continue;
+                }
                 if (f.getChannel() != CH_JSON) continue;
                 JSONObject m = new JSONObject(new String(f.getBody(), StandardCharsets.UTF_8));
                 switch (m.optString("t")) {
@@ -1012,6 +1034,7 @@ public final class Main {
                         }
                         break;
                     default:
+                        if (m.optString("t").startsWith("live.")) live.handle(m);
                         break;
                 }
             }

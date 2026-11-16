@@ -28,11 +28,18 @@ import java.nio.charset.StandardCharsets;
  *   CLASSPATH=$(pm path dev.opengarden.dev | head -1 | cut -d: -f2) app_process / dev.opengarden.helper.daemon.Tool get
  * Prints what is on the clipboard (types, sizes and hashes; never the contents).
  *   ... Tool set "some text"   puts plain text on the clipboard, as the shell.
+ *   ... Tool live SECONDS START_JSON [ACTION@SECONDS ...]   debug builds only: stands in for the
+ *       app and runs one live session through the running helper (see LiveTest).
  */
 public final class Tool {
     public static void main(String[] args) throws Exception {
-        ShellClipboard cb = new ShellClipboard();
         String cmd = args.length > 0 ? args[0] : "get";
+        if (cmd.equals("live") || cmd.equals("live-daemon")) {
+            LiveTest.run(args);
+            System.exit(0);
+            return;
+        }
+        ShellClipboard cb = new ShellClipboard();
         if (cmd.equals("set") && args.length > 1) {
             System.out.println(cb.set(ClipData.newPlainText("tool", args[1])) ? "ok" : "failed");
             return;

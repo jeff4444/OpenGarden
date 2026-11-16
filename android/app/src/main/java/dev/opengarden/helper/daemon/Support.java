@@ -266,3 +266,85 @@ final class ContentIo {
         }
     }
 }
+
+/**
+ * The process's main looper, on a thread of its own. Android's audio and display classes look for
+ * one (they make Handlers as they are built), and app_process never made one. The microphone mix
+ * and the live sessions share it; nothing slow may run on it.
+ */
+final class MainLooper {
+    private static android.os.Handler handler;
+
+    private MainLooper() {
+    }
+
+    static synchronized android.os.Handler get() throws InterruptedException {
+        if (handler != null) return handler;
+        java.util.concurrent.CountDownLatch up = new java.util.concurrent.CountDownLatch(1);
+        Thread t = new Thread(() -> {
+            android.os.Looper.prepareMainLooper();
+            handler = new android.os.Handler(android.os.Looper.myLooper());
+            up.countDown();
+            android.os.Looper.loop();
+        }, "main-looper");
+        t.setDaemon(true);
+        t.start();
+        up.await();
+        return handler;
+    }
+
+    /** Runs [work] on the looper's thread and waits for it, at most [ms]. */
+    static <T> T call(java.util.concurrent.Callable<T> work, long ms) throws Exception {
+        android.os.Handler h = get();
+        if (android.os.Looper.myLooper() == h.getLooper()) return work.call();
+        java.util.concurrent.FutureTask<T> task = new java.util.concurrent.FutureTask<>(work);
+        h.post(task);
+        try {
+            return task.get(ms, TimeUnit.MILLISECONDS);
+        } catch (java.util.concurrent.ExecutionException e) {
+            Throwable c = e.getCause();
+            if (c instanceof Exception) throw (Exception) c;
+            throw e;
+        }
+    }
+
+    /** The shell's Context, made on the looper's thread as it must be. */
+    static android.content.Context context() throws Exception {
+        return call(ShellContext::get, 5000);
+    }
+}
+
+/** Runs a platform shell tool (am, cmd) as this process's user, and waits a little for it. */
+final class Shell {
+    private Shell() {
+    }
+
+    /** The tool's exit code, or -1 if it couldn't run or took too long. Its output is dropped. */
+    static int run(String... command) {
+        Process p = null;
+        try {
+            p = new ProcessBuilder(command).redirectErrorStream(true).redirectOutput(new File("/dev/null")).start();
+            if (!p.waitFor(10, TimeUnit.SECONDS)) return -1;
+            return p.exitValue();
+        } catch (Throwable t) {
+            return -1;
+        } finally {
+            if (p != null) p.destroy();
+        }
+    }
+
+    /** The tool's output (at most 64 KiB), or "" if it couldn't run. */
+    static String output(String... command) {
+        Process p = null;
+        try {
+            p = new ProcessBuilder(command).redirectErrorStream(true).start();
+            byte[] out = Io.readAll(p.getInputStream());
+            p.waitFor(10, TimeUnit.SECONDS);
+            return new String(out, 0, Math.min(out.length, 64 * 1024), StandardCharsets.UTF_8);
+        } catch (Throwable t) {
+            return "";
+        } finally {
+            if (p != null) p.destroy();
+        }
+    }
+}
