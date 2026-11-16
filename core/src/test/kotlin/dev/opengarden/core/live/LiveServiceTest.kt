@@ -1,0 +1,425 @@
+/*
+    OpenGarden: one garden for your Android phones, Macs and earbuds.
+    Copyright (C) 2026 OpenGarden contributors
+
+    This program is free software: you can redistribute it and/or modify
+    it under the terms of the GNU General Public License as published by
+    the Free Software Foundation, either version 3 of the License, or
+    any later version.
+
+    This program is distributed in the hope that it will be useful,
+    but WITHOUT ANY WARRANTY; without even the implied warranty of
+    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+    GNU General Public License for more details.
+
+    You should have received a copy of the GNU General Public License
+    along with this program.  If not, see <https://www.gnu.org/licenses/>.
+*/
+
+package dev.opengarden.core.live
+
+import dev.opengarden.core.DeviceKind
+import dev.opengarden.core.Invite
+import dev.opengarden.core.Member
+import dev.opengarden.core.base64UrlToBytes
+import dev.opengarden.core.live.LiveChannel.Companion.Flags
+import dev.opengarden.core.live.LiveChannel.Companion.Track
+import dev.opengarden.core.pages.Proxy
+import dev.opengarden.core.pages.TestDevice
+import dev.opengarden.core.pages.await
+import dev.opengarden.core.pages.eventually
+import java.io.Closeable
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.TimeUnit
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertContentEquals
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/**
+ * Live sessions between real members on this machine's loopback: a Mac watching a phone. The
+ * platforms are made up (LiveFakes.kt) but use real [LiveChannel]s; the links, the messages on
+ * channel 17 and the sessions' connections are the real thing.
+ */
+class LiveServiceTest {
+    private val closing = ArrayList<Closeable>()
+    private val homes = ArrayList<TestDevice>()
+
+    @AfterTest
+    fun stop() {
+        closing.reversed().forEach { runCatching { it.close() } }
+        homes.forEach { it.home.deleteRecursively() }
+    }
+
+    private val phoneOffers = Offer(
+        sends = setOf(Kind.SCREEN, Kind.APP),
+        shows = setOf(Kind.COMPUTER),
+        displays = listOf(Display(Request.MAIN_DISPLAY, "Screen", 1080, 2424)),
+        cameras = listOf(Camera("0", "Back", Facing.BACK, "wide", zoom = listOf(0.6f, 7f), torch = true, focus = true)),
+        encodes = setOf(Codec.H264, Codec.H265, Codec.OPUS),
+        decodes = setOf(Codec.H264, Codec.H265, Codec.OPUS),
+        control = true,
+        separate = true,
+        needs = mapOf(Kind.CAMERA to "The camera needs a permission on Pixel 10 Pro."),
+    )
+
+    private val macOffers = Offer(
+        sends = setOf(Kind.COMPUTER),
+        shows = setOf(Kind.SCREEN, Kind.APP, Kind.CAMERA),
+        displays = listOf(Display("1", "Built-in Retina Display", 3024, 1964)),
+        encodes = setOf(Codec.H264, Codec.H265),
+        decodes = setOf(Codec.H264, Codec.H265, Codec.OPUS, Codec.AAC),
+    )
+
+    private fun device(name: String, kind: DeviceKind, host: FakeHost?) =
+        LiveDevice(name, kind, host).also { closing += it; homes += it.device }.open()
+
+    private fun mac(host: FakeHost? = FakeHost(macOffers)) = device("Jeff's MacBook Pro", DeviceKind.MAC, host).also { it.member.start() }
+    private fun phone(host: FakeHost? = FakeHost(phoneOffers)) = device("Pixel 10 Pro", DeviceKind.PHONE, host)
+
+    /** [joiner] joins [first]'s garden, through a proxy that can cut the link if asked, and they hear each other's offer. */
+    private fun join(joiner: LiveDevice, first: LiveDevice, proxied: Boolean = false): Proxy? {
+        val invite = Invite.decode(first.member.invite()!!)!!
+        val proxy = if (proxied) Proxy(invite.port).also { closing += it } else null
+        joiner.member.join(if (proxy != null) invite.copy(port = proxy.port) else invite)
+        eventually("${joiner.name} is linked to ${first.name}") { first.id in joiner.member.state.linked && joiner.id in first.member.state.linked }
+        eventually("they hear each other's offer") { first.live.offer(joiner.id) != null && joiner.live.offer(first.id) != null }
+        return proxy
+    }
+
+    private fun heard(device: LiveDevice) = Heard().also { closing += device.live.listen(it) }
+
+    private fun <T> CompletableFuture<T>.refused(): LiveError {
+        val error = try {
+            get(10, TimeUnit.SECONDS)
+            null
+        } catch (e: ExecutionException) {
+            e.cause
+        }
+        return error as? LiveError ?: throw AssertionError("expected a LiveError, got ${error ?: "an answer"}")
+    }
+
+    /** A Mac watching a phone's screen, both ends connected. */
+    private fun watching(mac: LiveDevice, phone: LiveDevice, request: Request = Request(Kind.SCREEN, display = Request.MAIN_DISPLAY)): String {
+        val id = mac.live.start(phone.id, request).await()
+        eventually("both ends are connected") { phone.host!!.sending[id] != null && mac.host!!.watching[id] != null }
+        return id
+    }
+
+    // ---- Offers -----------------------------------------------------------------------------------
+
+    @Test
+    fun `devices hear what each other offers as they link, and again as it changes`() {
+        val mac = mac()
+        val phone = phone()
+        val macHeard = heard(mac)
+        join(phone, mac)
+
+        // The camera is off until the person switches it on, and a separate screen isn't allowed.
+        val offer = mac.live.offer(phone.id)!!
+        assertEquals(setOf(Kind.SCREEN, Kind.APP), offer.sends)
+        assertEquals(emptyMap(), offer.needs)
+        assertFalse(offer.separate)
+        assertEquals(phoneOffers.displays, offer.displays)
+        assertEquals(phoneOffers.cameras, offer.cameras)
+        assertEquals(Offer.VERSION, offer.version)
+        assertEquals(macOffers.shows, phone.live.offer(mac.id)!!.shows)
+        assertEquals(offer, phone.live.ownOffer())
+        assertTrue(macHeard.offers.any { it.first == phone.id && it.second == offer })
+
+        phone.live.share(Kind.CAMERA, true)
+        eventually("the Mac hears the camera needs a permission") { mac.live.offer(phone.id)!!.needs[Kind.CAMERA] == "The camera needs a permission on Pixel 10 Pro." }
+        phone.live.separateAllowed = true
+        eventually("the Mac hears a separate screen may be made") { mac.live.offer(phone.id)!!.separate }
+        phone.host!!.now = phoneOffers.copy(sends = phoneOffers.sends + Kind.CAMERA, needs = emptyMap())
+        phone.live.offerChanged()
+        eventually("the Mac hears the camera is ready") { Kind.CAMERA in mac.live.offer(phone.id)!!.sends }
+        phone.live.share(Kind.SCREEN, false)
+        eventually("the Mac hears the screen is off") { mac.live.offer(phone.id)!!.sends == setOf(Kind.APP, Kind.CAMERA) }
+        eventually("and its listener heard each") { macHeard.offers.last().second == mac.live.offer(phone.id) }
+
+        // The switches are kept.
+        phone.close()
+        val again = LiveService(Member(phone.device).also { closing += it }, FakeHost(phoneOffers), java.io.File(phone.device.home, "live")).also { closing += it }
+        assertTrue(again.sharing(Kind.CAMERA))
+        assertFalse(again.sharing(Kind.SCREEN))
+        assertTrue(again.sharing(Kind.APP))
+        assertTrue(again.sharing(Kind.COMPUTER))
+        assertTrue(again.separateAllowed)
+    }
+
+    @Test
+    fun `an offer from a newer version is read for what this one knows`() {
+        val newer = """{"version":2,"sends":["screen","hologram"],"shows":["app"],"encodes":["h264","h266"],"needs":{"hologram":"Later.","camera":"A permission."},
+            |"cameras":[{"id":"0","name":"Back","facing":"back"},{"id":"9","name":"Under","facing":"below"}],"later":true}""".trimMargin()
+        val offer = LiveService.readOffer(newer)!!
+        assertEquals(2, offer.version)
+        assertEquals(setOf(Kind.SCREEN), offer.sends)
+        assertEquals(setOf(Codec.H264), offer.encodes)
+        assertEquals(mapOf(Kind.CAMERA to "A permission."), offer.needs)
+        assertEquals(listOf("0"), offer.cameras.map { it.id })
+    }
+
+    @Test
+    fun `a device without live sessions offers nothing, and an older app is never asked`() {
+        val mac = mac(host = null)
+        val phone = phone()
+        join(phone, mac)
+        assertEquals(Offer(), phone.live.offer(mac.id))
+        assertEquals(Offer(), mac.live.ownOffer())
+        val cant = mac.live.start(phone.id, Request(Kind.SCREEN)).refused()
+        assertEquals(LiveError.Code.NOT_OFFERED, cant.code)
+        assertEquals("Jeff's MacBook Pro can't show a screen from another device.", cant.words)
+        val sends = phone.live.start(mac.id, Request(Kind.COMPUTER)).refused()
+        assertEquals(LiveError.Code.NOT_OFFERED, sends.code)
+        assertEquals("Jeff's MacBook Pro can't send its screen.", sends.words)
+        val opens = phone.live.open(mac.id, "https://example.com/").refused()
+        assertEquals("Jeff's MacBook Pro can't open links.", opens.words)
+
+        // An older app: it has no channel 17 feature that speaks, only one that listens.
+        val old = TestDevice("Old PC", DeviceKind.PC).also { closing += it; homes += it }.open()
+        val said = CopyOnWriteArrayList<Int>()
+        old.member.add(object : Member.Feature {
+            override val channel = LiveService.CHANNEL
+            override fun received(member: String, body: ByteArray) {
+                said += body[0].toInt()
+            }
+        })
+        old.member.join(Invite.decode(phone.member.invite()!!)!!)
+        eventually("the old PC is linked") { old.id in phone.member.state.linked }
+        eventually("it hears the phone's offer") { 1 in said }
+        assertNull(phone.live.offer(old.id))
+        val older = phone.live.start(old.id, Request(Kind.COMPUTER)).refused()
+        assertEquals(LiveError.Code.NOT_OFFERED, older.code)
+        assertEquals("Old PC needs a newer OpenGarden for this.", older.words)
+        assertEquals(LiveError.Code.NOT_OFFERED, phone.live.open(old.id, "https://example.com/").refused().code)
+        Thread.sleep(300)
+        assertEquals(setOf(1), said.toSet())
+    }
+
+    // ---- Sessions ---------------------------------------------------------------------------------
+
+    @Test
+    fun `a session is granted, connects, and carries frames both ways on all four tracks`() {
+        val mac = mac()
+        val phone = phone()
+        join(phone, mac)
+        val macHeard = heard(mac)
+        val phoneHeard = heard(phone)
+        val request = Request(Kind.SCREEN, display = Request.MAIN_DISPLAY, control = true)
+        val id = mac.live.start(phone.id, request, Output.PREVIEW).await()
+        eventually("both ends are connected") { phone.host!!.sending[id] != null && mac.host!!.watching[id] != null }
+
+        // The grant: the phone's address on its link to the Mac first, a fresh key, the codecs chosen.
+        val grant = mac.host!!.grants[id]!!
+        assertEquals(id, grant.session)
+        assertEquals("127.0.0.1", grant.hosts.first())
+        assertEquals(16, grant.session.base64UrlToBytes().size)
+        assertEquals(32, grant.key.base64UrlToBytes().size)
+        assertEquals(Codec.H264, grant.video)
+        assertEquals(Codec.OPUS, grant.audio)
+        assertEquals(request, phone.host!!.requests[id])
+        assertEquals(Output.PREVIEW, mac.host!!.outputs[id])
+
+        val watched = mac.live.sessions.single()
+        assertEquals(id, watched.id)
+        assertEquals(phone.id, watched.peer)
+        assertFalse(watched.sending)
+        assertEquals(Output.PREVIEW, watched.output)
+        assertEquals(request, watched.request)
+        val sent = phone.live.sessions.single()
+        assertEquals(id, sent.id)
+        assertEquals(mac.id, sent.peer)
+        assertTrue(sent.sending)
+        eventually("each end's screens heard of it") { macHeard.sessions.lastOrNull()?.size == 1 && phoneHeard.sessions.lastOrNull()?.size == 1 }
+
+        val source = phone.host!!.sending[id]!!
+        val watcher = mac.host!!.watching[id]!!
+        val payloads = listOf("""{"t":"format","width":1080,"height":2424,"rotation":0}""".toByteArray(), byteArrayOf(0, 0, 0, 1, 0x65, 1, 2), byteArrayOf(9, 9), """{"t":"camera.state","zoom":2.0}""".toByteArray())
+        for (track in 0..3) source.send(track, if (track == Track.VIDEO) Flags.KEY else 0, track * 1000L, payloads[track])
+        for (track in 0..3) watcher.send(track, 0, 0, payloads[3 - track])
+        eventually("the Mac has the phone's four frames") { mac.host.heard[id]?.size == 4 }
+        eventually("the phone has the Mac's four") { phone.host.heard[id]?.size == 4 }
+        mac.host.heard[id]!!.forEachIndexed { track, frame ->
+            assertEquals(track, frame.track)
+            assertEquals(track * 1000L, frame.pts)
+            assertContentEquals(payloads[track], frame.payload)
+        }
+        assertEquals(Flags.KEY, mac.host.heard[id]!![Track.VIDEO].flags)
+        phone.host.heard[id]!!.forEachIndexed { track, frame -> assertContentEquals(payloads[3 - track], frame.payload) }
+
+        // The preview comes from the host.
+        val pictures = CopyOnWriteArrayList<ByteArray>()
+        mac.live.preview(id) { pictures += it }.close()
+        assertEquals(1, pictures.size)
+    }
+
+    @Test
+    fun `a device refuses in words what it doesn't send now`() {
+        val mac = mac()
+        val phone = phone()
+        join(phone, mac)
+
+        fun refusal(request: Request) = mac.live.start(phone.id, request).refused()
+
+        val camera = refusal(Request(Kind.CAMERA, camera = "0"))
+        assertEquals(LiveError.Code.NOT_OFFERED, camera.code)
+        assertEquals("The camera is switched off on Pixel 10 Pro.", camera.words)
+
+        phone.live.share(Kind.CAMERA, true)
+        val permission = refusal(Request(Kind.CAMERA, camera = "0"))
+        assertEquals(LiveError.Code.NEEDS_PERMISSION, permission.code)
+        assertEquals("The camera needs a permission on Pixel 10 Pro.", permission.words)
+
+        val computer = refusal(Request(Kind.COMPUTER))
+        assertEquals(LiveError.Code.NOT_OFFERED, computer.code)
+        assertEquals("Pixel 10 Pro can't send its screen.", computer.words)
+
+        val separate = refusal(Request(Kind.SCREEN, display = Request.NEW_DISPLAY))
+        assertEquals("Separate screens are switched off on Pixel 10 Pro.", separate.words)
+
+        phone.host!!.refusal = LiveError(LiveError.Code.BUSY, "Pixel 10 Pro is already sending its screen.")
+        val busy = refusal(Request(Kind.SCREEN))
+        assertEquals(LiveError.Code.BUSY, busy.code)
+        assertEquals("Pixel 10 Pro is already sending its screen.", busy.words)
+
+        phone.host.refusal = IllegalStateException("encoder: 0x80001001")
+        val failed = refusal(Request(Kind.APP))
+        assertEquals(LiveError.Code.FAILED, failed.code)
+        assertEquals("Pixel 10 Pro couldn't send an app's sound.", failed.words)
+
+        phone.host.refusal = null
+        phone.live.share(Kind.SCREEN, false)
+        val off = refusal(Request(Kind.SCREEN))
+        assertEquals(LiveError.Code.NOT_OFFERED, off.code)
+        assertEquals("Screen sharing is switched off on Pixel 10 Pro.", off.words)
+
+        // Nothing was left running at the phone, nor at the Mac.
+        assertEquals(emptyList(), phone.live.sessions)
+        assertEquals(emptyList(), mac.live.sessions)
+        assertTrue(phone.host.sending.isEmpty())
+    }
+
+    @Test
+    fun `a device that doesn't answer is given up on, in words`() {
+        val mac = mac()
+        val pc = TestDevice("Quiet PC", DeviceKind.PC).also { closing += it; homes += it }.open()
+        // It says it offers something, then never answers anything.
+        pc.member.add(object : Member.Feature {
+            override val channel = LiveService.CHANNEL
+            override fun linked(member: String) {
+                pc.member.send(member, LiveService.CHANNEL, byteArrayOf(1) + """{"sends":["computer"]}""".toByteArray())
+            }
+            override fun received(member: String, body: ByteArray) {}
+        })
+        pc.member.join(Invite.decode(mac.member.invite()!!)!!)
+        eventually("the Mac hears the PC's offer") { mac.live.offer(pc.id) != null }
+        mac.live.answerMs = 300
+        val silent = mac.live.start(pc.id, Request(Kind.COMPUTER)).refused()
+        assertEquals(LiveError.Code.FAILED, silent.code)
+        assertEquals("Quiet PC didn't answer.", silent.words)
+        assertEquals("Quiet PC didn't answer.", mac.live.open(pc.id, "https://example.com/").refused().words)
+    }
+
+    @Test
+    fun `either end can stop a session, and the other hears why`() {
+        val mac = mac()
+        val phone = phone()
+        join(phone, mac)
+        val macHeard = heard(mac)
+        val phoneHeard = heard(phone)
+
+        // The phone stops it.
+        val first = watching(mac, phone)
+        phone.live.stop(first)
+        eventually("the Mac hears it end") { macHeard.ended.contains(first to null) }
+        eventually("and its host ended it") { mac.host!!.ends.contains(first to null) && phone.host!!.ends.contains(first to null) }
+        assertEquals(emptyList(), mac.live.sessions)
+        assertEquals(emptyList(), phone.live.sessions)
+        assertTrue(phoneHeard.ended.contains(first to null))
+
+        // The Mac stops one.
+        val second = watching(mac, phone)
+        mac.live.stop(second)
+        eventually("the phone hears it end") { phoneHeard.ended.contains(second to null) && phone.host!!.ends.contains(second to null) }
+        assertEquals(emptyList(), phone.live.sessions)
+
+        // It ends at the phone's own end: the Mac hears why.
+        val third = watching(mac, phone)
+        phone.live.ended(third, "The phone's screen turned off.")
+        eventually("the Mac hears why") { macHeard.ended.contains(third to "The phone's screen turned off.") }
+        eventually("and its host ends it") { mac.host!!.ends.contains(third to "The phone's screen turned off.") }
+        assertFalse(phone.host!!.ends.any { it.first == third }, "the phone's host ended it itself")
+
+        // The Screen switch going off ends what the phone was sending.
+        val fourth = watching(mac, phone)
+        phone.live.share(Kind.SCREEN, false)
+        eventually("the Mac hears it switched off") { macHeard.ended.contains(fourth to "Screen sharing is switched off on Pixel 10 Pro.") }
+        eventually("the connection is closed") { mac.host!!.watching[fourth] == null && phone.host!!.sending[fourth] == null }
+    }
+
+    @Test
+    fun `sessions end at both ends when the link drops`() {
+        val mac = mac()
+        val phone = phone()
+        val proxy = join(phone, mac, proxied = true)!!
+        val macHeard = heard(mac)
+        val phoneHeard = heard(phone)
+        val id = watching(mac, phone)
+        proxy.cut()
+        eventually("the Mac ends it") { macHeard.ended.contains(id to "Pixel 10 Pro is away.") }
+        eventually("the phone ends it") { phoneHeard.ended.contains(id to "Jeff's MacBook Pro is away.") }
+        eventually("both hosts close it") { mac.host!!.ends.any { it.first == id } && phone.host!!.ends.any { it.first == id } }
+        assertEquals(emptyList(), mac.live.sessions)
+        assertEquals(emptyList(), phone.live.sessions)
+        val away = mac.live.start(phone.id, Request(Kind.SCREEN)).refused()
+        assertEquals(LiveError.Code.AWAY, away.code)
+        assertEquals("Pixel 10 Pro is away.", away.words)
+    }
+
+    @Test
+    fun `a session nobody comes to watch ends after a while`() {
+        val mac = mac()
+        val phone = phone()
+        join(phone, mac)
+        val macHeard = heard(mac)
+        mac.host!!.idle = true
+        phone.host!!.acceptMs = 500
+        val id = mac.live.start(phone.id, Request(Kind.SCREEN)).await()
+        assertEquals(1, phone.live.sessions.size)
+        eventually("the Mac hears nobody came") { macHeard.ended.contains(id to "Nobody came to watch.") }
+        assertEquals(emptyList(), phone.live.sessions)
+        assertEquals(emptyList(), mac.live.sessions)
+    }
+
+    // ---- Open on another device -------------------------------------------------------------------
+
+    @Test
+    fun `a device asks another to open a web link there`() {
+        val mac = mac()
+        val phone = phone()
+        join(phone, mac)
+        val macHeard = heard(mac)
+        phone.live.open(mac.id, "https://www.youtube.com/watch?v=x", 42.5).await()
+        assertEquals(listOf(Triple("https://www.youtube.com/watch?v=x", 42.5, phone.id)), mac.host!!.opened.toList())
+        eventually("the Mac's screens hear it was opened") { macHeard.opened.toList() == listOf(phone.id to "https://www.youtube.com/watch?v=x") }
+        phone.live.open(mac.id, "http://example.com/a").await()
+        assertEquals(null, mac.host.opened.last().second)
+        // OpenGarden's own links go to the app there, which handles them itself.
+        phone.live.open(mac.id, "opengarden://downloads/Report.pdf").await()
+        assertEquals("opengarden://downloads/Report.pdf", mac.host.opened.last().first)
+
+        // Only web links: never a file, another app's scheme or a script.
+        for (url in listOf("file:///etc/hosts", "javascript:alert(1)", "smb://server/share", "x-apple.systempreferences:")) {
+            val error = phone.live.open(mac.id, url).refused()
+            assertEquals(LiveError.Code.NOT_OFFERED, error.code)
+            assertEquals("Only web links can be opened on Jeff's MacBook Pro.", error.words)
+        }
+        assertEquals(3, mac.host.opened.size)
+    }
+}
