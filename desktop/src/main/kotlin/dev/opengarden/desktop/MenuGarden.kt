@@ -21,12 +21,19 @@ package dev.opengarden.desktop
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import dev.opengarden.core.DeviceKind
 import dev.opengarden.core.Member
+import dev.opengarden.core.live.Kind
+import dev.opengarden.core.live.Live
+import dev.opengarden.ui.LiveChoice
+import dev.opengarden.ui.LiveChoices
+import dev.opengarden.ui.begin
+import dev.opengarden.ui.liveChanges
 import dev.opengarden.core.pages.Abilities
 import dev.opengarden.core.pages.Catalogue
 import dev.opengarden.core.pages.Category
@@ -43,8 +50,8 @@ import java.io.File
 
 /**
  * What the menu bar panel shows of the garden and can do to it, kept up to date while the panel
- * is open: each phone and computer with its battery, Ring and Send, what's being sent to it, and
- * what another device is playing.
+ * is open: each phone and computer with its battery, Ring and Send, what's being sent to it, its
+ * screen and the sessions running with it ([live]), and what another device is playing.
  */
 @Composable
 fun rememberMenuQuick(
@@ -55,6 +62,7 @@ fun rememberMenuQuick(
     open: (String) -> Unit,
     /** Files were dropped on a device. */
     dropped: () -> Unit = {},
+    live: Live? = null,
 ): MenuQuick {
     val scope = rememberCoroutineScope()
     var heard by remember { mutableStateOf(0) }
@@ -66,29 +74,50 @@ fun rememberMenuQuick(
         })
         onDispose { listening.close() }
     }
-    return remember(heard, state) { MenuGarden.quick(pages, state, host, open, dropped) }
+    val sessions = liveChanges(live)
+    // What a row or the Playing card says for now: asking a device, or why it didn't start.
+    val said = remember { mutableStateMapOf<String, String>() }
+    val start: (String, String, LiveChoice) -> Unit = { slot, device, choice ->
+        val name = state.devices.firstOrNull { it.id == device }?.name ?: "That device"
+        when {
+            live == null -> {}
+            !choice.ready -> said[slot] = choice.needs ?: "$name is away. Try again when it’s back."
+            else -> {
+                said[slot] = PageWords.asking(name)
+                scope.launch {
+                    val failed = live.begin(device, name, choice)
+                    if (failed == null) said.remove(slot) else said[slot] = failed
+                }
+            }
+        }
+    }
+    val saying = said.toMap()
+    return remember(heard, state, sessions, saying, live) {
+        MenuGarden.quick(pages, state, host, open, dropped, live, host.desktop.self, saying, start)
+    }
 }
 
 internal object MenuGarden {
-    fun quick(pages: DevicePages, state: Member.State, host: Host, open: (String) -> Unit, dropped: () -> Unit = {}): MenuQuick {
+    /**
+     * The panel's view of the garden. [live] adds each phone's screen, Play here and the sessions
+     * running; [here] is what this computer calls itself; [said] is what [start] last said, by
+     * device (a row) or "play:" and the device (the Playing card).
+     */
+    fun quick(
+        pages: DevicePages,
+        state: Member.State,
+        host: Host?,
+        open: (String) -> Unit,
+        dropped: () -> Unit = {},
+        live: Live? = null,
+        here: String = "this Mac",
+        said: Map<String, String> = emptyMap(),
+        start: (slot: String, device: String, LiveChoice) -> Unit = { _, _, _ -> },
+    ): MenuQuick {
         val others = state.devices
             .filter { it.id != state.selfId && it.kind != DeviceKind.EARBUDS }
             .sortedWith(compareBy({ it.id !in state.linked }, { it.name.lowercase() }))
         val transfers = pages.transfers.all
-        val devices = others.map { record ->
-            val live = record.id in state.linked
-            val catalogue = pages.catalogue(record.id)
-            val overview = pages.overview(record.id).takeIf { live }
-            MenuDevice(
-                id = record.id,
-                name = record.name,
-                live = live,
-                line = if (live) line(overview) else Wording.lastHere(state.lastHere[record.id]),
-                canRing = live && catalogue?.offer(Category.OVERVIEW)?.abilities?.contains(Abilities.RING) == true,
-                canSend = catalogue?.offer(Category.FILES) != null,
-                sending = sending(transfers.filter { it.outgoing && it.device == record.id && it.from == null }),
-            )
-        }
         val playing = others.asSequence()
             .filter { it.id in state.linked && pages.catalogue(it.id)?.offer(Category.OVERVIEW)?.abilities?.contains(Abilities.MEDIA) == true }
             .mapNotNull { record -> pages.overview(record.id)?.let { record to it } }
@@ -97,27 +126,62 @@ internal object MenuGarden {
             .firstOrNull()
             ?.let { (record, overview) ->
                 val now = overview.playing!!
+                // Its sound (or its picture too) coming here now: the card says so, with Stop.
+                val session = live?.sessions?.firstOrNull { it.peer == record.id && !it.sending && it.kind == Kind.APP }
                 MenuPlaying(
                     device = record.id,
-                    where = (if (now.playing) "Playing on " else "Paused on ") + record.name,
+                    where = if (session != null) "From ${record.name}" else (if (now.playing) "Playing on " else "Paused on ") + record.name,
                     title = now.title ?: now.app ?: "Something",
                     line = listOfNotNull(now.artist, now.app.takeIf { now.title != null }).joinToString(" · ").ifEmpty { null },
                     playing = now.playing,
+                    here = live?.let { LiveChoices.playHere(it, record.id, here = true) }?.let(::show),
+                    picture = live?.let { LiveChoices.withPicture(it, record.id, here = true) }?.let(::show),
+                    session = session?.let { running -> PageWords.session(running, here)?.let { MenuSession(running.id, it) } },
+                    said = said["play:${record.id}"],
                 )
             }
+        val devices = others.map { record ->
+            val linked = record.id in state.linked
+            val catalogue = pages.catalogue(record.id)
+            val overview = pages.overview(record.id).takeIf { linked }
+            // A session the Playing card doesn't already say: its screen here, or this computer's there.
+            val session = live?.let { LiveChoices.running(it, record.id) }
+                ?.firstOrNull { it.sending || it.kind != Kind.APP || playing?.device != record.id }
+            MenuDevice(
+                id = record.id,
+                name = record.name,
+                live = linked,
+                line = if (linked) line(overview) else Wording.lastHere(state.lastHere[record.id]),
+                canRing = linked && catalogue?.offer(Category.OVERVIEW)?.abilities?.contains(Abilities.RING) == true,
+                canSend = catalogue?.offer(Category.FILES) != null,
+                sending = sending(transfers.filter { it.outgoing && it.device == record.id && it.from == null }),
+                screen = live?.let { LiveChoices.screen(it, record.id, linked) }?.let(::show),
+                session = session?.let { running -> PageWords.session(running, here)?.let { MenuSession(running.id, it) } },
+                said = said[record.id],
+            )
+        }
         return MenuQuick(
             devices = devices,
             playing = playing,
             ring = { id -> pages.ring(id) },
-            send = { id -> pick(host) { files -> send(pages, id, files) } },
+            send = { id -> if (host != null) pick(host) { files -> send(pages, id, files) } },
             drop = { id, files ->
                 send(pages, id, files)
                 dropped()
             },
             open = open,
             media = { id, action -> pages.media(id, action) },
+            // Each asks afresh, so a press acts on what the device says now.
+            show = { id -> live?.let { LiveChoices.screen(it, id, id in state.linked) }?.let { start(id, id, it) } },
+            playHere = { id, picture ->
+                live?.let { if (picture) LiveChoices.withPicture(it, id, id in state.linked) else LiveChoices.playHere(it, id, id in state.linked) }
+                    ?.let { start("play:$id", id, it) }
+            },
+            stop = { session -> live?.stop(session) },
         )
     }
+
+    private fun show(choice: LiveChoice) = MenuShow(choice.ready, choice.needs)
 
     /** "78% · Charging · Wi-Fi"; "Connected · Wi-Fi" when the battery isn't known. */
     private fun line(overview: Overview?): String {

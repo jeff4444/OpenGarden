@@ -49,6 +49,7 @@ import dev.opengarden.core.HandoffLog
 import dev.opengarden.core.Member
 import dev.opengarden.core.PictureShare
 import dev.opengarden.core.Qr
+import dev.opengarden.core.live.LiveService
 import dev.opengarden.ui.ConfirmSheet
 import dev.opengarden.ui.LocalLook
 import dev.opengarden.ui.PictureOf
@@ -135,6 +136,18 @@ fun desktopApp(host: Host, args: Array<String>) {
                 .also { member.add(it) }
                 .also { host.serving(it) }
         }
+        // Live sessions: a phone's screen and what it plays, here; this computer's screen on a
+        // phone. Made even where the platform has no part in them yet (host.live is null), so this
+        // computer tells the garden it offers nothing and isn't asked.
+        // Until live-core's LiveService lands (its bodies are stubs on the contract branch) it is
+        // made only with -Dopengarden.live=on; remove that check once it has.
+        val live = remember {
+            if (System.getProperty("opengarden.live") != "on") null
+            else LiveService(member, host.live(native, platform), java.io.File(platform.folder, "live")).also { member.add(it) }
+        }
+        // "Show this Mac on a phone" in the panel: the platform's picker, then the session. The
+        // Mac's part (live-mac) gives it; until then the card stays hidden.
+        val showHere: (() -> Unit)? = null
         LaunchedEffect(state.selfId) {
             if (state.selfId.isEmpty() || ownImage == null) return@LaunchedEffect
             val png = java.io.ByteArrayOutputStream().also { javax.imageio.ImageIO.write(ownImage, "png", it) }.toByteArray()
@@ -190,6 +203,8 @@ fun desktopApp(host: Host, args: Array<String>) {
         val onBring: (Boolean) -> Unit = { here -> if (here) handoff?.bringHere() else handoff?.letGo() }
         val quit = {
             thread {
+                // Sessions end first, while the links can still tell the other ends.
+                runCatching { live?.close() }
                 runCatching { member.close() }
                 // Their goodbyes: the native layers undo what must not outlast the app.
                 runCatching { native?.close() }
@@ -289,8 +304,10 @@ fun desktopApp(host: Host, args: Array<String>) {
                             window.requestFocus()
                         }
                     },
+                    live = live,
                 )
                 DesktopLook(dark = dark, ownPicture = ownPicture, ownModel = platform.model, shared = shared, desktop = desktop) {
+                  androidx.compose.runtime.CompositionLocalProvider(dev.opengarden.ui.LocalLive provides live) {
                     MenuPanel(
                         state = state,
                         airPods = airPodsView,
@@ -303,7 +320,14 @@ fun desktopApp(host: Host, args: Array<String>) {
                         },
                         onQuit = quit,
                         quick = quick,
+                        onShowHere = showHere?.let { show ->
+                            {
+                                panelAt = null
+                                show()
+                            }
+                        },
                     )
+                  }
                 }
             }
         }
@@ -346,6 +370,7 @@ fun desktopApp(host: Host, args: Array<String>) {
                   androidx.compose.runtime.CompositionLocalProvider(
                       dev.opengarden.ui.LocalDevicePages provides services.pages,
                       dev.opengarden.ui.LocalSharing provides services.sharing,
+                      dev.opengarden.ui.LocalLive provides live,
                       dev.opengarden.ui.LocalPageHost provides remember { DesktopPageHost(desktop) },
                   ) {
                     when (state.inGarden) {
