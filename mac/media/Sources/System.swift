@@ -42,6 +42,7 @@ enum Permissions {
 
     /// System Settings at the right list, where the person switches OpenGarden on.
     static func openSettings(_ what: String) -> Bool {
+        guard what == "screen" || what == "accessibility" else { return false }
         let pane = what == "screen" ? "Privacy_ScreenCapture" : "Privacy_Accessibility"
         guard let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?" + pane) else { return false }
         return NSWorkspace.shared.open(url)

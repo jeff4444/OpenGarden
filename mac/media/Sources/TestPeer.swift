@@ -16,6 +16,8 @@
     along with this program.  If not, see <https://www.gnu.org/licenses/>.
 */
 
+import CoreMedia
+import CoreVideo
 import Foundation
 
 /// For the app's tests (mac/src/test, MediaChannelTest): this end of a session with made-up
@@ -42,6 +44,32 @@ enum TestPeer {
         Bridge.say("test.heard", heard)
     }
 
+    /// `count` pictures of 480 by 800 grey, a little lighter each time, at 30 a second.
+    private static func picture(_ channel: LiveChannel, _ count: Int) {
+        let width = 480, height = 800
+        guard let encoder = try? VideoEncoder(width: width, height: height, fps: 30, bitrate: 1_000_000, deliver: { unit in
+            if let config = unit.config { try? channel.send(track: LiveWire.Track.video, flags: LiveWire.Flags.config, pts: unit.pts, payload: config) }
+            try? channel.send(track: LiveWire.Track.video, flags: unit.key ? LiveWire.Flags.key : 0, pts: unit.pts, payload: unit.data)
+        }) else { return }
+        try? channel.send(json: LiveWire.Track.control, "format", ["width": width, "height": height, "rotation": 0, "mirrored": false, "codec": "h264", "fps": 30])
+        for i in 0..<count {
+            var made: CVPixelBuffer?
+            CVPixelBufferCreate(kCFAllocatorDefault, width, height, kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
+                                [kCVPixelBufferIOSurfacePropertiesKey: [:] as CFDictionary] as CFDictionary, &made)
+            guard let made else { continue }
+            CVPixelBufferLockBaseAddress(made, [])
+            for plane in 0..<2 {
+                memset(CVPixelBufferGetBaseAddressOfPlane(made, plane)!, Int32(plane == 0 ? 40 + (i * 3) % 180 : 128),
+                       CVPixelBufferGetHeightOfPlane(made, plane) * CVPixelBufferGetBytesPerRowOfPlane(made, plane))
+            }
+            CVPixelBufferUnlockBaseAddress(made, [])
+            encoder.encode(made, pts: CMTime(value: CMTimeValue(i), timescale: 30))
+            Thread.sleep(forTimeInterval: 1.0 / 30)
+        }
+        encoder.flush()
+        encoder.close()
+    }
+
     private static func listen(_ channel: LiveChannel) {
         while let frame = try? channel.receive() { report(frame) }
         Bridge.say("test.closed")
@@ -57,6 +85,7 @@ enum TestPeer {
                 return
             }
             let count = ask.int("frames") ?? 10
+            let real = ask.bool("real") ?? false
             answer(["port": listener.port])
             Thread.detachNewThread {
                 guard let channel = try? listener.accept(timeoutMs: 15_000) else {
@@ -64,6 +93,12 @@ enum TestPeer {
                     return
                 }
                 Bridge.say("test.in", ["peer": channel.peer])
+                if real {
+                    // A real picture: the Mac's encoder, as a phone's would come. Kept going until the watcher leaves.
+                    Thread.detachNewThread { listen(channel) }
+                    picture(channel, count)
+                    return
+                }
                 try? channel.send(json: LiveWire.Track.control, "format", ["width": 1080, "height": 2400, "rotation": 0, "mirrored": false, "codec": "h264", "fps": 60])
                 for frame in frames(count) { try? channel.send(track: frame.track, flags: frame.flags, pts: frame.pts, payload: frame.payload) }
                 try? channel.send(json: LiveWire.Track.control, "ended", ["why": "test"])

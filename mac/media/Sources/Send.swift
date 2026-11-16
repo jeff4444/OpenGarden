@@ -483,10 +483,18 @@ final class SendSession: NSObject, SCStreamOutput, SCStreamDelegate {
             }
         case "stop":
             finish(why: nil, tellApp: true, tellWatcher: false)
-        default:
-            // divert: the Mac keeps playing its own sound. camera.*: a Mac has none to send.
+        case "divert", "hello":
+            // The Mac keeps playing its own sound.
             break
+        default:
+            // Anything else (camera.*, names added later): the app's screens may know it.
+            Bridge.say("control", ["session": id, "message": message])
         }
+    }
+
+    /// A control message from the app's screens, to the watcher.
+    func say(_ name: String, _ fields: Message) {
+        control(name, fields)
     }
 
     private func control(_ name: String, _ fields: Message) {

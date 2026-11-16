@@ -142,13 +142,24 @@ Bridge.on("settings.open") { ask, answer in
     answer(["opened": Permissions.openSettings(ask.string("what") ?? "")])
 }
 
-/// A control message to a watched session's source, from the app (the Camera feature's camera.*).
+/// A control message from the app's screens, {session, message}, sent as it is on the session's
+/// control track (the Camera tab's camera.zoom, a switch). Either way round.
 Bridge.on("session.control") { ask, answer in
-    guard let session = WatchSession.all[ask.string("session") ?? ""], let name = ask.string("name") else {
+    let id = ask.string("session") ?? ""
+    guard let message = ask.object("message"), let name = message.string("t") else {
+        answer(["error": "failed"])
+        return
+    }
+    var fields = message
+    fields["t"] = nil
+    if let watching = WatchSession.all[id] {
+        watching.control(name, fields)
+    } else if let sending = SendSession.all[id] {
+        sending.say(name, fields)
+    } else {
         answer(["error": "missing"])
         return
     }
-    session.control(name, ask.object("fields") ?? [:])
     answer([:])
 }
 

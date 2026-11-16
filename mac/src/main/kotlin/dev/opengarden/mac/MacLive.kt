@@ -81,7 +81,6 @@ class MacLive(
     /** Sessions Media has, by id: what to end if it stops. */
     private val sessions = ConcurrentHashMap<String, Kind>()
     private val previews = ConcurrentHashMap<String, (ByteArray) -> Unit>()
-    private val controls = java.util.concurrent.CopyOnWriteArrayList<(String, JsonObject) -> Unit>()
 
     /**
      * "Show this Mac on a phone" waiting for the phone to ask back, by phone: what the person chose
@@ -128,12 +127,19 @@ class MacLive(
         )
     }
 
+    /**
+     * This Mac's displays, read here (quick), or as Media last named them: a process that hasn't
+     * shown anything yet may not see the displays (a test), and Media names them as macOS does.
+     */
     private fun displays(): List<Display> {
+        mediaDisplays.takeIf { it.isNotEmpty() }?.let { return it }
         var others = 1
         return AppKit.displays().map { (id, inside, size) ->
             Display(id.toUInt().toString(), if (inside) "Built-in display" else "Display ${++others}", size.first, size.second)
         }
     }
+
+    @Volatile private var mediaDisplays: List<Display> = emptyList()
 
     override fun send(session: String, key: ByteArray, request: Request, watcher: String): Sending {
         if (!available) throw LiveError(LiveError.Code.NOT_OFFERED, "OpenGarden Media is missing from this copy of OpenGarden")
@@ -283,19 +289,17 @@ class MacLive(
     /** Opens System Settings at Screen Recording ("screen") or Accessibility ("accessibility"). */
     fun openSettings(what: String): Boolean = layer.ask("settings.open") { put("what", what) }?.bool("opened") ?: false
 
-    /** A control message to a watched session's source (the Camera feature's `camera.zoom` and the rest). */
-    fun control(session: String, name: String, fields: JsonObject = JsonObject(emptyMap())) {
+    /**
+     * A control message from the screens (the Camera tab's `camera.zoom`, a `switch`), sent as it
+     * is on [session]'s control track by Media. What the other end sends back that Media doesn't
+     * handle itself comes up through [LiveService.controlled].
+     */
+    override fun control(session: String, message: JsonObject) {
+        if (!sessions.containsKey(session)) return
         layer.tell("session.control") {
             put("session", session)
-            put("name", name)
-            put("fields", fields)
+            put("message", message)
         }
-    }
-
-    /** Hears control messages from watched sessions' sources that Media doesn't handle itself (`camera.state`, `camera.taken`). */
-    fun onControl(heard: (session: String, message: JsonObject) -> Unit): Closeable {
-        controls += heard
-        return Closeable { controls -= heard }
     }
 
     private fun heard(event: String, message: JsonObject) {
@@ -312,7 +316,7 @@ class MacLive(
             }
             "control" -> {
                 val inside = message["message"] as? JsonObject ?: return
-                controls.forEach { runCatching { it(session ?: return@forEach, inside) } }
+                if (session != null && sessions.containsKey(session)) runCatching { service?.controlled(session, inside) }
             }
             "status" -> runCatching { service?.offerChanged() }
         }
@@ -339,6 +343,11 @@ class MacLive(
                 val fresh = Native.start(binary, troubles) ?: return null
                 for (event in listOf("ended", "preview", "control", "status", "watching", "sending")) fresh.on(event) { heard(event, it) }
                 pid = fresh.ask("hello", 5)?.int("pid")
+                fresh.ask("status", 5)?.let { status ->
+                    mediaDisplays = (status["displays"] as? kotlinx.serialization.json.JsonArray).orEmpty().mapNotNull { element ->
+                        runCatching { json.decodeFromJsonElement<Display>(element) }.getOrNull()
+                    }
+                }
                 native?.close()
                 native = fresh
                 return fresh
