@@ -1,0 +1,58 @@
+{
+    "about": "A live session's opening and first two frames each way (docs/PROTOCOL.md, \"The session's connection\"). All bytes are hex. The watcher sends watcherStream, the source sends sourceStream; each is its greeting followed by its frames. w2s and s2w are HKDF-SHA256(ikm = sessionKey, salt = watcherNonce || sourceNonce, info = \"opengarden live w2s\" or \"opengarden live s2w\"). A frame's wire is length (uint32, big endian) || AES-256-GCM(key, nonce, track || flags || pts (int64, big endian) || payload) || tag. Checked by core/src/test/kotlin/dev/opengarden/core/live/LiveVectorsTest.kt.",
+    "sessionKey": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+    "session": "oKGio6SlpqeoqaqrrK2urw",
+    "sessionHex": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+    "watcherNonce": "404142434445464748494a4b4c4d4e4f",
+    "sourceNonce": "808182838485868788898a8b8c8d8e8f",
+    "watcherGreeting": "4f474c5601010000a0a1a2a3a4a5a6a7a8a9aaabacadaeaf404142434445464748494a4b4c4d4e4f",
+    "sourceGreeting": "4f474c5601020000a0a1a2a3a4a5a6a7a8a9aaabacadaeaf808182838485868788898a8b8c8d8e8f",
+    "salt": "404142434445464748494a4b4c4d4e4f808182838485868788898a8b8c8d8e8f",
+    "w2s": "41a97e410f47ee98d27fac632b4f04c90038409f44980ca317996151cbd57af9",
+    "s2w": "7cd836d1821b4034ddb731e2300367af8b525d8fe15d06a1e998f07de6d52486",
+    "watcherFrames": [
+        {
+            "counter": 0,
+            "nonce": "000000000000000000000000",
+            "track": 0,
+            "flags": 0,
+            "pts": 0,
+            "payload": "7b2274223a2268656c6c6f222c22726f6c65223a2277617463686572222c22617070223a224f70656e47617264656e2074657374227d",
+            "text": "{\"t\":\"hello\",\"role\":\"watcher\",\"app\":\"OpenGarden test\"}",
+            "wire": "00000050ca36f6cfd0ca9082cd31678616ddcaff18df7f84e9d09ec4acdc54bafbaddf1db5dc97ac4f1d32e3ec4cf5bf008a303a724549aef5bf404465fd9a7caef8bd77bb1b0ea11a0f4572584227e54ba060db"
+        },
+        {
+            "counter": 1,
+            "nonce": "000000000000000000000001",
+            "track": 3,
+            "flags": 0,
+            "pts": 0,
+            "payload": "7b2274223a22746f756368222c2261223a22646f776e222c226964223a302c2278223a302e352c2279223a302e32357d",
+            "text": "{\"t\":\"touch\",\"a\":\"down\",\"id\":0,\"x\":0.5,\"y\":0.25}",
+            "wire": "0000004aedcebc5f6ca07a3f931c52ed58104081c570c03bb484e5100f238bfd39d977ca1dd140957755fef2672222674cfdc47de8ad483e9002be739526190406794531d3dade7f7b94f314cc4b"
+        }
+    ],
+    "sourceFrames": [
+        {
+            "counter": 0,
+            "nonce": "000000000000000000000000",
+            "track": 0,
+            "flags": 0,
+            "pts": 0,
+            "payload": "7b2274223a2268656c6c6f222c22726f6c65223a22736f75726365222c22617070223a224f70656e47617264656e2074657374227d",
+            "text": "{\"t\":\"hello\",\"role\":\"source\",\"app\":\"OpenGarden test\"}",
+            "wire": "0000004fb772b21f88fc704d5bee8b3f9090b76515b0ef985fea9287f6abd83b9478d1f1555b9cdcd1c74a1ad8cfc21857035519aaeb46f441f9553c55d36732bf6f68a7195ee65f6d6ef3aacf7718bb1352c7"
+        },
+        {
+            "counter": 1,
+            "nonce": "000000000000000000000001",
+            "track": 1,
+            "flags": 1,
+            "pts": 33333,
+            "payload": "00000001658884000ff2a3b4c5d6e7f8",
+            "wire": "0000002a1b79e8f99cc6f8adc95f608d6ae497fd4142b6b225af09fe6b69ce0c59be70bd342af4e10d4ed9431d8a"
+        }
+    ],
+    "watcherStream": "4f474c5601010000a0a1a2a3a4a5a6a7a8a9aaabacadaeaf404142434445464748494a4b4c4d4e4f00000050ca36f6cfd0ca9082cd31678616ddcaff18df7f84e9d09ec4acdc54bafbaddf1db5dc97ac4f1d32e3ec4cf5bf008a303a724549aef5bf404465fd9a7caef8bd77bb1b0ea11a0f4572584227e54ba060db0000004aedcebc5f6ca07a3f931c52ed58104081c570c03bb484e5100f238bfd39d977ca1dd140957755fef2672222674cfdc47de8ad483e9002be739526190406794531d3dade7f7b94f314cc4b",
+    "sourceStream": "4f474c5601020000a0a1a2a3a4a5a6a7a8a9aaabacadaeaf808182838485868788898a8b8c8d8e8f0000004fb772b21f88fc704d5bee8b3f9090b76515b0ef985fea9287f6abd83b9478d1f1555b9cdcd1c74a1ad8cfc21857035519aaeb46f441f9553c55d36732bf6f68a7195ee65f6d6ef3aacf7718bb1352c70000002a1b79e8f99cc6f8adc95f608d6ae497fd4142b6b225af09fe6b69ce0c59be70bd342af4e10d4ed9431d8a"
+}

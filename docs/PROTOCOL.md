@@ -201,7 +201,7 @@ older apps.
 | 5 | Pictures of devices | Written: see "Pictures of devices" |
 | 6 | Who each end is, and the garden's keys | Written: see "The encrypted link" and "Keys" |
 | 16 | Device pages | Written: see "Device pages (channel 16)" |
-| 17 | Live sessions | Being written: see "Live sessions (channel 17)" |
+| 17 | Live sessions | Written: see "Live sessions (channel 17)" |
 | 18 and up | Future features | |
 
 Channels 16 and up carry what only a proven member may see: they go only over a link whose
@@ -470,19 +470,50 @@ ignored). Field names are those of the Kotlin types in `core/live/Live.kt`.
 | # | Name | Body | Answered with |
 |---|---|---|---|
 | 1 | OFFER | `Offer`: what this device can send and show now | Sent on every link, and again when it changes |
-| 2 | REQUEST | `{id, request: Request}`, `id` the asker's own | GRANT or REFUSE with that `id` |
+| 2 | REQUEST | `{id, request: Request}`, `id` a number of the asker's own | GRANT or REFUSE with that `id` |
 | 3 | GRANT | `{id, grant: Grant}` | The asker connects to the session |
-| 4 | REFUSE | `{id, code, words}`: `code` one of `LiveError.Code` | |
+| 4 | REFUSE | `{id, code, words}`: `code` the name of one of `LiveError.Code` (`"NOT_OFFERED"`), `words` to show as they are | |
 | 5 | STOP | `{session, why?}`: either end, any time | Nothing: both ends close the session |
 | 6 | OPEN | `{id, url, at?}`: open `url` there ("Open on Mac"), `at` seconds into a video | DONE or REFUSE with that `id` |
-| 7 | DONE | `{id}` | |
+| 7 | DONE | `{id}`: it has been opened | |
 
-A device that has heard no OFFER from another (an older app) doesn't ask it. A source checks a
-REQUEST against its own offer and its Screen switch, makes the session id (16 random bytes) and
-key (32 random bytes), has its platform listen (`LiveHost.send`), and answers GRANT with its
-addresses on the network the link runs on, the port, and the key (both base64url, no padding).
-A source forgets a session's key once its watcher is in, or 30 s after the GRANT if none came.
-When the link between the two ends, both end their sessions with each other.
+A type a device doesn't know is ignored.
+
+**Offers.** Each end sends OFFER on every link, and answers the first OFFER it hears on a link
+with its own once more: one sent as the link came up can arrive before the other end's feature
+is listening, and be lost. An offer is sent again to everyone linked whenever it changes. A kind
+switched off on the device (`Live.share`: the Screen switch is `screen`, `app` and `computer`,
+on at first; the Camera switch is `camera`, off at first) is left out of `sends` and `needs`
+altogether, as a category switched off is left out of a catalogue; `separate` is false unless
+the person allowed it on that device. A device with no live sessions in its app sends an empty
+offer. An offer from a newer version is read for what this one knows: kinds, codecs and cameras
+it doesn't know are left out, not the whole offer.
+
+**Asking.** A device that has heard no OFFER from another (an older app) doesn't ask it, and one
+that isn't linked is `AWAY` at once. Otherwise the asker sends REQUEST and leaves the deciding to
+the source, whose words are better than any guess; an ask not answered in 20 s fails, `FAILED`,
+"Pixel 10 Pro didn't answer." A source checks a REQUEST against its own offer and switches:
+a kind switched off (`NOT_OFFERED`, "Screen sharing is switched off on Pixel 10 Pro."), one it
+doesn't send now (`NEEDS_PERMISSION` with the offer's `needs` words if it has them, else
+`NOT_OFFERED`), a separate screen (`display: "new"`) not allowed. Then it makes the session id
+(16 random bytes) and key (32 random bytes), has its platform listen (`LiveHost.send`, which may
+refuse with its own code and words, `BUSY` say), and answers GRANT with `session` and `key`
+both base64url without padding, the port, the codecs chosen, and `hosts`: its address on the
+network its link to the asker runs on (the local address of that link's socket) first, then its
+other local addresses, in case. A GRANT that comes after the asker gave up is answered with STOP.
+
+**Keys.** The source's service forgets a session's key as soon as the GRANT is sent; the
+platform's listener keeps its own copy until the watcher is in, and gives up 30 s after the
+GRANT if none came (and the session ends, STOP).
+
+**Ending.** STOP from either end ends a session at both; `why` is words for the person, absent
+when the person simply closed it. When the link between the two ends goes, both end their
+sessions with each other ("Pixel 10 Pro is away."). Switching a kind off ends the sessions of
+that kind the device is sending, and disallowing separate screens ends those on a separate
+screen, each with words saying so.
+
+**Opening** (OPEN) takes only `http` and `https` links: never a file, an app's own scheme or a
+script. A device whose app has no live sessions refuses it, `NOT_OFFERED`.
 
 ### The session's connection
 
@@ -494,7 +525,10 @@ TCP, to one of the GRANT's `hosts` and its `port`. `TCP_NODELAY`; small send buf
 "OGLV" | version = 1 | role (1 = watcher, 2 = source) | 2 zero bytes | session id (16) | nonce (16 random)
 ```
 
-A source that doesn't know the session id, or has a watcher already, hangs up.
+The 2 zero bytes are sent as zeros and not looked at. An end that hears another magic,
+version or role hangs up. A source that doesn't know the session id hangs up before it greets,
+and goes on waiting for its watcher; one that has its watcher already isn't listening any more.
+The session id in the greeting is the GRANT's `session`, decoded.
 
 **Keys**, one per direction:
 
@@ -509,9 +543,18 @@ k    = HKDF-SHA256(ikm = session key, salt, info = "opengarden live w2s" | "open
 length (uint32, big endian, of what follows) | AES-256-GCM( track (uint8) | flags (uint8) | pts (int64, big endian, µs) | payload ) | tag (16)
 ```
 
-The GCM nonce is 4 zero bytes and a 64-bit counter from 0, separately for each direction. A
-frame carries at most 8 MiB. A frame that doesn't open ends the connection. The first frame each
-way is `hello` on the control track; one that doesn't open means the other end hasn't the key.
+`length` counts the sealed header, payload and tag: 26 more than the payload. The GCM nonce is 4
+zero bytes and a 64-bit counter from 0, big endian, separately for each direction. A payload is
+at most 8 MiB. A frame that doesn't open ends the connection. The first frame each way is
+`hello` on the control track, said straight after the greetings without waiting for the other's;
+one that doesn't open means the other end hasn't the key, and a source that hears such a hello
+stops listening for that session (it ends). docs/live-vectors.json has a session's opening and
+first frames each way, byte for byte, for OpenGarden Media and the PC to check themselves
+against (CryptoKit agrees with it).
+
+A sender holds a frame that can't go yet rather than the kernel: the socket's send buffer is
+small (64 KiB), and a source that finds much waiting (`LiveChannel.queued`) may drop pictures
+until the next key frame.
 
 | Track | Carries |
 |---|---|
@@ -521,7 +564,15 @@ way is `hello` on the control track; one that doesn't open means the other end h
 | 3 input | One JSON object, UTF-8, watcher to source: below |
 
 `pts` is the source's own clock, in microseconds; a screen's watcher shows each picture as soon
-as it is decoded and uses `pts` only for its sums, a media watcher plays to it.
+as it is decoded and uses `pts` only for its sums, a media watcher plays to it. Control and
+input messages carry `pts` 0.
+
+**Control and input messages** are each one JSON object whose `t` is its name and whose other
+keys are those below: `{"t": "keyframe"}`, `{"t": "bitrate", "bps": 4000000}`. `hello` is
+`{"t": "hello", "role": "watcher" | "source", "app": "OpenGarden 0.2.0 Android"}`, `app` saying
+which program is at that end. A name or a track an end doesn't know is ignored by it, and
+`LiveChannel` hands every frame after the hello to the platform as it is, so names added later
+(the Camera feature's) pass through the core untouched.
 
 **Control, source to watcher**: `hello {role, app}`; `format {width, height, rotation, mirrored,
 codec, fps}` before the first picture and whenever it changes (setup and a key frame follow);
