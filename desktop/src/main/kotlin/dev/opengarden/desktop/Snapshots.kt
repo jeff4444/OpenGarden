@@ -38,6 +38,9 @@ import dev.opengarden.core.DeviceKind
 import dev.opengarden.core.DeviceRecord
 import dev.opengarden.core.Member
 import dev.opengarden.core.Qr
+import dev.opengarden.core.live.Kind
+import dev.opengarden.core.live.Request
+import dev.opengarden.core.live.Session
 import dev.opengarden.core.pages.Access
 import dev.opengarden.core.pages.Category
 import dev.opengarden.core.pages.Photo
@@ -48,10 +51,14 @@ import dev.opengarden.ui.ConfirmSheet
 import dev.opengarden.ui.DevicePageScreen
 import dev.opengarden.ui.FakeDevicePages
 import dev.opengarden.ui.FakeDevicePages.Role
+import dev.opengarden.ui.FakeLive
 import dev.opengarden.ui.FakeSharing
 import dev.opengarden.ui.Lines
+import dev.opengarden.ui.LiveAsk
 import dev.opengarden.ui.LocalDevicePages
+import dev.opengarden.ui.LocalLive
 import dev.opengarden.ui.LocalPageHost
+import dev.opengarden.ui.PageHost
 import dev.opengarden.ui.LocalSharing
 import dev.opengarden.ui.PageNavigation
 import dev.opengarden.ui.pageNavigation
@@ -208,7 +215,7 @@ object Samples {
      * the page draws, on the page's own navigation.
      */
     @Composable
-    private fun Page(fake: FakeDevicePages, device: String, tab: Category, sharing: FakeSharing = FakeSharing(looked = looked), nav: PageNavigation.() -> Unit = {}, content: @Composable () -> Unit) {
+    private fun Page(fake: FakeDevicePages, device: String, tab: Category, sharing: FakeSharing = FakeSharing(looked = looked), live: FakeLive? = null, nav: PageNavigation.() -> Unit = {}, content: @Composable () -> Unit) {
         remember {
             pageNavigation(device).apply {
                 this.tab = tab
@@ -217,7 +224,7 @@ object Samples {
                 nav()
             }
         }
-        CompositionLocalProvider(LocalDevicePages provides fake, LocalSharing provides sharing, LocalPageHost provides DesktopPageHost(LocalDesktop.current)) {
+        CompositionLocalProvider(LocalDevicePages provides fake, LocalSharing provides sharing, LocalPageHost provides DesktopPageHost(LocalDesktop.current), LocalLive provides live) {
             content()
         }
     }
@@ -235,20 +242,34 @@ object Samples {
     private val copiedHere = listOf(Transfer("got", PRO, false, "boarding-pass.pdf", 284_000, done = 284_000, state = Transfer.State.DONE, local = File(System.getProperty("java.io.tmpdir"), "boarding-pass.pdf")))
     private val waitingForSix = listOf("lease-renewal.docx", "notes.txt").map { Transfer("wait-$it", SIX, true, it, 100_000, state = Transfer.State.WAITING_FOR_DEVICE) }
 
-    private fun macPage(name: String, device: String, tab: Category, fake: FakeDevicePages, width: Int = 1200, height: Int = 780, dark: Boolean = false, pointer: Offset? = null, nav: PageNavigation.() -> Unit = {}) =
+    private fun macPage(name: String, device: String, tab: Category, fake: FakeDevicePages, width: Int = 1200, height: Int = 780, dark: Boolean = false, pointer: Offset? = null, live: FakeLive? = null, nav: PageNavigation.() -> Unit = {}) =
         Sample(name, width, height, dark, pointer) {
-            Page(fake, device, tab, nav = nav) { DesktopGardenScreen(pagesGarden, Place.Device(device), {}, noAdd, {}, airPods = airPodsElsewhere) }
+            Page(fake, device, tab, live = live, nav = nav) { DesktopGardenScreen(pagesGarden, Place.Device(device), {}, noAdd, {}, airPods = airPodsElsewhere) }
         }
 
     /** A page on a phone: Pixel 10 Pro looking, unless it is the one looked at (then the 6a looks). */
-    private fun phonePage(name: String, device: String, tab: Category, fake: FakeDevicePages, dark: Boolean = false, nav: PageNavigation.() -> Unit = {}) =
+    private fun phonePage(name: String, device: String, tab: Category, fake: FakeDevicePages, dark: Boolean = false, live: FakeLive? = null, nav: PageNavigation.() -> Unit = {}) =
         Sample(name, 390, 844, dark) {
             val garden = if (device == PRO) phoneGarden.copy(selfId = SIX, linked = setOf(PRO, MAC, PC)) else phoneGarden
-            Page(fake, device, tab, nav = nav) {
+            Page(fake, device, tab, live = live, nav = nav) {
                 val record = garden.devices.first { it.id == device }
-                DevicePageScreen(Lines.memberPage(record, garden), {}, {}, {})
+                OnPhone { DevicePageScreen(Lines.memberPage(record, garden), {}, {}, {}) }
             }
         }
+
+    /** A phone's screen: the page host calls this device "this phone", as the phone's own does. */
+    @Composable
+    private fun OnPhone(content: @Composable () -> Unit) {
+        val desktop = LocalPageHost.current ?: DesktopPageHost(LocalDesktop.current)
+        val phone = remember(desktop) {
+            object : PageHost {
+                override val here: String get() = "this phone"
+                override fun image(bytes: ByteArray) = desktop.image(bytes)
+                override val canPick: Boolean get() = true
+            }
+        }
+        CompositionLocalProvider(LocalPageHost provides phone, content = content)
+    }
 
     /** Every device page and state, on the Mac and on a phone. */
     private fun devicePages(): List<Sample> = listOf(
@@ -303,6 +324,83 @@ object Samples {
             }
         },
     )
+    // ---- Live sessions: a phone's screen and what it plays on the Mac, the Mac's screen on a phone ----
+
+    /** Live sessions as [self] sees them, made up like the pages. */
+    private fun live(self: Role, needing: Map<Role, Set<Kind>> = emptyMap(), sessions: List<Session> = emptyList(), separate: Boolean = true, separateAllowed: Boolean = false, screen: Boolean = true) =
+        FakeLive(roles, self, needing, separate, sessions, screen = screen, separateAllowed = separateAllowed)
+
+    /** A session this device watches from [device], started a few minutes ago. */
+    private fun watching(device: String, request: Request) = Session("watch-$device-${request.kind}", device, request.kind, sending = false, request = request, since = now - 240_000)
+
+    /** The garden as the panel's drawing has it: this Mac, and both phones here. */
+    private val panelGarden = pagesGarden.copy(devices = pagesGarden.devices.filter { it.id != PC }, linked = setOf(PRO, SIX))
+
+    /** The menu bar panel with [live] behind it, worked out as the app does. [said] stands for a press that said why. */
+    private fun livePanel(name: String, live: FakeLive, dark: Boolean = false, full: Boolean = false, said: Map<String, String> = emptyMap()) = Sample(name, 380, 660, dark) {
+        CompositionLocalProvider(LocalLive provides live) {
+            val quick = MenuGarden.quick(pages(away = emptySet()), panelGarden, null, {}, live = live, here = LocalDesktop.current.self, said = said)
+            MenuPanel(
+                panelGarden,
+                airPodsElsewhere.takeIf { full },
+                DesktopClipboardView(true, "Shared with Pixel 10 Pro", "An image, 2 minutes ago, from this Mac").takeIf { full },
+                {}, {}, {}, {},
+                quick,
+                onShowHere = {},
+            )
+        }
+    }
+
+    /** The screen buttons on the panel and the pages, sessions running, the Screen switches. */
+    private fun liveScreens(): List<Sample> = listOf(
+        // The panel as drawn: a screen button on each phone, Play here and With the picture, this Mac on a phone.
+        livePanel("mac-menu-screens", live(Role.MACBOOK)),
+        livePanel("mac-menu-screens-dark", live(Role.MACBOOK), dark = true, full = true),
+        // Pixel 10 Pro's screen showing here; the 6a not set up yet, pressed to say why.
+        livePanel(
+            "mac-menu-session",
+            live(Role.MACBOOK, needing = mapOf(Role.PIXEL_6A to setOf(Kind.SCREEN, Kind.APP)), sessions = listOf(watching(PRO, LiveAsk.screen()))),
+            said = mapOf(SIX to "Pixel 6a needs its one-time Clipboard step first, done on the phone"),
+        ),
+        // Its sound playing here, and this Mac's screen on the 6a.
+        livePanel(
+            "mac-menu-playing-here-dark",
+            live(
+                Role.MACBOOK,
+                sessions = listOf(
+                    watching(PRO, LiveAsk.playHere()),
+                    Session("send-six", SIX, Kind.COMPUTER, sending = true, request = Request(Kind.COMPUTER), since = now - 60_000),
+                ),
+            ),
+            dark = true,
+        ),
+        // A phone's page on the Mac: Show its screen and Apps on this Mac under its actions.
+        macPage("mac-page-screen", PRO, Category.OVERVIEW, pages(), live = live(Role.MACBOOK)),
+        macPage("mac-page-screen-showing", PRO, Category.PHOTOS, pages(), live = live(Role.MACBOOK, sessions = listOf(watching(PRO, LiveAsk.screen())))),
+        macPage("mac-page-screen-needs-dark", PRO, Category.OVERVIEW, pages(), dark = true, live = live(Role.MACBOOK, needing = mapOf(Role.PIXEL_10_PRO to setOf(Kind.SCREEN, Kind.APP)))),
+        macPage("mac-page-screen-narrow", PRO, Category.OVERVIEW, pages(), width = 920, height = 700, live = live(Role.MACBOOK)),
+        // This Mac's own page: the Screen switch, and what it waits for.
+        macPage("mac-page-mine-screen", MAC, Category.OVERVIEW, pages(), live = live(Role.MACBOOK)),
+        macPage("mac-page-mine-screen-needs-dark", MAC, Category.OVERVIEW, pages(), dark = true, live = live(Role.MACBOOK, needing = mapOf(Role.MACBOOK to setOf(Kind.COMPUTER)))),
+        // The phone's own page: Screen, and letting its computers open apps there.
+        Sample("phone-page-own-screen", 390, 844) {
+            Page(pages(), PRO, Category.OVERVIEW, live = live(Role.PIXEL_10_PRO)) {
+                val record = phoneGarden.devices.first { it.id == PRO }
+                DevicePageScreen(Lines.memberPage(record, phoneGarden), {}, {}, {})
+            }
+        },
+        Sample("phone-page-own-screen-dark", 390, 844, dark = true) {
+            Page(pages(), PRO, Category.OVERVIEW, live = live(Role.PIXEL_10_PRO, separateAllowed = true)) {
+                val record = phoneGarden.devices.first { it.id == PRO }
+                DevicePageScreen(Lines.memberPage(record, phoneGarden), {}, {}, {})
+            }
+        },
+        // A Mac's page on the phone: Show its screen, then the phone's own viewer opens.
+        phonePage("phone-page-mac-screen", MAC, Category.OVERVIEW, pages(), live = live(Role.PIXEL_10_PRO)),
+        phonePage("phone-page-mac-screen-needs", MAC, Category.OVERVIEW, pages(), live = live(Role.PIXEL_10_PRO, needing = mapOf(Role.MACBOOK to setOf(Kind.COMPUTER)))),
+        phonePage("phone-page-mac-screen-showing-dark", MAC, Category.OVERVIEW, pages(), dark = true, live = live(Role.PIXEL_10_PRO, sessions = listOf(watching(MAC, Request(Kind.COMPUTER, display = "1"))))),
+    )
+
     private val airPodsElsewhere = DesktopEarbudsView("AA:BB:CC:DD:EE:01", "AirPods Pro", PictureOf(DeviceKind.EARBUDS, "AirPods Pro 3"), "On Pixel 10 Pro · Playing", live = true, here = false, choices = listOf(true, true, true))
 
     fun mac(): List<Sample> = listOf(
@@ -350,7 +448,7 @@ object Samples {
         Sample("phone-clipboard-waiting", 390, 844, dark = true) { ClipboardSetupScreen(Step(3, 3), HelperStep.Problem("That code wasn’t accepted. Open “Pair device with pairing code” again and type the new code."), {}, {}, {}, {}) },
         // The app's icon, on a clear ground: mac/bundle.sh makes OpenGarden.icns from this.
         Sample("icon", 512, 512) { AppIcon() },
-    ) + devicePages()
+    ) + devicePages() + liveScreens()
 
     /** The menu bar panel's controls with made-up devices, a song playing on the phone and, if asked, photos on their way. */
     private fun menuQuick(sending: Boolean = false) = MenuQuick(

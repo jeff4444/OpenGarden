@@ -18,6 +18,10 @@
 
 package dev.opengarden.ui
 
+import dev.opengarden.core.live.Kind
+import dev.opengarden.core.live.LiveError
+import dev.opengarden.core.live.Request
+import dev.opengarden.core.live.Session
 import dev.opengarden.core.pages.Access
 import dev.opengarden.core.pages.Category
 import dev.opengarden.core.pages.Network
@@ -297,6 +301,39 @@ object PageWords {
             1L -> "yesterday"
             else -> date(access.at, zone).format(dayMonth)
         }
+
+    // ---- Live sessions ----
+
+    /**
+     * A session running with another device, said on its row and its page: "Showing on this
+     * Mac", "Playing on this Mac", "Showing this Mac’s screen". [here] is what this device calls
+     * itself. Null for a camera, which the Camera feature says its own way.
+     */
+    fun session(session: Session, here: String): String? = when {
+        session.kind == Kind.CAMERA -> null
+        session.sending && session.kind == Kind.APP -> "Its sound plays there"
+        session.sending -> "Showing ${whose(here)} screen"
+        session.kind == Kind.APP -> "Playing on $here"
+        session.kind == Kind.SCREEN && session.request.display == Request.NEW_DISPLAY -> "Its apps on $here"
+        else -> "Showing on $here"
+    }
+
+    /** While a session is asked for: "Asking Pixel 10 Pro…". */
+    fun asking(device: String): String = "Asking $device…"
+
+    /** Why a session didn't start, in the device's own words where it gave some. */
+    fun liveFailed(error: Throwable, device: String): String {
+        var cause: Throwable = error
+        while ((cause is java.util.concurrent.CompletionException || cause is java.util.concurrent.ExecutionException) && cause.cause != null) cause = cause.cause!!
+        return (cause as? LiveError)?.words ?: "Couldn’t start that with $device. Try again in a moment."
+    }
+
+    /** Under the Screen switch on a device's own page. [phone] when this device is a phone. */
+    fun screenLine(on: Boolean, self: String, phone: Boolean): String = when {
+        !on -> "Not shared: your other devices can’t show ${whose(self)} screen"
+        phone -> "Your computers can show ${whose(self)} screen and play its sound"
+        else -> "Your phones can show ${whose(self)} screen"
+    }
 
     /** Where a phone's files start, a Mac's, a PC's: the breadcrumb's first step. */
     fun storageName(kind: dev.opengarden.core.DeviceKind): String = when (kind) {
