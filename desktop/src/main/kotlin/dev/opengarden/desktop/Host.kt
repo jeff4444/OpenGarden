@@ -94,6 +94,12 @@ interface Host {
     /** Called once the device's services run: where this computer's sources say what changed. */
     fun serving(services: dev.opengarden.core.pages.DeviceServices) {}
 
+    /**
+     * This computer's part in live sessions (its screen to a phone, a phone's screen here), or
+     * null where it has none yet: then it offers nothing and shows nothing.
+     */
+    fun live(native: Native?, platform: DesktopPlatform): dev.opengarden.core.live.LiveHost? = null
+
     /** Opening at login; null when it can't be chosen (not running as an installed app). */
     fun atLogin(): AtLogin? = null
 

@@ -201,7 +201,8 @@ older apps.
 | 5 | Pictures of devices | Written: see "Pictures of devices" |
 | 6 | Who each end is, and the garden's keys | Written: see "The encrypted link" and "Keys" |
 | 16 | Device pages | Written: see "Device pages (channel 16)" |
-| 17 and up | Future features | |
+| 17 | Live sessions | Being written: see "Live sessions (channel 17)" |
+| 18 and up | Future features | |
 
 Channels 16 and up carry what only a proven member may see: they go only over a link whose
 other end proved its identity, never over an older app's.
@@ -455,6 +456,94 @@ taken out of the garden has everything kept of it deleted, on every other device
 pieces share the link with the clipboard and hand-off, and the window keeps what queues ahead of
 a small frame to about 100 ms of the link's time.
 
+## Live sessions (channel 17)
+
+A phone's screen on a Mac, one app's sound and picture moved to a Mac, a computer's screen on a
+phone, a camera as a webcam. Asked for and granted on channel 17; the picture and sound then go
+over a TCP connection of the session's own (below), never over the link, so they don't wait
+behind a file. Code: `core/live` (`LiveService`, `LiveChannel`); the design is the Claude Doc
+"OpenGarden screens and casting: design".
+
+**Messages** on channel 17: one byte saying what it is, then JSON (`Wire.json`, unknown keys
+ignored). Field names are those of the Kotlin types in `core/live/Live.kt`.
+
+| # | Name | Body | Answered with |
+|---|---|---|---|
+| 1 | OFFER | `Offer`: what this device can send and show now | Sent on every link, and again when it changes |
+| 2 | REQUEST | `{id, request: Request}`, `id` the asker's own | GRANT or REFUSE with that `id` |
+| 3 | GRANT | `{id, grant: Grant}` | The asker connects to the session |
+| 4 | REFUSE | `{id, code, words}`: `code` one of `LiveError.Code` | |
+| 5 | STOP | `{session, why?}`: either end, any time | Nothing: both ends close the session |
+| 6 | OPEN | `{id, url, at?}`: open `url` there ("Open on Mac"), `at` seconds into a video | DONE or REFUSE with that `id` |
+| 7 | DONE | `{id}` | |
+
+A device that has heard no OFFER from another (an older app) doesn't ask it. A source checks a
+REQUEST against its own offer and its Screen switch, makes the session id (16 random bytes) and
+key (32 random bytes), has its platform listen (`LiveHost.send`), and answers GRANT with its
+addresses on the network the link runs on, the port, and the key (both base64url, no padding).
+A source forgets a session's key once its watcher is in, or 30 s after the GRANT if none came.
+When the link between the two ends, both end their sessions with each other.
+
+### The session's connection
+
+TCP, to one of the GRANT's `hosts` and its `port`. `TCP_NODELAY`; small send buffers.
+
+**Greeting**, in the clear, 40 bytes each way, the watcher first:
+
+```
+"OGLV" | version = 1 | role (1 = watcher, 2 = source) | 2 zero bytes | session id (16) | nonce (16 random)
+```
+
+A source that doesn't know the session id, or has a watcher already, hangs up.
+
+**Keys**, one per direction:
+
+```
+salt = watcher nonce || source nonce
+k    = HKDF-SHA256(ikm = session key, salt, info = "opengarden live w2s" | "opengarden live s2w", 32 bytes)
+```
+
+**Frames** (as on the link, with a header inside):
+
+```
+length (uint32, big endian, of what follows) | AES-256-GCM( track (uint8) | flags (uint8) | pts (int64, big endian, µs) | payload ) | tag (16)
+```
+
+The GCM nonce is 4 zero bytes and a 64-bit counter from 0, separately for each direction. A
+frame carries at most 8 MiB. A frame that doesn't open ends the connection. The first frame each
+way is `hello` on the control track; one that doesn't open means the other end hasn't the key.
+
+| Track | Carries |
+|---|---|
+| 0 control | One JSON object, UTF-8: below |
+| 1 video | One access unit, Annex-B (start codes), as Android's MediaCodec writes it. flags 1 = key frame, 2 = codec setup (SPS/PPS, and VPS for H.265) |
+| 2 audio | One Opus packet (20 ms), one AAC frame, or PCM (16-bit LE, 48 kHz, stereo). flags 2 = codec setup (the Opus header or AAC's AudioSpecificConfig) |
+| 3 input | One JSON object, UTF-8, watcher to source: below |
+
+`pts` is the source's own clock, in microseconds; a screen's watcher shows each picture as soon
+as it is decoded and uses `pts` only for its sums, a media watcher plays to it.
+
+**Control, source to watcher**: `hello {role, app}`; `format {width, height, rotation, mirrored,
+codec, fps}` before the first picture and whenever it changes (setup and a key frame follow);
+`audio {codec, rate, channels}`; `ended {why}`, then it closes. **Watcher to source**: `hello
+{role, app}`; `keyframe` (send one now); `bitrate {bps}` (at most); `switch {display?, camera?,
+exact?, maxSide?, fps?}` (restart the picture with these, same session); `divert {on}` (sound on
+the watcher only, or on both); `stop`. Names beginning `camera.` are the Camera feature's
+(`camera.zoom {ratio}`, `camera.torch {on}`, `camera.focus {x, y}`, `camera.photo {full, flash,
+format}`; a photo comes back as an ordinary device-pages transfer).
+
+**Input**, watcher to source. Positions are fractions, 0 to 1, of the picture as last described
+by `format`, top left 0,0:
+
+- `touch {a: down|move|up|cancel, id, x, y, p?}`: a finger (`id` for several at once)
+- `mouse {a: move|down|up, b?: left|right|middle, x?, y?, dx?, dy?}`: absolute (`x`, `y`) or
+  relative (`dx`, `dy` in the source's points), for a computer
+- `scroll {x?, y?, dx, dy}`: in lines, fractions allowed
+- `key {a: down|up, code, mods?}`: `code` a W3C KeyboardEvent code (`KeyA`, `Enter`,
+  `ArrowLeft`), `mods` any of `shift`, `ctrl`, `alt`, `meta`
+- `text {s}`: typed text, as one piece
+- `nav {k: back|home|recents|notifications|power|volume_up|volume_down}`: a phone's own keys
+
 ## Beacons
 
 A Bluetooth LE broadcast of one 128-bit service UUID:
@@ -495,6 +584,27 @@ From the app: `share {on}` (until it says yes, the helper reads nothing that is 
 
 A helper started from an older copy of the app notices the app file has moved and starts again
 from the new one. The head tracker goes when the app's connection does.
+
+**Live sessions through the helper** (being written). The helper captures and encodes, and puts
+input in; the app relays each session to its `LiveChannel`. A session here has a `slot`, a
+number from 1 to 255 the app picks, so several can run at once (a screen to a Mac, a camera to a
+PC). The app can stop any of them, and they all stop when its connection does.
+
+| Channel | Carries |
+|---|---|
+| 5 | Video out: `slot (uint8) | flags (uint8) | pts (int64, µs) | access unit (Annex-B)`, flags as on the session's video track |
+| 6 | Sound out: `slot | flags | pts | packet`, as on the session's audio track |
+| 7 | Input in: `slot (uint8) | one input JSON object`, as on the session's input track |
+
+From the app: `live.start {slot, kind, display?, app?, camera?, video?, audio?, control}` with
+`video` and `audio` as in `Request` (`VideoWant`, `AudioWant`); `live.keyframe {slot}`;
+`live.bitrate {slot, bps}`; `live.switch {slot, display?, camera?, exact?, maxSide?, fps?}`;
+`live.divert {slot, on}`; `live.stop {slot}`; `live.offer` (asks for `live.offer` back).
+From the helper: `live.started {slot, ok, error?, video?, audio?}` (`video`, `audio` the codecs
+chosen); `live.format {slot, width, height, rotation, mirrored, codec, fps}`; `live.audio {slot,
+codec, rate, channels}`; `live.ended {slot, why}`; `live.offer {displays, encodes, separate,
+control, cameras}`: what it can do, for the app's `Offer`. Kinds the helper serves: `screen`,
+`app`, and `camera` (the Camera feature's).
 
 ## Finding each other
 
