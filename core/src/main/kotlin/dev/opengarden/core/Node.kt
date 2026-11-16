@@ -118,6 +118,13 @@ class Node(private val garden: Garden, private val events: Events = object : Eve
 
     fun linked(): Set<String> = synchronized(links) { links.keys.toSet() }
 
+    /**
+     * This device's own address on its link to [member]: the local address of that link's socket,
+     * on the network the link runs on. Null if it isn't linked. A live session's picture is sent
+     * from this address, since the other end can surely reach it.
+     */
+    fun localAddress(member: String): java.net.InetAddress? = synchronized(links) { links[member] }?.localAddress
+
     /** Tells every linked member about records this device changed. */
     fun announce(records: List<DeviceRecord>) {
         if (records.isEmpty()) return
@@ -282,6 +289,7 @@ class Node(private val garden: Garden, private val events: Events = object : Eve
         @Volatile var heard: KeyState? = null
         @Volatile var retired = false
         private val since = System.currentTimeMillis()
+        val localAddress: java.net.InetAddress? get() = socket.localAddress
 
         /**
          * Whether to keep this link rather than [other], a second one to the same member. Both ends
