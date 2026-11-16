@@ -263,6 +263,9 @@ final class CameraSession implements LiveHub.Source {
         });
         VideoEncoder old = encoder;
         if (old != null) made.limitNext(old.limit());
+        // The log's delay from the light, not from the exposure's start the pictures are stamped with.
+        CameraCapture c = capture;
+        made.stampedAhead(c::exposureUs);
         self[0] = made;
         return made;
     }

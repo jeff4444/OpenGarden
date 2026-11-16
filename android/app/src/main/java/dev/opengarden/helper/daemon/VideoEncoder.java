@@ -211,8 +211,12 @@ final class VideoEncoder {
     private long bytes;
     private long delaySumUs;
     private long delayMaxUs;
+    /** Frames whose delay could be counted (the average is over these, not over every frame). */
+    private long delayed;
     private long countedSince;
     private long lastLogAt;
+    /** For the delay count only: see [stampedAhead]. */
+    private volatile java.util.function.LongSupplier ahead;
 
     VideoEncoder(String codec, Want want, Output out) throws IOException {
         this.codec = codec;
@@ -371,7 +375,7 @@ final class VideoEncoder {
             running = true;
             resendConfig = false;
             config = null;
-            frames = keyFrames = bytes = delaySumUs = delayMaxUs = 0;
+            frames = keyFrames = bytes = delaySumUs = delayMaxUs = delayed = 0;
             countedSince = lastLogAt = android.os.SystemClock.elapsedRealtime();
             Thread t = new Thread(this::drain, "video-out");
             t.setPriority(Thread.MAX_PRIORITY);
@@ -432,6 +436,17 @@ final class VideoEncoder {
         }
     }
 
+    /**
+     * For the delay in the log only (what is encoded, and how, stays the same): how far, in µs,
+     * a frame's timestamp is ahead of the moment its picture was taken. A screen's frame is
+     * stamped when it was drawn: nothing to take off (the default). A camera's is stamped when
+     * its exposure began, an exposure before the light is all in: CameraSession gives the
+     * camera's latest exposure, so the delay counts from the light, not from the shutter opening.
+     */
+    void stampedAhead(java.util.function.LongSupplier us) {
+        ahead = us;
+    }
+
     /** Key frames sent since [begin]: a caller can tell whether one it asked for came. */
     long keyFramesOut() {
         return keyFrames;
@@ -483,12 +498,17 @@ final class VideoEncoder {
         }
     }
 
-    /** Frames, rate and delay since the encoder began. */
+    /**
+     * Frames, rate and delay since the encoder began. The delay is from the picture's capture (a
+     * screen's drawing, a camera's light: see [stampedAhead]) to its coming out of the encoder.
+     */
     String stats() {
         long ms = Math.max(1, android.os.SystemClock.elapsedRealtime() - countedSince);
+        String uncounted = delayed < frames ? " (" + (frames - delayed) + " frames' delay not counted)" : "";
         return frames + " frames (" + keyFrames + " key) in " + ms / 1000 + " s, "
                 + String.format(java.util.Locale.US, "%.1f fps, %d kbit/s, capture to encoded %.1f ms on average, %.1f ms at most",
-                frames * 1000.0 / ms, bytes * 8 / ms, frames == 0 ? 0.0 : delaySumUs / 1000.0 / frames, delayMaxUs / 1000.0);
+                frames * 1000.0 / ms, bytes * 8 / ms, delayed == 0 ? 0.0 : delaySumUs / 1000.0 / delayed, delayMaxUs / 1000.0)
+                + uncounted;
     }
 
     private void drain() {
@@ -536,14 +556,18 @@ final class VideoEncoder {
             resendConfig = false;
             if (config != null) out.packet(FLAG_CONFIG, info.presentationTimeUs, ByteBuffer.wrap(config));
         }
-        // The Surface's frames carry the time they were drawn on CLOCK_MONOTONIC, as nanoTime.
+        // The Surface's frames carry the time they were captured on CLOCK_MONOTONIC, as nanoTime
+        // (a camera's are asked for on it: see CameraCapture's timestampBase).
         long delay = System.nanoTime() / 1000 - info.presentationTimeUs;
+        java.util.function.LongSupplier a = ahead;
+        if (a != null) delay -= a.getAsLong();
         frames++;
         if (key) keyFrames++;
         bytes += info.size;
         if (delay >= 0 && delay < 5_000_000) {
             delaySumUs += delay;
             delayMaxUs = Math.max(delayMaxUs, delay);
+            delayed++;
         }
         out.packet(key ? FLAG_KEY : 0, info.presentationTimeUs, data);
         long now = android.os.SystemClock.elapsedRealtime();

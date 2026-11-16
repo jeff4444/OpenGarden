@@ -250,6 +250,19 @@ public final class CameraCapture {
     private volatile Plan plan;
     private volatile float zoom = 1f;
     private volatile boolean torchOn;
+    /** The last result's exposure time, in ns. */
+    private volatile long exposureNs;
+
+    /**
+     * Where the pictures' timestamps count from: CLOCK_MONOTONIC (System.nanoTime), as a screen's
+     * and the encoder's delay count are. Left to the default, a camera whose clock is
+     * CLOCK_BOOTTIME (SENSOR_INFO_TIMESTAMP_SOURCE REALTIME, the Pixels') may stamp a
+     * SurfaceTexture's pictures (exact) on it, which counts the time the phone spent asleep,
+     * while an encoder's own Surface gets them on CLOCK_MONOTONIC: the two then differ by hours,
+     * and on the same encoder a switch between them would jump the timestamps back. The debug
+     * harness may set another base to compare.
+     */
+    volatile int timestampBase = OutputConfiguration.TIMESTAMP_BASE_MONOTONIC;
     private int focusToken;
     private boolean focusing;
 
@@ -257,6 +270,11 @@ public final class CameraCapture {
     volatile int completed, failed;
     volatile float resultZoom = Float.NaN;
     volatile int afState = -1, afMode = -1;
+    /** For the debug harness: hears each result first, as it arrives. */
+    volatile CameraCaptureSession.CaptureCallback probe;
+    /** For the debug harness: the request's template, and a change to each request made from it. */
+    volatile int template = CameraDevice.TEMPLATE_RECORD;
+    volatile java.util.function.Consumer<CaptureRequest.Builder> tuning;
 
     /**
      * @param context  {@link ShellContext#get()}
@@ -417,6 +435,14 @@ public final class CameraCapture {
         return torchOn;
     }
 
+    /**
+     * The latest picture's exposure, in µs: a picture's timestamp is when its exposure began, so
+     * its light is all in this much later (VideoEncoder.stampedAhead). 0 before the first.
+     */
+    long exposureUs() {
+        return exposureNs / 1000;
+    }
+
     /** The plan it is capturing to, or null before it starts. */
     public Plan current() {
         return plan;
@@ -517,13 +543,15 @@ public final class CameraCapture {
         if (!sameCamera || !next.info.torch) torchOn = false;
         focusing = false;
         focusToken++;
-        builder = d.createCaptureRequest(CameraDevice.TEMPLATE_RECORD);
+        builder = d.createCaptureRequest(template);
         builder.addTarget(into);
         builder.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, next.range);
         if (next.info.zoomMax > next.info.zoomMin) builder.set(CaptureRequest.CONTROL_ZOOM_RATIO, zoom);
         if (next.info.torch) {
             builder.set(CaptureRequest.FLASH_MODE, torchOn ? CameraMetadata.FLASH_MODE_TORCH : CameraMetadata.FLASH_MODE_OFF);
         }
+        java.util.function.Consumer<CaptureRequest.Builder> t = tuning;
+        if (t != null) t.accept(builder);
         s.setRepeatingRequest(builder.build(), results, handler);
     }
 
@@ -569,6 +597,7 @@ public final class CameraCapture {
         pending = configured;
         onThread(() -> {
             OutputConfiguration oc = new OutputConfiguration(into);
+            oc.setTimestampBase(timestampBase);
             SessionConfiguration sc = new SessionConfiguration(SessionConfiguration.SESSION_REGULAR,
                     Collections.singletonList(oc), executor, new CameraCaptureSession.StateCallback() {
                 @Override public void onConfigured(CameraCaptureSession s) {
@@ -590,7 +619,11 @@ public final class CameraCapture {
 
     private final CameraCaptureSession.CaptureCallback results = new CameraCaptureSession.CaptureCallback() {
         @Override public void onCaptureCompleted(CameraCaptureSession s, CaptureRequest request, TotalCaptureResult result) {
+            CameraCaptureSession.CaptureCallback p = probe;
+            if (p != null) p.onCaptureCompleted(s, request, result);
             completed++;
+            Long exposure = result.get(CaptureResult.SENSOR_EXPOSURE_TIME);
+            if (exposure != null) exposureNs = exposure;
             Float z = result.get(CaptureResult.CONTROL_ZOOM_RATIO);
             if (z != null) resultZoom = z;
             Integer mode = result.get(CaptureResult.CONTROL_AF_MODE);

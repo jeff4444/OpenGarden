@@ -47,6 +47,9 @@ import java.util.concurrent.TimeUnit;
  * picture is the true view; apps mirror their own preview), and the picture cropped to the
  * Surface's shape. The phone held another way round isn't followed yet (see CameraCapture.Plan).
  *
+ * Each picture is drawn as soon as it arrives, nothing held back, and keeps the camera's own
+ * timestamp (on CLOCK_MONOTONIC: CameraCapture asks for it). CameraTest's latency mode measures it.
+ *
  * Follows scrcpy's OpenGL filter path (server/src/main/java/com/genymobile/scrcpy/opengl/
  * OpenGLRunner.java and AffineOpenGLFilter.java, Apache-2.0, Genymobile): EGL on the output
  * Surface, an external texture from a SurfaceTexture, one textured quad per frame, the frame's
@@ -102,6 +105,13 @@ final class CameraFrames {
     volatile int drawn;
     volatile float[] firstMatrix;
     final float[] lastMatrix = new float[16];
+
+    /** For the debug harness: each frame drawn, its timestamp, and when (nanoTime) its draw began, its swap began and returned. */
+    interface Probe {
+        void drawn(long timestampNs, long beganNs, long swapNs, long swappedNs);
+    }
+
+    volatile Probe probe;
 
     /** Sets up OpenGL on [output]; throws if it can't. */
     CameraFrames(Surface output) throws CameraCapture.Failure {
@@ -216,6 +226,7 @@ final class CameraFrames {
 
     private void draw() {
         if (released || surfaceTexture == null) return;
+        long began = System.nanoTime();
         surfaceTexture.updateTexImage();
         surfaceTexture.getTransformMatrix(st);
         if (firstMatrix == null) firstMatrix = st.clone();
@@ -257,8 +268,12 @@ final class CameraFrames {
         GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4);
         GLES20.glDisableVertexAttribArray(aPos);
         GLES20.glDisableVertexAttribArray(aTex);
-        EGLExt.eglPresentationTimeANDROID(display, eglSurface, surfaceTexture.getTimestamp());
+        long timestamp = surfaceTexture.getTimestamp();
+        EGLExt.eglPresentationTimeANDROID(display, eglSurface, timestamp);
+        long swap = System.nanoTime();
         if (EGL14.eglSwapBuffers(display, eglSurface)) drawn++;
+        Probe p = probe;
+        if (p != null) p.drawn(timestamp, began, swap, System.nanoTime());
     }
 
     /** The camera mirrored the picture: a flip on top of the y flip every SurfaceTexture matrix has. */
