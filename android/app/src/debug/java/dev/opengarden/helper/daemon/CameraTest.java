@@ -18,17 +18,32 @@
 package dev.opengarden.helper.daemon;
 
 import android.content.Context;
+import android.hardware.camera2.CameraCaptureSession;
+import android.hardware.camera2.CameraCharacteristics;
+import android.hardware.camera2.CameraDevice;
+import android.hardware.camera2.CameraMetadata;
+import android.hardware.camera2.CaptureRequest;
+import android.hardware.camera2.CaptureResult;
+import android.hardware.camera2.TotalCaptureResult;
+import android.hardware.camera2.params.OutputConfiguration;
 import android.media.MediaCodec;
 import android.media.MediaCodecInfo;
 import android.media.MediaFormat;
 import android.os.Looper;
+import android.os.SystemClock;
+import android.util.Range;
 import android.view.Surface;
 
 import java.io.FileOutputStream;
+import java.io.PrintWriter;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.TreeMap;
 
 /**
  * Debug builds only: the helper's camera capture (CameraCapture), as the shell.
@@ -43,6 +58,15 @@ import java.util.Locale;
  *     two thirds, and saying what the camera made of each
  *   ... CameraTest switchtest <id> <other-id> <width> <height> <fps> <seconds> <out-path> [exact]
  *     as record, switching to the other camera half way, on the same Surface
+ *   ... CameraTest latency <id> <width> <height> <fps> <seconds> [exact] [range=15-30]
+ *           [template=record|preview] [stab=off|on|preview] [nr=off|fast|hq] [base=default|sensor|mono|realtime]
+ *           [codec=h264|h265] [csv=/data/local/tmp/...] [adapt=0:auto,5:60,15:auto]
+ *     (base: the camera's OutputConfiguration timestamp base; CameraCapture's own is mono. adapt:
+ *     from which second the sensor's rate is left to the light, or held at 60 or at the plan's;
+ *     says how evenly the encoder's pictures come, and exposure x gain around each switch)
+ *     where a frame's time goes from light to encoded, through the helper's own VideoEncoder as a
+ *     live session has it: each frame's camera result, GL draw (exact) and encoder output matched
+ *     by timestamp, then averaged. Timestamps and counts only; nothing of the pictures is kept.
  */
 public final class CameraTest {
 
@@ -71,8 +95,13 @@ public final class CameraTest {
                     record(context, args[1], args[2], w, h, fps, Integer.parseInt(args[6]), args[7], exact, false);
                     break;
                 }
+                case "latency": {
+                    int w = Integer.parseInt(args[2]), h = Integer.parseInt(args[3]), fps = Integer.parseInt(args[4]);
+                    latency(context, args[1], w, h, fps, Integer.parseInt(args[5]), Arrays.copyOfRange(args, 6, args.length));
+                    break;
+                }
                 default:
-                    System.out.println("list | record | zoomtest | switchtest");
+                    System.out.println("list | record | zoomtest | switchtest | latency");
             }
         } catch (CameraCapture.Failure f) {
             System.out.println("failed (" + f.why + "): " + f.getMessage());
@@ -259,5 +288,456 @@ public final class CameraTest {
     private static void describe(String which, float[] m) {
         System.out.printf(Locale.ROOT, "%s texture transform: tx = %+.0f x %+.0f y %+.0f, ty = %+.0f x %+.0f y %+.0f; mirrored by the camera %s (undone)%n",
                 which, m[0], m[4], m[12], m[1], m[5], m[13], CameraFrames.mirrored(m));
+    }
+
+    // ---- latency
+
+    // A camera result: frame number, SENSOR_TIMESTAMP, exposure, frame duration, rolling shutter
+    // skew (ns), when it arrived (nanoTime), pipeline depth, stabilisation mode, noise reduction
+    // mode, ISO, the ISP's digital boost (100 = none), auto exposure state.
+    private static final int R_TS = 1, R_EXP = 2, R_DUR = 3, R_SKEW = 4, R_AT = 5, R_DEPTH = 6, R_STAB = 7, R_NR = 8, R_ISO = 9,
+            R_BOOST = 10, R_AE = 11, R_FPS = 12;
+
+    static void latency(Context context, String id, int w, int h, int fps, int seconds, String[] opts) throws Exception {
+        boolean exact = false;
+        Range<Integer> range = null;
+        int template = CameraDevice.TEMPLATE_RECORD;
+        Integer stab = null, nr = null;
+        int base = -1;
+        String codec = "h264", csv = null;
+        // When to hold which rate: "seconds:state,..." with state auto (the light decides), 60 or 30.
+        String adapt = "0:auto";
+        // Exact only: the camera's stream this size instead of the one CameraCapture would choose.
+        String stream = null;
+        for (String o : opts) {
+            String v = o.contains("=") ? o.substring(o.indexOf('=') + 1) : "";
+            if (o.equals("exact")) exact = true;
+            else if (o.startsWith("range=")) {
+                String[] p = v.split("-");
+                range = new Range<>(Integer.parseInt(p[0]), Integer.parseInt(p[1]));
+            } else if (o.startsWith("template=")) {
+                template = v.equals("preview") ? CameraDevice.TEMPLATE_PREVIEW : CameraDevice.TEMPLATE_RECORD;
+            } else if (o.startsWith("stab=")) {
+                stab = v.equals("off") ? CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_OFF
+                        : v.equals("on") ? CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_ON
+                        : CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_PREVIEW_STABILIZATION;
+            } else if (o.startsWith("nr=")) {
+                nr = v.equals("off") ? CameraMetadata.NOISE_REDUCTION_MODE_OFF
+                        : v.equals("fast") ? CameraMetadata.NOISE_REDUCTION_MODE_FAST : CameraMetadata.NOISE_REDUCTION_MODE_HIGH_QUALITY;
+            } else if (o.startsWith("base=")) {
+                base = v.equals("sensor") ? OutputConfiguration.TIMESTAMP_BASE_SENSOR
+                        : v.equals("mono") ? OutputConfiguration.TIMESTAMP_BASE_MONOTONIC
+                        : v.equals("realtime") ? OutputConfiguration.TIMESTAMP_BASE_REALTIME : OutputConfiguration.TIMESTAMP_BASE_DEFAULT;
+            } else if (o.startsWith("adapt=")) adapt = v;
+            else if (o.startsWith("stream=")) stream = v;
+            else if (o.startsWith("codec=")) codec = v;
+            else if (o.startsWith("csv=")) {
+                if (!v.startsWith("/data/local/tmp/")) throw new IllegalArgumentException("write under /data/local/tmp");
+                csv = v;
+            } else throw new IllegalArgumentException("unknown option " + o);
+        }
+
+        CameraCapture capture = new CameraCapture(context, why -> System.out.println("ended: " + why));
+        CameraCapture.Plan plan = capture.plan(id, w, h, fps, exact);
+        CameraCharacteristics cc = CameraInfo.manager(context).getCameraCharacteristics(plan.device);
+        if (stream != null) {
+            if (!exact) throw new IllegalArgumentException("stream= is for exact plans");
+            plan = exactAt(plan, cc, Integer.parseInt(stream.split("x")[0]), Integer.parseInt(stream.split("x")[1]), fps);
+        }
+        Integer source = cc.get(CameraCharacteristics.SENSOR_INFO_TIMESTAMP_SOURCE);
+        boolean realtime = source != null && source == CameraMetadata.SENSOR_INFO_TIMESTAMP_SOURCE_REALTIME;
+        long offset = bootMinusMono();
+        System.out.println("plan: " + plan + (range != null ? ", range asked " + range : "")
+                + (template == CameraDevice.TEMPLATE_PREVIEW ? ", template preview" : ", template record")
+                + (stab != null ? ", stabilisation " + stab : "") + (nr != null ? ", noise reduction " + nr : "")
+                + (base >= 0 ? ", timestamp base " + base : "") + ", " + codec);
+        System.out.printf(Locale.ROOT, "timestamp source %s; BOOTTIME - MONOTONIC at start %.3f ms; pipeline max depth %s%n",
+                realtime ? "REALTIME (BOOTTIME)" : "UNKNOWN (MONOTONIC)", offset / 1e6, cc.get(CameraCharacteristics.REQUEST_PIPELINE_MAX_DEPTH));
+        System.out.println("fps range a session key: " + cc.getAvailableSessionKeys().contains(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE));
+        System.out.println("ISO range " + cc.get(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE) + ", analog up to "
+                + cc.get(CameraCharacteristics.SENSOR_MAX_ANALOG_SENSITIVITY) + "; fps ranges "
+                + Arrays.toString(cc.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)));
+
+        List<long[]> results = Collections.synchronizedList(new ArrayList<>());
+        List<long[]> draws = Collections.synchronizedList(new ArrayList<>());
+        List<long[]> outs = Collections.synchronizedList(new ArrayList<>());
+        capture.probe = new CameraCaptureSession.CaptureCallback() {
+            @Override public void onCaptureCompleted(CameraCaptureSession s, CaptureRequest r, TotalCaptureResult t) {
+                long at = System.nanoTime();
+                Byte depth = t.get(CaptureResult.REQUEST_PIPELINE_DEPTH);
+                results.add(new long[] {t.getFrameNumber(), or(t.get(CaptureResult.SENSOR_TIMESTAMP)),
+                        or(t.get(CaptureResult.SENSOR_EXPOSURE_TIME)), or(t.get(CaptureResult.SENSOR_FRAME_DURATION)),
+                        or(t.get(CaptureResult.SENSOR_ROLLING_SHUTTER_SKEW)), at, depth == null ? -1 : depth,
+                        orI(t.get(CaptureResult.CONTROL_VIDEO_STABILIZATION_MODE)), orI(t.get(CaptureResult.NOISE_REDUCTION_MODE)),
+                        orI(t.get(CaptureResult.SENSOR_SENSITIVITY)), orI(t.get(CaptureResult.CONTROL_POST_RAW_SENSITIVITY_BOOST)),
+                        orI(t.get(CaptureResult.CONTROL_AE_STATE)), fpsOf(t)});
+            }
+        };
+        capture.template = template;
+        Range<Integer> fr = range;
+        Integer fs = stab, fn = nr;
+        capture.tuning = b -> {
+            if (fr != null) b.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, fr);
+            if (fs != null) b.set(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE, fs);
+            if (fn != null) b.set(CaptureRequest.NOISE_REDUCTION_MODE, fn);
+        };
+        if (base >= 0) capture.timestampBase = base;
+        List<long[]> adaptAt = new ArrayList<>();
+        for (String step : adapt.split(",")) {
+            String[] p = step.split(":");
+            adaptAt.add(new long[] {(long) (Double.parseDouble(p[0]) * 1000), p[1].equals("60") ? 1 : p[1].equals("30") ? 0 : -1});
+        }
+        if (adaptAt.get(0)[0] == 0) capture.forcePace = pace(adaptAt.get(0)[1]);
+
+        // The encoder a live session makes (CameraSession.newEncoder).
+        VideoEncoder.Want want = new VideoEncoder.Want(Collections.singletonList(codec), Math.max(plan.width, plan.height), plan.fps, 0, 0, 0);
+        VideoEncoder encoder = new VideoEncoder(codec, want, new VideoEncoder.Output() {
+            @Override public void packet(int flags, long ptsUs, ByteBuffer data) {
+                long at = System.nanoTime();
+                if ((flags & VideoEncoder.FLAG_CONFIG) == 0) outs.add(new long[] {ptsUs, at});
+            }
+
+            @Override public void failed(String why) {
+                System.out.println("encoder failed: " + why);
+            }
+        });
+        encoder.stampedAhead(capture::exposureUs);
+        Surface input = encoder.configure(plan.width, plan.height);
+        encoder.begin();
+        capture.start(plan, input);
+        if (exact) {
+            CameraFrames f = framesOf(capture);
+            if (f != null) f.probe = (ts, began, swap, swapped) -> draws.add(new long[] {ts, began, swapped, swap});
+        }
+        long began = System.currentTimeMillis();
+        for (long[] step : adaptAt) {
+            if (step[0] == 0) continue;
+            long wait = began + step[0] - System.currentTimeMillis();
+            if (wait > 0) Thread.sleep(wait);
+            capture.forcePace = pace(step[1]);
+            System.out.printf(Locale.ROOT, "at %.1f s: rate %s%n", step[0] / 1000.0, step[1] == 1 ? "60 asked" : step[1] == 0 ? "30 asked" : "left to the light");
+        }
+        long rest = began + seconds * 1000L - System.currentTimeMillis();
+        if (rest > 0) Thread.sleep(rest);
+        String logged = encoder.stats();
+        int switches = capture.paceSwitches, sessions = capture.sessionsMade;
+        CameraFrames frames = exact ? framesOf(capture) : null;
+        int skipped = frames != null ? frames.skipped : 0;
+        capture.stop();
+        encoder.release();
+        long offsetEnd = bootMinusMono();
+        System.out.println("VideoEncoder's own log: " + logged);
+        System.out.printf(Locale.ROOT, "BOOTTIME - MONOTONIC at the end %.3f ms%n", offsetEnd / 1e6);
+        System.out.printf(Locale.ROOT, "capture sessions made %d; rate switches %d; GL pictures let go %d%n", sessions, switches, skipped);
+        analyse(realtime, offset, exact, copy(results), copy(draws), copy(outs), csv);
+    }
+
+    /** [p] (exact) with the camera streaming [sw] x [sh], as CameraCapture.plan would make it. */
+    private static CameraCapture.Plan exactAt(CameraCapture.Plan p, CameraCharacteristics cc, int sw, int sh, int fps) {
+        android.hardware.camera2.params.StreamConfigurationMap map = cc.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP);
+        android.util.Size size = new android.util.Size(sw, sh);
+        Range<Integer>[] ranges = cc.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES);
+        int sizeMax = CameraCapture.maxFps(map, android.graphics.SurfaceTexture.class, size);
+        Range<Integer> range = CameraCapture.fpsRange(ranges, fps, sizeMax);
+        boolean turned = p.info.orientation % 180 != 0;
+        float uw = turned ? sh : sw, uh = turned ? sw : sh;
+        float keepW = Math.min(uw, uh * p.width / p.height);
+        float keepH = keepW * p.height / p.width;
+        return new CameraCapture.Plan(p.info, p.width, p.height, sw, sh, range, CameraCapture.fastRange(ranges, range, sizeMax),
+                true, keepW / uw, keepH / uh, cc);
+    }
+
+    private static Boolean pace(long state) {
+        return state == 1 ? Boolean.TRUE : state == 0 ? Boolean.FALSE : null;
+    }
+
+    /** The top of the fps range a result was taken at (from its frame duration when it doesn't say). */
+    private static long fpsOf(TotalCaptureResult t) {
+        Range<Integer> r = t.get(CaptureResult.CONTROL_AE_TARGET_FPS_RANGE);
+        if (r != null) return r.getUpper();
+        Long d = t.get(CaptureResult.SENSOR_FRAME_DURATION);
+        return d != null && d > 0 ? Math.round(1e9 / d) : -1;
+    }
+
+    private static List<long[]> copy(List<long[]> l) {
+        synchronized (l) {
+            return new ArrayList<>(l);
+        }
+    }
+
+    private static long or(Long v) {
+        return v == null ? -1 : v;
+    }
+
+    private static long orI(Integer v) {
+        return v == null ? -1 : v;
+    }
+
+    /** CLOCK_BOOTTIME minus CLOCK_MONOTONIC (time spent asleep), read with the narrowest bracket of a few tries. */
+    private static long bootMinusMono() {
+        long best = Long.MAX_VALUE, off = 0;
+        for (int i = 0; i < 50; i++) {
+            long a = System.nanoTime();
+            long b = SystemClock.elapsedRealtimeNanos();
+            long c = System.nanoTime();
+            if (c - a < best) {
+                best = c - a;
+                off = b - (a + c) / 2;
+            }
+        }
+        return off;
+    }
+
+    /**
+     * Which shift, 0 or [offset], puts [values] x [unit] onto the sensor's timestamps (the
+     * consumer's timestamps as the sensor's, or moved to MONOTONIC); returns {shift, matches}.
+     */
+    private static long[] shiftOf(List<long[]> items, long unit, TreeMap<Long, long[]> byTs, long offset) {
+        long bestShift = 0, bestCount = -1;
+        for (long shift : new long[] {0, offset}) {
+            long count = 0;
+            for (long[] it : items) if (match(byTs, it[0] * unit + shift) != null) count++;
+            if (count > bestCount) {
+                bestCount = count;
+                bestShift = shift;
+            }
+        }
+        return new long[] {bestShift, bestCount};
+    }
+
+    private static long[] match(TreeMap<Long, long[]> byTs, long ts) {
+        Map.Entry<Long, long[]> lo = byTs.floorEntry(ts), hi = byTs.ceilingEntry(ts);
+        Map.Entry<Long, long[]> e = lo == null ? hi : hi == null ? lo : (ts - lo.getKey() <= hi.getKey() - ts ? lo : hi);
+        return e != null && Math.abs(e.getKey() - ts) < 500_000 ? e.getValue() : null;
+    }
+
+    private static void analyse(boolean realtime, long offset, boolean exact, List<long[]> results, List<long[]> draws,
+                                List<long[]> outs, String csv) throws Exception {
+        TreeMap<Long, long[]> byTs = new TreeMap<>();
+        for (long[] r : results) if (r[R_TS] > 0) byTs.put(r[R_TS], r);
+        System.out.printf(Locale.ROOT, "camera results %d, GL draws %d, encoder outputs %d%n", results.size(), draws.size(), outs.size());
+        if (byTs.size() < 3 || outs.isEmpty()) return;
+
+        long[] enc = shiftOf(outs, 1000, byTs, offset);
+        System.out.printf(Locale.ROOT, "encoder timestamps: the sensor's %s (%d of %d matched)%n",
+                enc[0] == 0 ? "as they are" : "moved to MONOTONIC", enc[1], outs.size());
+        TreeMap<Long, long[]> drawByTs = new TreeMap<>();
+        long drawShift = 0;
+        if (exact && !draws.isEmpty()) {
+            long[] g = shiftOf(draws, 1, byTs, offset);
+            drawShift = g[0];
+            System.out.printf(Locale.ROOT, "GL (SurfaceTexture) timestamps: the sensor's %s (%d of %d matched)%n",
+                    g[0] == 0 ? "as they are" : "moved to MONOTONIC", g[1], draws.size());
+            for (long[] d : draws) drawByTs.put(d[0] + drawShift, d);
+        }
+        if (enc[1] == 0) {
+            long[] o = outs.get(outs.size() / 2);
+            System.out.printf(Locale.ROOT, "  no match: an output's pts x 1000 %d; the nearest sensor timestamp %d%n",
+                    o[0] * 1000, byTs.floorKey(o[0] * 1000) != null ? byTs.floorKey(o[0] * 1000) : byTs.firstKey());
+            return;
+        }
+
+        // Frame by frame, on CLOCK_MONOTONIC, in ms.
+        String[] names = exact
+                ? new String[] {"exposure", "exposure end -> result", "result -> GL draw begins", "GL draw (update..swap)",
+                        "  of which eglSwapBuffers", "swap -> encoder out", "light (exposure end) -> encoded", "last row read -> encoded",
+                        "exposure start -> encoded", "now - pts (the old log's sum)", "frame interval"}
+                : new String[] {"exposure", "exposure end -> result", "result -> encoder out",
+                        "light (exposure end) -> encoded", "last row read -> encoded", "exposure start -> encoded",
+                        "now - pts (the old log's sum)", "frame interval"};
+        List<double[]> rows = new ArrayList<>();
+        List<Boolean> fastRows = new ArrayList<>();
+        long prevTs = -1;
+        PrintWriter out = csv != null ? new PrintWriter(new FileOutputStream(csv)) : null;
+        if (out != null) out.println("sensor_mono_ns,exposure_ns,skew_ns,result_at,draw_began,draw_swapped,encoded_at,pts_us,fps");
+        long t0 = -1;
+        List<long[]> matched = new ArrayList<>();
+        for (long[] o : outs) {
+            long[] r = match(byTs, o[0] * 1000 + enc[0]);
+            if (r == null) continue;
+            long[] g = exact ? match(drawByTs, r[R_TS]) : null;
+            if (exact && g == null) continue;
+            matched.add(r);
+            long start = realtime ? r[R_TS] - offset : r[R_TS];
+            long expEnd = start + r[R_EXP];
+            long readEnd = expEnd + Math.max(0, r[R_SKEW]);
+            double interval = prevTs > 0 ? (r[R_TS] - prevTs) / 1e6 : Double.NaN;
+            prevTs = r[R_TS];
+            double logged = (o[1] / 1000 - o[0]) / 1e3;
+            if (exact) {
+                rows.add(new double[] {r[R_EXP] / 1e6, (r[R_AT] - expEnd) / 1e6, (g[1] - r[R_AT]) / 1e6, (g[2] - g[1]) / 1e6,
+                        (g[2] - g[3]) / 1e6, (o[1] - g[2]) / 1e6, (o[1] - expEnd) / 1e6, (o[1] - readEnd) / 1e6, (o[1] - start) / 1e6, logged, interval});
+            } else {
+                rows.add(new double[] {r[R_EXP] / 1e6, (r[R_AT] - expEnd) / 1e6, (o[1] - r[R_AT]) / 1e6,
+                        (o[1] - expEnd) / 1e6, (o[1] - readEnd) / 1e6, (o[1] - start) / 1e6, logged, interval});
+            }
+            fastRows.add(r[R_FPS] >= 60);
+            if (out != null) {
+                if (t0 < 0) t0 = start;
+                out.printf(Locale.ROOT, "%d,%d,%d,%d,%d,%d,%d,%d,%d%n", start - t0, r[R_EXP], r[R_SKEW], r[R_AT] - t0,
+                        g != null ? g[1] - t0 : -1, g != null ? g[2] - t0 : -1, o[1] - t0, o[0], r[R_FPS]);
+            }
+        }
+        if (out != null) out.close();
+        for (boolean fast : new boolean[] {false, true}) {
+            List<double[]> group = new ArrayList<>();
+            List<long[]> groupResults = new ArrayList<>();
+            for (int k = 0; k < rows.size(); k++) {
+                if (fastRows.get(k) != fast) continue;
+                group.add(rows.get(k));
+                groupResults.add(matched.get(k));
+            }
+            if (group.isEmpty()) continue;
+            int all = 0;
+            long first = Long.MAX_VALUE, last = Long.MIN_VALUE;
+            for (long[] r : results) {
+                if ((r[R_FPS] >= 60) != fast) continue;
+                all++;
+                first = Math.min(first, r[R_TS]);
+                last = Math.max(last, r[R_TS]);
+            }
+            System.out.printf(Locale.ROOT, "-- sensor at %s: camera results %d (%.1f a second while there)%n",
+                    fast ? "60 fps" : "its own rate", all, all > 1 ? (all - 1) / ((last - first) / 1e9) : 0.0);
+            table(names, group, groupResults);
+        }
+        pacing(outs, byTs, enc[0]);
+        switches(results);
+    }
+
+    private static void table(String[] names, List<double[]> rows, List<long[]> results) {
+        int n = rows.size();
+        long depthSum = 0, isoSum = 0, stab = -2, nrMode = -2, skewSum = 0, boostSum = 0, aeConverged = 0;
+        double lightSum = 0;
+        for (long[] r : results) {
+            depthSum += r[R_DEPTH];
+            isoSum += r[R_ISO];
+            boostSum += r[R_BOOST];
+            if (r[R_AE] == CameraMetadata.CONTROL_AE_STATE_CONVERGED) aeConverged++;
+            lightSum += light(r);
+            skewSum += Math.max(0, r[R_SKEW]);
+            stab = stab == -2 ? r[R_STAB] : stab == r[R_STAB] ? stab : -3;
+            nrMode = nrMode == -2 ? r[R_NR] : nrMode == r[R_NR] ? nrMode : -3;
+        }
+        System.out.printf(Locale.ROOT, "%d frames matched; pipeline depth %.1f on average; ISO %.0f, boost %.0f, exposure x gain %.1f (ms x ISO/100 x boost/100); AE converged %d%%; rolling shutter skew %.1f ms; stabilisation mode %d; noise reduction mode %d%n",
+                n, (double) depthSum / Math.max(1, n), (double) isoSum / Math.max(1, n), (double) boostSum / Math.max(1, n),
+                lightSum / Math.max(1, n), 100 * aeConverged / Math.max(1, n), skewSum / 1e6 / Math.max(1, n), stab, nrMode);
+        System.out.printf(Locale.ROOT, "%-34s %8s %8s %8s %8s %8s%n", "stage (ms)", "mean", "p10", "p50", "p90", "max");
+        for (int k = 0; k < names.length; k++) {
+            double[] col = new double[n];
+            int m = 0;
+            for (double[] row : rows) if (!Double.isNaN(row[k])) col[m++] = row[k];
+            col = Arrays.copyOf(col, m);
+            Arrays.sort(col);
+            double sum = 0;
+            for (double v : col) sum += v;
+            if (m == 0) continue;
+            System.out.printf(Locale.ROOT, "%-34s %8.1f %8.1f %8.1f %8.1f %8.1f%n", names[k], sum / m,
+                    col[(int) (m * 0.1)], col[m / 2], col[Math.min(m - 1, (int) (m * 0.9))], col[m - 1]);
+        }
+    }
+
+    /** Exposure x gain: how bright the camera made the picture, from its own numbers (no pixels). */
+    private static double light(long[] r) {
+        return r[R_EXP] / 1e6 * r[R_ISO] / 100.0 * (r[R_BOOST] > 0 ? r[R_BOOST] / 100.0 : 1);
+    }
+
+    /**
+     * How evenly the encoder's pictures come, from their timestamps: the gaps between them while
+     * the sensor is at one rate, and across its switches, against 33.3 ms; and how many a second.
+     */
+    private static void pacing(List<long[]> outs, TreeMap<Long, long[]> byTs, long shift) {
+        // Classes: 0 at its own rate, 1 at 60, 2 across a switch (or unmatched).
+        int[] count = new int[3];
+        double[] sum = new double[3], worst = new double[3], over2 = new double[3];
+        double[] min = {Double.MAX_VALUE, Double.MAX_VALUE, Double.MAX_VALUE}, max = new double[3];
+        long[] prev = null;
+        for (long[] o : outs) {
+            long[] r = match(byTs, o[0] * 1000 + shift);
+            if (prev != null && r != null) {
+                long[] pr = match(byTs, prev[0] * 1000 + shift);
+                double gap = (o[0] - prev[0]) / 1e3;
+                int c = pr == null || (pr[R_FPS] >= 60) != (r[R_FPS] >= 60) ? 2 : r[R_FPS] >= 60 ? 1 : 0;
+                count[c]++;
+                sum[c] += gap;
+                min[c] = Math.min(min[c], gap);
+                max[c] = Math.max(max[c], gap);
+                worst[c] = Math.max(worst[c], Math.abs(gap - 1000 / 30.0));
+                if (Math.abs(gap - 1000 / 30.0) > 2) over2[c]++;
+            }
+            prev = o;
+        }
+        String[] names = {"at its own rate", "at 60 fps", "across a switch"};
+        for (int c = 0; c < 3; c++) {
+            if (count[c] == 0) continue;
+            System.out.printf(Locale.ROOT, "encoder pictures %s: %d gaps, %.2f ms on average (%.2f a second), from %.1f to %.1f ms; most off 33.3 ms by %.1f ms; %d off by more than 2 ms%n",
+                    names[c], count[c], sum[c] / count[c], 1000 * count[c] / sum[c], min[c], max[c], worst[c], (int) over2[c]);
+        }
+        // Pictures in each whole second of their timestamps.
+        if (outs.size() > 2) {
+            long from = outs.get(0)[0], to = outs.get(outs.size() - 1)[0];
+            int seconds = (int) ((to - from) / 1_000_000);
+            if (seconds >= 1) {
+                int[] per = new int[seconds];
+                for (long[] o : outs) {
+                    int k = (int) ((o[0] - from) / 1_000_000);
+                    if (k < seconds) per[k]++;
+                }
+                System.out.println("encoder pictures in each second: " + Arrays.toString(per));
+            }
+        }
+    }
+
+    /** Each switch of the sensor's rate: the gap in its pictures, and exposure x gain around it. */
+    private static void switches(List<long[]> results) {
+        List<long[]> rs = new ArrayList<>(results);
+        rs.removeIf(r -> r[R_TS] <= 0);
+        rs.sort((a, b) -> Long.compare(a[R_TS], b[R_TS]));
+        if (rs.isEmpty()) return;
+        long first = rs.get(0)[R_TS];
+        for (int i = 1; i < rs.size(); i++) {
+            boolean was = rs.get(i - 1)[R_FPS] >= 60, now = rs.get(i)[R_FPS] >= 60;
+            if (was == now) continue;
+            double before = 0;
+            int nb = 0;
+            for (int k = Math.max(0, i - 10); k < i; k++, nb++) before += light(rs.get(k));
+            before /= Math.max(1, nb);
+            // Where it settles: the mean of the results 1 to 1.5 s after the switch.
+            long at = rs.get(i)[R_TS];
+            double settled = 0;
+            int ns = 0;
+            for (int k = i; k < rs.size(); k++) {
+                long dt = rs.get(k)[R_TS] - at;
+                if (dt >= 1_000_000_000L && dt < 1_500_000_000L) {
+                    settled += light(rs.get(k));
+                    ns++;
+                }
+            }
+            settled = ns > 0 ? settled / ns : Double.NaN;
+            double lo = Double.MAX_VALUE, hi = 0;
+            int lastOff = -1, nAfter = 0;
+            StringBuilder firsts = new StringBuilder();
+            for (int k = i; k < rs.size() && rs.get(k)[R_TS] - at < 1_000_000_000L; k++, nAfter++) {
+                double ratio = light(rs.get(k)) / before;
+                lo = Math.min(lo, ratio);
+                hi = Math.max(hi, ratio);
+                if (!Double.isNaN(settled) && Math.abs(light(rs.get(k)) / settled - 1) > 0.05) lastOff = k - i;
+                if (k - i < 8) firsts.append(String.format(Locale.ROOT, " %.2f", ratio));
+            }
+            System.out.printf(Locale.ROOT, "switch at %.2f s, %s: pictures %.1f ms apart across it; exposure x gain %.0f before (exposure %.1f ms, ISO %d, boost %d), settles at %.2f x it (exposure %.1f ms, ISO %d, boost %d); within 1 s after it from %.2f to %.2f x; within 5%% of where it settles from frame %d of %d; first frames after:%s%n",
+                    (at - first) / 1e9, now ? "up to 60" : "back down", (at - rs.get(i - 1)[R_TS]) / 1e6, before,
+                    rs.get(i - 1)[R_EXP] / 1e6, rs.get(i - 1)[R_ISO], rs.get(i - 1)[R_BOOST], settled / before,
+                    ns > 0 ? exposureAt(rs, at + 1_250_000_000L) / 1e6 : Double.NaN, ns > 0 ? (int) rs.get(indexAt(rs, at + 1_250_000_000L))[R_ISO] : -1,
+                    ns > 0 ? (int) rs.get(indexAt(rs, at + 1_250_000_000L))[R_BOOST] : -1, lo, hi, lastOff + 1, nAfter, firsts);
+        }
+    }
+
+    private static int indexAt(List<long[]> rs, long ts) {
+        int best = 0;
+        for (int k = 0; k < rs.size(); k++) if (Math.abs(rs.get(k)[R_TS] - ts) < Math.abs(rs.get(best)[R_TS] - ts)) best = k;
+        return best;
+    }
+
+    private static long exposureAt(List<long[]> rs, long ts) {
+        return rs.get(indexAt(rs, ts))[R_EXP];
     }
 }

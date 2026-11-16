@@ -245,7 +245,7 @@ class ScreenViewer : ComponentActivity() {
                 val connected = watch.connect()
                 line = connected
                 if (over.get()) {
-                    connected.close()
+                    connected.stopAndClose()
                     return@thread
                 }
                 while (!over.get()) {
@@ -343,7 +343,7 @@ class ScreenViewer : ComponentActivity() {
         decoder.stop()
         sound.stop()
         outgoing.offer(-1 to "")
-        line?.close()
+        line?.stopAndClose()
         watch?.let { live.watchEnded(it.session, why) }
     }
 

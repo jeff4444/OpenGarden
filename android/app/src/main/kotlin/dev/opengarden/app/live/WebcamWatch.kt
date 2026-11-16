@@ -68,7 +68,7 @@ class WebcamWatch(
             try {
                 val connected = watch.connect()
                 line = connected
-                if (over.get()) connected.close()
+                if (over.get()) connected.stopAndClose()
                 // A picture to start from at once: an app opening the camera shouldn't wait for one.
                 send(LiveJson.message("keyframe"))
                 while (!over.get()) {
@@ -111,7 +111,7 @@ class WebcamWatch(
     fun stop() {
         if (!over.compareAndSet(false, true)) return
         decoder.stop()
-        line?.close()
+        line?.stopAndClose()
     }
 
     private companion object {

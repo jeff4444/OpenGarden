@@ -166,9 +166,17 @@ public final class CameraCapture {
         final int activeWidth, activeHeight;
         final int afRegions, aeRegions;
         final boolean afAuto;
+        /**
+         * [60, 60], where the camera streams the plan's size at it and the plan's own rate is
+         * lower; else null. The camera may run at it in good light (CameraPace) while the
+         * pictures still go out at [fps].
+         */
+        final Range<Integer> fastRange;
+        /** The sensor's top analog gain (ISO), or 0 where it doesn't say. */
+        final int maxAnalog;
 
         Plan(CameraInfo info, int width, int height, int streamWidth, int streamHeight, Range<Integer> range,
-             boolean exact, float cropX, float cropY, CameraCharacteristics cc) {
+             Range<Integer> fastRange, boolean exact, float cropX, float cropY, CameraCharacteristics cc) {
             this.camera = info.id;
             this.info = info;
             this.device = info.device;
@@ -196,6 +204,23 @@ public final class CameraCapture {
             int[] modes = cc.get(CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES);
             if (modes != null) for (int m : modes) if (m == CameraMetadata.CONTROL_AF_MODE_AUTO) auto = true;
             this.afAuto = auto;
+            this.fastRange = fastRange;
+            Integer analog = cc.get(CameraCharacteristics.SENSOR_MAX_ANALOG_SENSITIVITY);
+            this.maxAnalog = analog != null ? analog : 0;
+        }
+
+        /**
+         * The camera goes to 60 fps by itself in good light: an exact plan's, whose GL pass
+         * (CameraFrames) keeps every other picture so that 30 a second, evenly spaced, reach the
+         * encoder. A plan streaming straight into the encoder stays at its own rate: nothing of
+         * ours sees its pictures to drop them evenly (the encoder's own limit to 30 goes by an
+         * average, letting an extra one through or leaving a gap every second or two), and the
+         * fps range is a session parameter on the Pixel 6a, so a change has the camera set its
+         * stream up again: the GL pass's SurfaceTexture takes that in a quarter of a second, but
+         * the encoder fed straight by the camera stopped for good (CameraTest latency, adapt=).
+         */
+        boolean adapts() {
+            return fastRange != null && exact && maxAnalog > 0;
         }
 
         /** live.format's picture fields (the plumbing adds slot and codec). */
@@ -225,7 +250,8 @@ public final class CameraCapture {
 
         @Override public String toString() {
             return camera + " " + width + "x" + height + "@" + fps + " (camera " + streamWidth + "x" + streamHeight
-                    + " " + range + ", rotation " + rotation + (mirrored ? ", mirrored" : "") + (exact ? ", exact" : "") + ")";
+                    + " " + range + (fastRange != null ? (adapts() ? ", " : ", can ") + fastRange + " in good light" : "")
+                    + ", rotation " + rotation + (mirrored ? ", mirrored" : "") + (exact ? ", exact" : "") + ")";
         }
     }
 
@@ -246,10 +272,25 @@ public final class CameraCapture {
     private Surface output;
     private Surface target;
     private CameraFrames frames;
+    /** Decides the rate from the results (exact plans) or holds the debug harness's; null when the plan has no fast range. */
+    private CameraPace pace;
     /** Written on the camera's thread; read anywhere. */
     private volatile Plan plan;
     private volatile float zoom = 1f;
     private volatile boolean torchOn;
+    /** The last result's exposure time, in ns. */
+    private volatile long exposureNs;
+
+    /**
+     * Where the pictures' timestamps count from: CLOCK_MONOTONIC (System.nanoTime), as a screen's
+     * and the encoder's delay count are. Left to the default, a camera whose clock is
+     * CLOCK_BOOTTIME (SENSOR_INFO_TIMESTAMP_SOURCE REALTIME, the Pixels') may stamp a
+     * SurfaceTexture's pictures (exact) on it, which counts the time the phone spent asleep,
+     * while an encoder's own Surface gets them on CLOCK_MONOTONIC: the two then differ by hours,
+     * and on the same encoder a switch between them would jump the timestamps back. The debug
+     * harness may set another base to compare.
+     */
+    volatile int timestampBase = OutputConfiguration.TIMESTAMP_BASE_MONOTONIC;
     private int focusToken;
     private boolean focusing;
 
@@ -257,6 +298,18 @@ public final class CameraCapture {
     volatile int completed, failed;
     volatile float resultZoom = Float.NaN;
     volatile int afState = -1, afMode = -1;
+    /** For the debug harness: hears each result first, as it arrives. */
+    volatile CameraCaptureSession.CaptureCallback probe;
+    /** For the debug harness: the request's template, and a change to each request made from it. */
+    volatile int template = CameraDevice.TEMPLATE_RECORD;
+    volatile java.util.function.Consumer<CaptureRequest.Builder> tuning;
+    /**
+     * For the debug harness: TRUE holds the plan's fast range (any plan that has one, exact or
+     * not), FALSE its own, null lets the light decide (CameraPace, exact plans).
+     */
+    volatile Boolean forcePace;
+    /** For the debug harness: switches between the rates so far, and capture sessions made. */
+    volatile int paceSwitches, sessionsMade;
 
     /**
      * @param context  {@link ShellContext#get()}
@@ -297,8 +350,10 @@ public final class CameraCapture {
         if (!exact) {
             Size stream = directSize(map.getOutputSizes(MediaCodec.class), width, height);
             if (stream == null) throw new Failure(Failure.Why.FAILED, "The " + info.name.toLowerCase() + " can't stream video.");
-            Range<Integer> range = fpsRange(ranges, fps, maxFps(map, MediaCodec.class, stream));
+            int sizeMax = maxFps(map, MediaCodec.class, stream);
+            Range<Integer> range = fpsRange(ranges, fps, sizeMax);
             return new Plan(info, stream.getWidth(), stream.getHeight(), stream.getWidth(), stream.getHeight(), range,
+                    fastRange(ranges, range, sizeMax),
                     false, 1, 1, cc);
         }
         width &= ~1;
@@ -312,8 +367,10 @@ public final class CameraCapture {
         float uh = turned ? stream.getWidth() : stream.getHeight();
         float keepW = Math.min(uw, uh * width / height);
         float keepH = keepW * height / width;
-        Range<Integer> range = fpsRange(ranges, fps, maxFps(map, SurfaceTexture.class, stream));
-        return new Plan(info, width, height, stream.getWidth(), stream.getHeight(), range, true, keepW / uw, keepH / uh, cc);
+        int sizeMax = maxFps(map, SurfaceTexture.class, stream);
+        Range<Integer> range = fpsRange(ranges, fps, sizeMax);
+        return new Plan(info, width, height, stream.getWidth(), stream.getHeight(), range, fastRange(ranges, range, sizeMax),
+                true, keepW / uw, keepH / uh, cc);
     }
 
     /** {@link #plan}, then {@link #start(Plan, Surface)}: for a Surface already of the plan's size. */
@@ -417,6 +474,14 @@ public final class CameraCapture {
         return torchOn;
     }
 
+    /**
+     * The latest picture's exposure, in µs: a picture's timestamp is when its exposure began, so
+     * its light is all in this much later (VideoEncoder.stampedAhead). 0 before the first.
+     */
+    long exposureUs() {
+        return exposureNs / 1000;
+    }
+
     /** The plan it is capturing to, or null before it starts. */
     public Plan current() {
         return plan;
@@ -482,7 +547,7 @@ public final class CameraCapture {
                     output = out;
                     if (!next.exact) return out;
                     if (frames == null) frames = new CameraFrames(out);
-                    return frames.input(next.streamWidth, next.streamHeight);
+                    return frames.input(next.streamWidth, next.streamHeight, next.fps);
                 });
                 CameraCaptureSession s = createSession(d, into, next);
                 onThread(() -> {
@@ -517,13 +582,19 @@ public final class CameraCapture {
         if (!sameCamera || !next.info.torch) torchOn = false;
         focusing = false;
         focusToken++;
-        builder = d.createCaptureRequest(CameraDevice.TEMPLATE_RECORD);
+        builder = d.createCaptureRequest(template);
         builder.addTarget(into);
-        builder.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, next.range);
+        // At the plan's own rate to begin with (or the fast one, asked by the debug harness).
+        boolean fast = next.fastRange != null && Boolean.TRUE.equals(forcePace);
+        pace = next.fastRange != null ? new CameraPace(next.maxAnalog) : null;
+        if (pace != null) pace.set(fast, 0);
+        builder.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, fast ? next.fastRange : next.range);
         if (next.info.zoomMax > next.info.zoomMin) builder.set(CaptureRequest.CONTROL_ZOOM_RATIO, zoom);
         if (next.info.torch) {
             builder.set(CaptureRequest.FLASH_MODE, torchOn ? CameraMetadata.FLASH_MODE_TORCH : CameraMetadata.FLASH_MODE_OFF);
         }
+        java.util.function.Consumer<CaptureRequest.Builder> t = tuning;
+        if (t != null) t.accept(builder);
         s.setRepeatingRequest(builder.build(), results, handler);
     }
 
@@ -569,9 +640,11 @@ public final class CameraCapture {
         pending = configured;
         onThread(() -> {
             OutputConfiguration oc = new OutputConfiguration(into);
+            oc.setTimestampBase(timestampBase);
             SessionConfiguration sc = new SessionConfiguration(SessionConfiguration.SESSION_REGULAR,
                     Collections.singletonList(oc), executor, new CameraCaptureSession.StateCallback() {
                 @Override public void onConfigured(CameraCaptureSession s) {
+                    sessionsMade++;
                     if (stopped || !configured.complete(s)) s.close();
                 }
 
@@ -590,7 +663,12 @@ public final class CameraCapture {
 
     private final CameraCaptureSession.CaptureCallback results = new CameraCaptureSession.CaptureCallback() {
         @Override public void onCaptureCompleted(CameraCaptureSession s, CaptureRequest request, TotalCaptureResult result) {
+            CameraCaptureSession.CaptureCallback p = probe;
+            if (p != null) p.onCaptureCompleted(s, request, result);
             completed++;
+            Long exposure = result.get(CaptureResult.SENSOR_EXPOSURE_TIME);
+            if (exposure != null) exposureNs = exposure;
+            if (s == session) pace(result);
             Float z = result.get(CaptureResult.CONTROL_ZOOM_RATIO);
             if (z != null) resultZoom = z;
             Integer mode = result.get(CaptureResult.CONTROL_AF_MODE);
@@ -611,6 +689,52 @@ public final class CameraCapture {
             failed++;
         }
     };
+
+    /** On each result: whether the camera should go to its fast rate or back (see CameraPace). */
+    private void pace(TotalCaptureResult r) {
+        CameraPace p = pace;
+        Plan q = plan;
+        if (p == null || q == null || q.fastRange == null || builder == null) return;
+        Long ts = r.get(CaptureResult.SENSOR_TIMESTAMP);
+        Long exposure = r.get(CaptureResult.SENSOR_EXPOSURE_TIME);
+        Integer iso = r.get(CaptureResult.SENSOR_SENSITIVITY);
+        if (ts == null || exposure == null || iso == null) return;
+        Boolean force = forcePace;
+        if (force != null) {
+            if (force != p.fast()) {
+                p.set(force, ts);
+                setPace(q, force, "asked", exposure, iso);
+            }
+            return;
+        }
+        if (!q.adapts()) {
+            // Released by the debug harness on a plan that doesn't adapt: back to its own rate.
+            if (p.fast()) {
+                p.set(false, ts);
+                setPace(q, false, "released", exposure, iso);
+            }
+            return;
+        }
+        Integer boost = r.get(CaptureResult.CONTROL_POST_RAW_SENSITIVITY_BOOST);
+        Range<Integer> used = r.get(CaptureResult.CONTROL_AE_TARGET_FPS_RANGE);
+        Long frame = r.get(CaptureResult.SENSOR_FRAME_DURATION);
+        boolean takenFast = used != null ? used.getUpper() >= 60 : frame != null && frame < 25_000_000L;
+        CameraPace.Move m = p.result(ts, exposure, iso, boost != null ? boost : 100, takenFast);
+        if (m != CameraPace.Move.STAY) setPace(q, m == CameraPace.Move.UP, "the light", exposure, iso);
+    }
+
+    private void setPace(Plan q, boolean fast, String why, long exposure, int iso) {
+        builder.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, fast ? q.fastRange : q.range);
+        if (!resubmit()) {
+            // The session is going: the camera stays as it was, and so does the count.
+            builder.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, fast ? q.range : q.fastRange);
+            if (pace != null) pace.set(!fast, 0);
+            return;
+        }
+        paceSwitches++;
+        Log.i(String.format(java.util.Locale.US, "camera %s: sensor at %s fps (%s; exposure %.1f ms, ISO %d), pictures out at %d",
+                q.camera, fast ? q.fastRange : q.range, why, exposure / 1e6, iso, q.fps));
+    }
 
     /** After a focus at a point: back to continuous focus, at that point, unless another tap came. */
     private void continuous(int token) {
@@ -776,6 +900,13 @@ public final class CameraCapture {
             }
         }
         return best;
+    }
+
+    /** [60, 60] where the camera has it, the size streams at it and [range] tops out lower; else null. */
+    static Range<Integer> fastRange(Range<Integer>[] ranges, Range<Integer> range, int sizeMax) {
+        if (ranges == null || range.getUpper() >= 60 || sizeMax < 60) return null;
+        for (Range<Integer> r : ranges) if (r.getLower() == 60 && r.getUpper() == 60) return r;
+        return null;
     }
 
     static int maxFps(StreamConfigurationMap map, Class<?> klass, Size size) {
