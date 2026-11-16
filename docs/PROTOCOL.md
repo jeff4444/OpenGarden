@@ -589,7 +589,7 @@ Names beginning `camera.` are the Camera feature's, both ways. Watcher to source
 `camera.zoom {ratio}`, `camera.torch {on}`, `camera.focus {x, y}`, `camera.photo {id, full,
 flash, format, to: downloads|gallery}`. Source to watcher: `camera.taken {id, transfer?,
 error?}` (the photo itself comes as an ordinary device-pages transfer), `camera.state {zoom,
-torch}` whenever they change.
+torch}` whenever they change. The screens send and hear these through `Live.control` and `LiveListener.control`; on a Mac OpenGarden Media carries them, on a phone the app's relay, so the platform passes on the control messages it doesn't handle itself.
 
 **Input**, watcher to source. Positions are fractions, 0 to 1, of the picture as last described
 by `format`, top left 0,0:

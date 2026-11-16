@@ -451,4 +451,30 @@ class LiveServiceTest {
         phone.live.share(Kind.SCREEN, false)
         assertEquals(LiveError.Code.NOT_OFFERED, phone.live.invite(mac.id, screen).refused().code)
     }
+
+    @Test
+    fun `the screens send control messages through the host, and hear the other end's`() {
+        val mac = mac()
+        val phone = phone()
+        join(phone, mac)
+        val macHeard = heard(mac)
+        val id = mac.live.start(phone.id, Request(Kind.SCREEN, display = Request.MAIN_DISPLAY)).await()
+        val zoom = kotlinx.serialization.json.buildJsonObject { put("t", kotlinx.serialization.json.JsonPrimitive("camera.zoom")); put("ratio", kotlinx.serialization.json.JsonPrimitive(2.0)) }
+        mac.live.control(id, zoom)
+        eventually("the Mac's host was handed it") { mac.host!!.controls.toList() == listOf(id to zoom) }
+
+        // What the phone's camera says back reaches the Mac's screens, through its host.
+        val state = kotlinx.serialization.json.buildJsonObject { put("t", kotlinx.serialization.json.JsonPrimitive("camera.state")); put("zoom", kotlinx.serialization.json.JsonPrimitive(2.0)) }
+        mac.live.controlled(id, state)
+        eventually("the screens heard it") { macHeard.controls.toList() == listOf(id to state) }
+
+        // Not for a session that has gone.
+        mac.live.stop(id)
+        eventually("stopped") { mac.live.sessions.isEmpty() }
+        mac.live.control(id, zoom)
+        mac.live.controlled(id, state)
+        Thread.sleep(200)
+        assertEquals(1, mac.host!!.controls.size)
+        assertEquals(1, macHeard.controls.size)
+    }
 }

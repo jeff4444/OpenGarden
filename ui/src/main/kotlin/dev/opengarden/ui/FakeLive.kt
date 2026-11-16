@@ -135,6 +135,18 @@ class FakeLive(
 
     override fun invite(device: String, request: Request): CompletableFuture<Unit> = CompletableFuture.completedFuture(Unit)
 
+    /** The control messages the screens sent, in order. */
+    val controls = CopyOnWriteArrayList<Pair<String, kotlinx.serialization.json.JsonObject>>()
+
+    override fun control(session: String, message: kotlinx.serialization.json.JsonObject) {
+        controls += session to message
+    }
+
+    /** As if the other end of [session] had sent [message]. */
+    fun push(session: String, message: kotlinx.serialization.json.JsonObject) {
+        for (listener in listeners) listener.control(session, message)
+    }
+
     override fun sharing(kind: Kind): Boolean = kind in shared
 
     override fun share(kind: Kind, on: Boolean) {
