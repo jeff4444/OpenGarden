@@ -319,6 +319,9 @@ int testCamera(std::wstring const& dll, int width, int height) {
         winrt::check_hresult(factory->CreateInstance(nullptr, IID_PPV_ARGS(activate.put())));
         winrt::com_ptr<IMFMediaSource> source;
         winrt::check_hresult(activate->ActivateObject(IID_PPV_ARGS(source.put())));
+        // As Windows' Frame Server does: the activation object let go of once it gave the source.
+        activate = nullptr;
+        factory = nullptr;
         winrt::com_ptr<IMFSourceReader> reader;
         winrt::check_hresult(MFCreateSourceReaderFromMediaSource(source.get(), nullptr, reader.put()));
         std::string offered;

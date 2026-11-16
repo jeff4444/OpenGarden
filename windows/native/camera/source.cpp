@@ -653,10 +653,9 @@ Activate::Activate() {
 }
 
 Activate::~Activate() {
-    if (made) {
-        made->Shutdown();
-        made->Release();
-    }
+    // Let go of the source, but don't shut it down: the Frame Server lets go of this object once it
+    // has the source, and goes on using that. Only ShutdownObject ends it.
+    if (made) made->Release();
     objects--;
 }
 

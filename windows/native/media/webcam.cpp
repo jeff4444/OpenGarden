@@ -1,6 +1,7 @@
 // OpenGarden Camera from Media's side: see webcam.h.
 
 #include "webcam.h"
+#include "encoder.h"
 #include "../src/bridge.h"
 
 #include <mfapi.h>
@@ -15,11 +16,11 @@ namespace {
 
 std::wstring classKey() { return std::wstring(L"SOFTWARE\\Classes\\CLSID\\") + camera::CLSID_TEXT + L"\\InprocServer32"; }
 
-/** Where the camera's DLL goes: Program Files, which the Frame Server (LOCAL SERVICE) may read. */
-std::filesystem::path installedDll() {
+/** Where the camera goes: Program Files, which the Frame Server (LOCAL SERVICE) may read. */
+std::filesystem::path cameraFolder() {
     PWSTR programs = nullptr;
     std::filesystem::path out;
-    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_ProgramFiles, 0, nullptr, &programs))) out = std::filesystem::path(programs) / L"OpenGarden Camera" / L"opengarden-camera.dll";
+    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_ProgramFiles, 0, nullptr, &programs))) out = std::filesystem::path(programs) / L"OpenGarden Camera";
     CoTaskMemFree(programs);
     return out;
 }
@@ -62,28 +63,39 @@ bool cameraInstalled() {
 }
 
 int installCamera(std::wstring const& dll) {
-    auto to = installedDll();
-    if (to.empty()) return 2;
+    auto folder = cameraFolder();
+    if (folder.empty()) return 2;
     std::error_code error;
-    std::filesystem::create_directories(to.parent_path(), error);
-    // A camera in use can't be overwritten: the old one is moved aside, and goes at the next start.
-    if (std::filesystem::exists(to)) {
-        auto aside = to;
-        aside += L".old";
-        DeleteFileW(aside.c_str());
-        if (!MoveFileExW(to.c_str(), aside.c_str(), MOVEFILE_REPLACE_EXISTING)) return 3;
-        MoveFileExW(aside.c_str(), nullptr, MOVEFILE_DELAY_UNTIL_REBOOT);
+    std::filesystem::create_directories(folder, error);
+    // Each version under a name of its own: the Frame Server may hold the one before loaded for a
+    // while, and would go on using it if the new one took its name.
+    WIN32_FILE_ATTRIBUTE_DATA about{};
+    if (!GetFileAttributesExW(dll.c_str(), GetFileExInfoStandard, &about)) return 3;
+    wchar_t stamp[32];
+    swprintf_s(stamp, L"%08lx%08lx", about.ftLastWriteTime.dwHighDateTime, about.ftLastWriteTime.dwLowDateTime);
+    auto to = folder / (std::wstring(L"opengarden-camera-") + stamp + L".dll");
+    if (!std::filesystem::exists(to) && !CopyFileW(dll.c_str(), to.c_str(), FALSE)) return 4;
+    if (FAILED(callExport(to, "DllRegisterServer"))) return 5;
+    // The versions before go: now, or when Windows restarts if one is still loaded.
+    for (auto const& entry : std::filesystem::directory_iterator(folder, error)) {
+        if (entry.path() == to || entry.path().extension() != L".dll" && entry.path().extension() != L".old") continue;
+        if (!DeleteFileW(entry.path().c_str())) MoveFileExW(entry.path().c_str(), nullptr, MOVEFILE_DELAY_UNTIL_REBOOT);
     }
-    if (!CopyFileW(dll.c_str(), to.c_str(), FALSE)) return 4;
-    return SUCCEEDED(callExport(to, "DllRegisterServer")) ? 0 : 5;
+    return 0;
 }
 
 int uninstallCamera() {
-    auto at = installedDll();
-    if (!at.empty() && std::filesystem::exists(at)) callExport(at, "DllUnregisterServer");
-    else RegDeleteTreeW(HKEY_LOCAL_MACHINE, (std::wstring(L"SOFTWARE\\Classes\\CLSID\\") + camera::CLSID_TEXT).c_str());
-    if (!at.empty() && std::filesystem::exists(at) && !DeleteFileW(at.c_str())) MoveFileExW(at.c_str(), nullptr, MOVEFILE_DELAY_UNTIL_REBOOT);
-    if (!at.empty()) RemoveDirectoryW(at.parent_path().c_str());
+    std::wstring dll = registeredDll();
+    if (!dll.empty() && GetFileAttributesW(dll.c_str()) != INVALID_FILE_ATTRIBUTES) callExport(dll, "DllUnregisterServer");
+    RegDeleteTreeW(HKEY_LOCAL_MACHINE, (std::wstring(L"SOFTWARE\\Classes\\CLSID\\") + camera::CLSID_TEXT).c_str());
+    auto folder = cameraFolder();
+    std::error_code error;
+    if (!folder.empty()) {
+        for (auto const& entry : std::filesystem::directory_iterator(folder, error)) {
+            if (!DeleteFileW(entry.path().c_str())) MoveFileExW(entry.path().c_str(), nullptr, MOVEFILE_DELAY_UNTIL_REBOOT);
+        }
+        RemoveDirectoryW(folder.c_str());
+    }
     return 0;
 }
 
@@ -93,14 +105,21 @@ bool VirtualCamera::start(std::wstring& why) {
         why = L"OpenGarden Camera isn't installed";
         return false;
     }
+    try {
+        startMediaFoundation();
+    } catch (...) {
+        why = L"Media Foundation didn't start";
+        return false;
+    }
     winrt::com_ptr<IMFVirtualCamera> made;
     HRESULT hr = MFCreateVirtualCamera(MFVirtualCameraType_SoftwareCameraSource, MFVirtualCameraLifetime_Session, MFVirtualCameraAccess_CurrentUser,
                                        camera::NAME, camera::CLSID_TEXT, nullptr, 0, made.put());
-    if (SUCCEEDED(hr)) hr = made->Start(nullptr);
+    bool made1 = SUCCEEDED(hr);
+    if (made1) hr = made->Start(nullptr);
     if (FAILED(hr)) {
         wchar_t code[16];
         swprintf_s(code, L"%08X", static_cast<unsigned>(hr));
-        why = std::wstring(L"Windows didn't make the camera (") + code + L")";
+        why = std::wstring(made1 ? L"Windows didn't start the camera (" : L"Windows didn't make the camera (") + code + L")";
         if (made) made->Shutdown();
         return false;
     }
