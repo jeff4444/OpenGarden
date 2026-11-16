@@ -66,6 +66,12 @@ fun rememberPhonePageHost(): PageHost {
         object : PageHost {
             override val here = "this phone"
 
+            override fun cameraTurningOn(then: (Boolean) -> Unit) {
+                val activity = generateSequence(context) { (it as? android.content.ContextWrapper)?.baseContext }
+                    .firstNotNullOfOrNull { it as? androidx.activity.ComponentActivity }
+                if (activity == null) then(true) else dev.opengarden.app.camera.AppCamera.ensurePermission(activity, then)
+            }
+
             override fun image(bytes: ByteArray): ImageBitmap? =
                 runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap() }.getOrNull()
 

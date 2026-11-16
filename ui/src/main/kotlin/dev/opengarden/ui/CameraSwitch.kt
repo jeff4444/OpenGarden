@@ -73,9 +73,18 @@ internal fun ColumnScope.CameraSwitch(live: Live, self: String, names: Map<Strin
             Say("Camera", look.type.bodyStrong)
             Say(CameraWords.switchLine(on, self, users, needs), look.type.small, color = if (inUse) look.colors.onTint else look.colors.quiet)
         }
+        val host = LocalPageHost.current
         Toggle(on, "Share the camera", { want ->
-            live.share(Kind.CAMERA, want)
-            changes++
+            if (want && host != null) {
+                // On a phone without its helper, Android asks first; it stays off if the answer is no.
+                host.cameraTurningOn { allowed ->
+                    if (allowed) live.share(Kind.CAMERA, true)
+                    changes++
+                }
+            } else {
+                live.share(Kind.CAMERA, want)
+                changes++
+            }
         })
     }
 }
