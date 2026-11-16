@@ -9,10 +9,12 @@
 #include "capture.h"
 #include "channel.h"
 #include "convert.h"
+#include "decoder.h"
 #include "encoder.h"
 #include "screens.h"
 #include "selftest.h"
 #include "send.h"
+#include "watch.h"
 
 #include <fstream>
 #include <map>
@@ -79,6 +81,68 @@ int testEncode(int seconds, std::wstring const& path) {
         print("captured " + std::to_string(pictures) + " pictures; encoded " + std::to_string(units) + " units, " + std::to_string(keys) +
               " key frames (" + std::to_string(keysWithConfig) + " with SPS/PPS), " + std::to_string(bytes / 1024) + " KB");
         return units > 0 && keys > 0 && keysWithConfig == keys ? 0 : 1;
+    } catch (std::exception const& e) {
+        print(std::string("failed: ") + e.what());
+    } catch (winrt::hresult_error const& e) {
+        print("failed: " + bridge::utf8(std::wstring(e.message())));
+    }
+    return 1;
+}
+
+/**
+ * `--test-decode <seconds>`: the main display encoded as a session would be, and each access unit
+ * decoded again at once, as a phone's would be here: what came out counted and timed, and which
+ * codecs this PC decodes.
+ */
+int testDecode(int seconds) {
+    winrt::init_apartment(winrt::apartment_type::multi_threaded);
+    try {
+        print(std::string("decodes h264: ") + (live::VideoDecoder::can(live::VideoCodec::H264) ? "yes" : "no") +
+              ", h265: " + (live::VideoDecoder::can(live::VideoCodec::H265) ? "yes" : "no"));
+        auto gpu = live::Gpu::make();
+        auto item = live::displayItem(MonitorFromPoint({0, 0}, MONITOR_DEFAULTTOPRIMARY));
+        auto size = item.Size();
+        double scale = std::min(1.0, 1920.0 / std::max(size.Width, size.Height));
+        int width = static_cast<int>(size.Width * scale) & ~1;
+        int height = static_cast<int>(size.Height * scale) & ~1;
+        live::VideoDecoder decoder(gpu, live::VideoCodec::H264);
+        print("decoder: " + bridge::utf8(decoder.name) + (decoder.onGpu ? " (on the graphics card)" : " (in memory)"));
+        std::mutex counting;
+        int units = 0, pictures = 0, refused = 0, wrongSize = 0, callsWithPicture = 0;
+        int64_t spent = 0, slowest = 0;
+        std::string seen;
+        live::Converter converter(gpu, width, height);
+        live::VideoEncoder encoder(gpu, width, height, 30, 8'000'000, [&](live::VideoEncoder::Unit&& unit) {
+            std::lock_guard<std::mutex> held(counting);
+            live::Bytes whole = unit.config;
+            whole.insert(whole.end(), unit.data.begin(), unit.data.end());
+            units++;
+            int64_t began = live::nowMicroseconds();
+            int before = pictures;
+            bool taken = decoder.decode(whole, unit.pts, [&](live::VideoDecoder::Picture const& picture) {
+                pictures++;
+                if (picture.width != width || picture.height != height) wrongSize++;
+                seen = std::to_string(picture.width) + "x" + std::to_string(picture.height);
+            });
+            int64_t took = live::nowMicroseconds() - began;
+            spent += took;
+            slowest = std::max(slowest, took);
+            if (!taken) refused++;
+            if (pictures > before) callsWithPicture++;
+        });
+        live::Capture capture(gpu, item, [&](live::Picture const& picture) {
+            encoder.encode(converter.convert(picture.texture, picture.width, picture.height), picture.pts);
+        }, nullptr);
+        capture.start();
+        Sleep(seconds * 1000);
+        capture.stop();
+        encoder.close();
+        std::lock_guard<std::mutex> held(counting);
+        print("encoded " + std::to_string(units) + " units; decoded " + std::to_string(pictures) + " pictures of " + seen + ", " +
+              std::to_string(refused) + " refused, " + std::to_string(wrongSize) + " of the wrong size, " + std::to_string(callsWithPicture) +
+              " as soon as fed (none held back); decode " +
+              std::to_string(units ? spent / units / 1000.0 : 0.0).substr(0, 4) + " ms a unit on average, slowest " + std::to_string(slowest / 1000) + " ms");
+        return pictures > 0 && refused == 0 && wrongSize == 0 && callsWithPicture + 1 >= units ? 0 : 1;
     } catch (std::exception const& e) {
         print(std::string("failed: ") + e.what());
     } catch (winrt::hresult_error const& e) {
@@ -160,6 +224,7 @@ int wmain(int argc, wchar_t** argv) {
     for (int i = 1; i < argc; i++) {
         std::wstring arg = argv[i];
         if (arg == L"--self-test") return live::selfTest(i + 1 < argc ? argv[i + 1] : L"docs\\live-vectors.json");
+        if (arg == L"--test-decode") return testDecode(i + 1 < argc ? _wtoi(argv[i + 1]) : 3);
         if (arg == L"--test-encode") return testEncode(i + 1 < argc ? _wtoi(argv[i + 1]) : 3, i + 2 < argc ? argv[i + 2] : L"test.h264");
         if (arg == L"--test-watch" && i + 5 < argc) return testWatch(argv[i + 1], _wtoi(argv[i + 2]), argv[i + 3], argv[i + 4], _wtoi(argv[i + 5]));
     }
@@ -189,7 +254,16 @@ int wmain(int argc, wchar_t** argv) {
             encodes.Append(bridge::JsonValue::CreateStringValue(L"pcm"));
         }
         bridge::putArray(o, L"encodes", encodes);
-        bridge::putArray(o, L"decodes", bridge::JsonArray());
+        // What a phone may send here: only what this PC really decodes.
+        bridge::JsonArray decodes;
+        if (live::VideoDecoder::can(live::VideoCodec::H264)) decodes.Append(bridge::JsonValue::CreateStringValue(L"h264"));
+        if (live::VideoDecoder::can(live::VideoCodec::H265)) decodes.Append(bridge::JsonValue::CreateStringValue(L"h265"));
+        if (decodes.Size() > 0) decodes.Append(bridge::JsonValue::CreateStringValue(L"pcm"));
+        bridge::putArray(o, L"decodes", decodes);
+        bridge::JsonArray outputs;
+        outputs.Append(bridge::JsonValue::CreateStringValue(L"window"));
+        outputs.Append(bridge::JsonValue::CreateStringValue(L"none"));
+        bridge::putArray(o, L"outputs", outputs);
         answer(o);
     });
 
@@ -247,21 +321,67 @@ int wmain(int argc, wchar_t** argv) {
         }
     });
 
-    /// Shows a phone's screen here: not yet on a PC.
-    bridge::on(L"watch", [](bridge::JsonObject const&, bridge::Answer const& answer) {
-        bridge::JsonObject o;
-        bridge::putText(o, L"error", L"not-offered");
-        answer(o);
+    /// Shows another device's screen here: {session, hosts, port, key, kind, output, video?, audio?,
+    /// divert, control, separate, title, via?}. Answers at once, before connecting; the window says
+    /// "Connecting" until the first picture. Events: watching, then control (format and whatever
+    /// this end doesn't handle) and ended {why?, by?}.
+    bridge::on(L"watch", [](bridge::JsonObject const& ask, bridge::Answer const& answer) {
+        live::WatchSession::Setup setup;
+        setup.id = bridge::text(ask, L"session");
+        auto session = live::sessionBytes(setup.id);
+        auto key = live::base64url(bridge::text(ask, L"key"));
+        setup.port = static_cast<int>(bridge::number(ask, L"port"));
+        if (!session || !key || key->size() != 32 || setup.port <= 0) {
+            answer(bridge::failed(L"failed"));
+            return;
+        }
+        setup.session = *session;
+        setup.key = *key;
+        setup.hosts = bridge::texts(ask, L"hosts");
+        setup.kind = bridge::text(ask, L"kind", L"screen");
+        setup.output = bridge::text(ask, L"output", L"window");
+        if (setup.output != L"window" && setup.output != L"none") {
+            // A webcam or a preview: not on a PC yet.
+            bridge::JsonObject o;
+            bridge::putText(o, L"error", L"missing");
+            answer(o);
+            return;
+        }
+        setup.video = bridge::text(ask, L"video");
+        setup.audio = bridge::text(ask, L"audio");
+        setup.divert = bridge::flag(ask, L"divert", true);
+        setup.control = bridge::flag(ask, L"control");
+        setup.separate = bridge::flag(ask, L"separate");
+        setup.title = bridge::text(ask, L"title", L"Live");
+        setup.via = bridge::text(ask, L"via");
+        setup.hidden = bridge::flag(ask, L"hidden");
+        // The same session asked for again: the one before goes first.
+        auto before = live::WatchSession::all.find(setup.id);
+        if (before != live::WatchSession::all.end()) {
+            before->second->finish(std::nullopt, false, true);
+            live::WatchSession::all.erase(before);
+        }
+        try {
+            auto watching = std::make_shared<live::WatchSession>(setup);
+            watching->start();
+            answer(bridge::JsonObject());
+        } catch (std::exception const& e) {
+            bridge::log(L"couldn't show a session: " + bridge::wide(e.what()));
+            answer(bridge::failed(L"failed"));
+        } catch (winrt::hresult_error const& e) {
+            bridge::log(L"couldn't show a session: " + std::wstring(e.message()));
+            answer(bridge::failed(L"failed"));
+        }
     });
 
     /// Ends a session, quietly: the app already knows.
     bridge::on(L"end", [](bridge::JsonObject const& ask, bridge::Answer const& answer) {
+        std::optional<std::wstring> why;
+        if (ask.HasKey(L"why")) why = bridge::text(ask, L"why");
         auto found = live::SendSession::all.find(bridge::text(ask, L"session"));
-        if (found != live::SendSession::all.end()) {
-            std::optional<std::wstring> why;
-            if (ask.HasKey(L"why")) why = bridge::text(ask, L"why");
-            found->second->finish(why, false);
-        }
+        if (found != live::SendSession::all.end()) found->second->finish(why, false);
+        auto watched = live::WatchSession::all.find(bridge::text(ask, L"session"));
+        if (watched != live::WatchSession::all.end()) watched->second->finish(why, false, true);
         answer(bridge::JsonObject());
     });
 
@@ -285,9 +405,11 @@ int wmain(int argc, wchar_t** argv) {
     /// control track.
     bridge::on(L"session.control", [](bridge::JsonObject const& ask, bridge::Answer const& answer) {
         auto found = live::SendSession::all.find(bridge::text(ask, L"session"));
-        if (found == live::SendSession::all.end() || !ask.HasKey(L"message")) {
+        auto watched = live::WatchSession::all.find(bridge::text(ask, L"session"));
+        bool missing = found == live::SendSession::all.end() && watched == live::WatchSession::all.end();
+        if (missing || !ask.HasKey(L"message") || bridge::text(ask.GetNamedObject(L"message"), L"t").empty()) {
             bridge::JsonObject o;
-            bridge::putText(o, L"error", L"missing");
+            bridge::putText(o, L"error", missing ? L"missing" : L"failed");
             answer(o);
             return;
         }
@@ -296,7 +418,8 @@ int wmain(int argc, wchar_t** argv) {
         for (auto const& pair : message) {
             if (pair.Key() != L"t") fields.SetNamedValue(pair.Key(), pair.Value());
         }
-        found->second->say(bridge::text(message, L"t"), fields);
+        if (found != live::SendSession::all.end()) found->second->say(bridge::text(message, L"t"), fields);
+        else watched->second->control(bridge::text(message, L"t"), fields);
         answer(bridge::JsonObject());
     });
 
@@ -318,6 +441,9 @@ int wmain(int argc, wchar_t** argv) {
     bridge::atExit([] {
         auto sessions = live::SendSession::all;
         for (auto& [id, session] : sessions) session->finish(L"OpenGarden stopped", false);
+        auto watched = live::WatchSession::all;
+        for (auto& [id, session] : watched) session->finish(std::nullopt, false, true);
+        live::closePickers();
         Sleep(400);
     });
 

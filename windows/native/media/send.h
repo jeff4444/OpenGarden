@@ -97,6 +97,8 @@ private:
     bridge::JsonObject request;
     bool wantsSound;
     std::wstring choice;
+    /** Closes Windows' picker, while it waits for the person to choose. */
+    std::function<void()> closePicker;
     std::wstring watcher;
     std::unique_ptr<Channel::Listener> listener;
     std::shared_ptr<Channel> channel;

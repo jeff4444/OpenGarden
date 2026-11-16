@@ -8,6 +8,8 @@
 #include <chrono>
 #include <map>
 #include <mutex>
+#include <vector>
+#include <set>
 #include <thread>
 
 #include <winrt/Windows.Foundation.h>
@@ -114,10 +116,69 @@ bridge::JsonArray displaysJson() {
     return out;
 }
 
-void pick(std::function<void(GraphicsCaptureItem const&, std::wstring const&)> done) {
+namespace {
+
+/** The pickers open now, to close them unanswered; and those closed before they opened. */
+std::mutex pickersLock;
+std::map<int, winrt::Windows::Foundation::IAsyncOperation<GraphicsCaptureItem>> pickersOpen;
+std::set<int> pickersClosed;
+int pickersMade = 0;
+
+/**
+ * Closes the picker's window. Cancelling what asked for it doesn't: the picker is Windows' own
+ * (Explorer shows it, "Capture with OpenGarden", after its owner window's title), so its window is
+ * told to close, as its close box would, and it answers that nothing was chosen.
+ */
+void closePickerWindows() {
+    EnumWindows(
+        [](HWND window, LPARAM) -> BOOL {
+            wchar_t title[64];
+            if (IsWindowVisible(window) && GetWindowTextW(window, title, 64) > 0 && std::wstring(title) == L"Capture with OpenGarden") {
+                PostMessageW(window, WM_CLOSE, 0, 0);
+            }
+            return TRUE;
+        },
+        0);
+}
+
+void closePicker(int id) {
+    bool open;
+    {
+        std::lock_guard<std::mutex> held(pickersLock);
+        auto found = pickersOpen.find(id);
+        open = found != pickersOpen.end();
+        if (open) {
+            try {
+                found->second.Cancel();
+            } catch (...) {
+            }
+        } else {
+            pickersClosed.insert(id);
+        }
+    }
+    if (open) closePickerWindows();
+}
+
+} // namespace
+
+void closePickers() {
+    std::vector<int> ids;
+    {
+        std::lock_guard<std::mutex> held(pickersLock);
+        for (auto const& [id, open] : pickersOpen) ids.push_back(id);
+    }
+    for (int id : ids) closePicker(id);
+}
+
+std::function<void()> pick(std::function<void(GraphicsCaptureItem const&, std::wstring const&)> done) {
+    int id;
+    {
+        std::lock_guard<std::mutex> held(pickersLock);
+        id = ++pickersMade;
+    }
     // The picker wants a single-threaded apartment with a message loop: a thread of its own, so the
     // session's capture and encoder stay in the multithreaded one.
-    std::thread([done] {
+    std::thread([done, id] {
         winrt::init_apartment(winrt::apartment_type::single_threaded);
         GraphicsCaptureItem item{nullptr};
         std::wstring why = L"failed";
@@ -131,6 +192,13 @@ void pick(std::function<void(GraphicsCaptureItem const&, std::wstring const&)> d
                 picker.as<IInitializeWithWindow>()->Initialize(window);
                 DWORD thread = GetCurrentThreadId();
                 auto asked = picker.PickSingleItemAsync();
+                bool closedAlready;
+                {
+                    std::lock_guard<std::mutex> held(pickersLock);
+                    pickersOpen[id] = asked;
+                    closedAlready = pickersClosed.erase(id) > 0;
+                }
+                if (closedAlready) asked.Cancel();
                 asked.Completed([&item, &why, thread](auto const& operation, winrt::Windows::Foundation::AsyncStatus status) {
                     if (status == winrt::Windows::Foundation::AsyncStatus::Completed) {
                         try {
@@ -153,8 +221,13 @@ void pick(std::function<void(GraphicsCaptureItem const&, std::wstring const&)> d
             }
             DestroyWindow(window);
         }
+        {
+            std::lock_guard<std::mutex> held(pickersLock);
+            pickersOpen.erase(id);
+        }
         bridge::post([done, item, why] { done(item, why); });
     }).detach();
+    return [id] { closePicker(id); };
 }
 
 std::wstring keep(GraphicsCaptureItem const& item) {

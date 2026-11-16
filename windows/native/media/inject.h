@@ -15,6 +15,12 @@
 
 namespace live {
 
+/**
+ * The input track's name (a W3C KeyboardEvent code) for a key of this PC's keyboard, from its
+ * scancode, or for a media key its virtual key; empty for a key it has no name for.
+ */
+std::wstring keyCode(unsigned scan, bool extended, unsigned short virtualKey);
+
 class Injector {
 public:
     /** Where what the phone sees is, in the virtual desktop's pixels, now. */

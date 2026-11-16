@@ -41,7 +41,7 @@ public:
     /** Safe from any thread, and twice. */
     void close();
 
-    /** The first of [hosts] that answers on [port], within [timeoutMs] each. */
+    /** The first of [hosts] that answers on [port], tried in turn within [timeoutMs] for them all. */
     static std::unique_ptr<Socket> connect(std::vector<std::wstring> const& hosts, int port, int timeoutMs);
 
 private:

@@ -252,4 +252,14 @@ void Injector::nav(std::wstring const& key) {
     else if (key == L"volume_down") chord({VK_VOLUME_DOWN});
 }
 
+std::wstring keyCode(unsigned scan, bool extended, unsigned short virtualKey) {
+    for (auto const& [code, made] : virtuals()) {
+        if (made == virtualKey) return code;
+    }
+    for (auto const& [code, made] : scans()) {
+        if (made.code == scan && made.extended == extended) return code;
+    }
+    return L"";
+}
+
 } // namespace live

@@ -99,7 +99,7 @@ void SendSession::start() {
         if (auto chosen = take(choice)) chose(chosen);
         else finish(L"What was chosen to show has gone", true);
     } else {
-        pick([self](GraphicsCaptureItem const& picked, std::wstring const& why) {
+        closePicker = pick([self](GraphicsCaptureItem const& picked, std::wstring const& why) {
             bridge::log(L"session " + self->id.substr(0, 6) + L": picker " + (picked ? std::wstring(L"chose") : why));
             if (picked) self->chose(picked);
             else self->finish(why == L"cancelled" ? L"Nothing was chosen to show" : L"Windows didn't let OpenGarden show the screen", true);
@@ -429,6 +429,8 @@ void SendSession::finish(std::optional<std::wstring> why, bool tellApp, bool tel
     bridge::log(L"session " + id.substr(0, 6) + L": ended" + (why ? L": " + *why : L"") + (tellApp ? L"" : L" (by the app)") + tally);
     listener->close();
     stopCapture();
+    // Nobody is to choose any more: the picker goes too.
+    if (closePicker) closePicker();
     if (tellWatcher) {
         bridge::JsonObject fields;
         if (why) bridge::putText(fields, L"why", *why);

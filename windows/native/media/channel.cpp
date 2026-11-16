@@ -76,7 +76,13 @@ void Socket::readTimeout(int ms) {
 std::unique_ptr<Socket> Socket::connect(std::vector<std::wstring> const& hosts, int port, int timeoutMs) {
     startNetwork();
     std::wstring service = std::to_wstring(port);
-    for (auto const& host : hosts) {
+    // One deadline for them all, shared out: a host that doesn't answer leaves time for the rest.
+    auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMs);
+    for (size_t index = 0; index < hosts.size(); index++) {
+        auto const& host = hosts[index];
+        long long left = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now()).count();
+        if (left <= 0) break;
+        long long share = std::min<long long>(left, std::max<long long>(500, left / static_cast<long long>(hosts.size() - index)));
         ADDRINFOW hints{};
         hints.ai_family = AF_UNSPEC;
         hints.ai_socktype = SOCK_STREAM;
@@ -97,7 +103,7 @@ std::unique_ptr<Socket> Socket::connect(std::vector<std::wstring> const& hosts, 
                 FD_ZERO(&failed);
                 FD_SET(socket, &writable);
                 FD_SET(socket, &failed);
-                timeval wait{timeoutMs / 1000, (timeoutMs % 1000) * 1000};
+                timeval wait{static_cast<long>(share / 1000), static_cast<long>((share % 1000) * 1000)};
                 if (select(0, nullptr, &writable, &failed, &wait) > 0 && FD_ISSET(socket, &writable)) {
                     int error = 0;
                     int length = sizeof(error);

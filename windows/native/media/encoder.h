@@ -20,6 +20,9 @@
 
 namespace live {
 
+/** Media Foundation, started once for the process; throws when it can't be. */
+void startMediaFoundation();
+
 class VideoEncoder {
 public:
     struct Unit {

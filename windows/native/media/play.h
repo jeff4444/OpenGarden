@@ -1,0 +1,63 @@
+// A watched session's sound, played here: PCM from the session's audio track through the default
+// output (WASAPI, shared), kept a little behind what arrives so that it plays without gaps. As
+// OpenGarden Media's player on a Mac (mac/media/Sources/Sound.swift): a buffer that fills to its
+// target before it plays, plays silence and fills again when it runs dry (never stretching), drops
+// what is far behind, and drains a little that is just behind, one frame in 500, which nobody hears.
+
+#pragma once
+
+#include "wire.h"
+
+#include <atomic>
+#include <condition_variable>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <vector>
+
+namespace live {
+
+class Player {
+public:
+    /** [targetMs]: how far behind it plays (50 for a screen; 200 for an app, whose picture is held back to match). */
+    explicit Player(int targetMs);
+    ~Player();
+
+    /** The session's `audio` message. True when this PC plays that codec (PCM). */
+    bool configure(std::wstring const& codec, int rate, int channels);
+
+    /** One packet from the audio track: 16-bit samples, interleaved. */
+    void packet(Bytes const& data, bool config);
+
+    /** Plays nothing, still keeping up ("Sound here" off). */
+    void mute(bool on) { muted = on; }
+
+    /** How far behind the sound plays, in microseconds: the target and the output's own delay. */
+    int64_t latency() const;
+
+    void stop();
+
+private:
+    void run();
+
+    int targetMs;
+    std::mutex lock;
+    std::condition_variable changed;
+    std::wstring codec = L"pcm";
+    int rate = 48000;
+    int channels = 2;
+    /** Stereo frames, 16-bit, in a ring of two seconds. */
+    std::vector<int16_t> ring;
+    size_t readAt = 0;
+    size_t filled = 0;
+    bool priming = true;
+    int64_t played = 0;
+    /** The output should be opened again (the format or the default output changed). */
+    bool reopen = false;
+    std::atomic<bool> muted{false};
+    std::atomic<bool> stopping{false};
+    std::atomic<int64_t> outputDelay{0};
+    std::thread thread;
+};
+
+} // namespace live
