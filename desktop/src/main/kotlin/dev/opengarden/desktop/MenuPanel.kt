@@ -143,11 +143,13 @@ fun MenuPanel(
     onOpen: () -> Unit,
     onQuit: () -> Unit,
     quick: MenuQuick? = null,
+    /** The phones this computer can be shown on, by name: each that shows a computer's screen. */
+    showOn: List<MenuPhone> = emptyList(),
     /**
-     * Shows this computer on a phone: the system's own picker chooses the screen or a window.
-     * The platform's live sessions give it; null hides the card.
+     * Shows this computer on that phone: the system's own picker chooses the screen or a window.
+     * The platform's live sessions give it; null, or no [showOn], hides the card.
      */
-    onShowHere: (() -> Unit)? = null,
+    onShowHere: ((phone: String) -> Unit)? = null,
 ) {
     val members = Lines.members(state).filter { it.id != state.selfId }
     val away = Lines.away(state)
@@ -189,7 +191,7 @@ fun MenuPanel(
                 quick?.playing?.let { Playing(it, quick) }
                 if (quick != null) Devices(quick)
                 else if (members.isNotEmpty()) PlainDevices(members.map { Lines.member(it, state) })
-                if (onShowHere != null) ShowHere(onShowHere)
+                if (onShowHere != null && showOn.isNotEmpty()) ShowHere(showOn, onShowHere)
                 if (clipboard != null) Clipboard(clipboard, onClipboard)
             }
         }
@@ -282,26 +284,44 @@ private fun Playing(playing: MenuPlaying, quick: MenuQuick) {
     }
 }
 
+/** A phone in the panel's "Show this computer on a phone" card. */
+data class MenuPhone(val id: String, val name: String)
+
 /**
  * Shows this computer on a phone: the system's own picker chooses the whole screen or one
- * window, so there is nothing to allow first.
+ * window, so there is nothing to allow first. With one phone it names it; with more, each has
+ * its own Choose, so the person says which.
  */
 @Composable
-private fun ShowHere(onShowHere: () -> Unit) {
-    Row(
+private fun ShowHere(phones: List<MenuPhone>, onShowHere: (phone: String) -> Unit) {
+    val one = phones.singleOrNull()
+    Column(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(look.colors.card).padding(14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Box(Modifier.size(44.dp).clip(RoundedCornerShape(14.dp)).background(look.colors.well), contentAlignment = Alignment.Center) {
-            Icon(Icons.Display, look.colors.text, 22.dp)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Box(Modifier.size(44.dp).clip(RoundedCornerShape(14.dp)).background(look.colors.well), contentAlignment = Alignment.Center) {
+                Icon(Icons.Display, look.colors.text, 22.dp)
+            }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                Say(if (one != null) "Show ${desktop.self} on ${one.name}" else "Show ${desktop.self} on a phone", look.type.bodyStrong, lines = 2)
+                Say("You choose the screen or a window", look.type.small, color = look.colors.quiet, lines = 2)
+            }
+            if (one != null) {
+                Pressable({ onShowHere(one.id) }, RoundedCornerShape(18.dp), look.colors.well, Modifier.height(36.dp), says = "Show ${desktop.self} on ${one.name}") {
+                    Say("Choose", look.type.label, Modifier.padding(horizontal = 14.dp))
+                }
+            }
         }
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-            Say("Show ${desktop.self} on a phone", look.type.bodyStrong, lines = 2)
-            Say("You choose the screen or a window", look.type.small, color = look.colors.quiet, lines = 2)
-        }
-        Pressable(onShowHere, RoundedCornerShape(18.dp), look.colors.well, Modifier.height(36.dp)) {
-            Say("Choose", look.type.label, Modifier.padding(horizontal = 14.dp))
+        if (one == null) phones.forEach { phone ->
+            androidx.compose.runtime.key(phone.id) {
+                Row(Modifier.fillMaxWidth().padding(start = 56.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Say(phone.name, look.type.note, Modifier.weight(1f), lines = 1)
+                    Pressable({ onShowHere(phone.id) }, RoundedCornerShape(18.dp), look.colors.well, Modifier.height(36.dp), says = "Show ${desktop.self} on ${phone.name}") {
+                        Say("Choose", look.type.label, Modifier.padding(horizontal = 14.dp))
+                    }
+                }
+            }
         }
     }
 }
