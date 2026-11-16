@@ -20,6 +20,7 @@ package dev.opengarden.core.live
 
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonObject
 import java.io.Closeable
 import java.util.concurrent.CompletableFuture
 
@@ -263,6 +264,12 @@ interface LiveListener {
 
     /** [from] asked this device to open [url] ("Open on Mac"); the platform has opened it. */
     fun opened(from: String, url: String) {}
+
+    /**
+     * A control message on [session] that the platform doesn't handle itself, as the other end
+     * sent it: `t` and its fields (`camera.state`, `camera.taken`).
+     */
+    fun control(session: String, message: JsonObject) {}
 }
 
 /**
@@ -288,6 +295,13 @@ interface Live {
      * into [Output.PREVIEW], for a live view in OpenGarden's own screens. Close to stop.
      */
     fun preview(session: String, frames: (ByteArray) -> Unit): Closeable
+
+    /**
+     * Sends one control message on [session]'s control track: `t` and its fields (`camera.zoom`,
+     * `switch`). Through whoever holds the session's connection here (OpenGarden Media on a Mac,
+     * the app's relay on a phone). Nothing happens if the session has gone.
+     */
+    fun control(session: String, message: JsonObject)
 
     /**
      * Asks [device] to watch what this device sends: it asks back with [request], as if it had
@@ -347,6 +361,12 @@ interface LiveHost {
 
     /** Another feature's sender for kinds this host can't send itself ([Sender]). */
     fun addSender(sender: Sender) {}
+
+    /**
+     * Sends [message] on [session]'s control track, for [Live.control]. Control messages the
+     * other end sends that the host doesn't handle itself go up through [LiveService.controlled].
+     */
+    fun control(session: String, message: JsonObject) {}
 
     /**
      * Ends a session this device sends or watches: the other end said stop, the link went, or

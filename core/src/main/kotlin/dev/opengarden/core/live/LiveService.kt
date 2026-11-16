@@ -532,6 +532,19 @@ class LiveService(
 
     override fun preview(session: String, frames: (ByteArray) -> Unit): Closeable = host?.preview(session, frames) ?: Closeable {}
 
+    override fun control(session: String, message: JsonObject) {
+        val host = host ?: return
+        // The sessions are the turn's to read.
+        later {
+            if (session in live) runCatching { hostTurn.execute { runCatching { host.control(session, message) } } }
+        }
+    }
+
+    /** A control message the other end of [session] sent, which the host doesn't handle itself: to the screens. */
+    fun controlled(session: String, message: JsonObject) {
+        later { if (session in live) tell { it.control(session, message) } }
+    }
+
     override fun close() {
         if (closed) return
         closed = true
