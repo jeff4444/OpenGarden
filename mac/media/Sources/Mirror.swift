@@ -63,6 +63,11 @@ final class MirrorWindow: NSObject, NSWindowDelegate {
         window.collectionBehavior.insert(.fullScreenPrimary)
         window.tabbingMode = .disallowed
         window.minSize = NSSize(width: 300, height: 300)
+        // No opening and closing animation. AppKit runs a closing window's on a thread of its own,
+        // stepped by the display; in OpenGarden (Media started by a menu-bar app) it stalled after
+        // its first frames, and the window stayed on screen, slightly enlarged, after the phone had
+        // stopped (found with the 6a). A mirror simply appears and goes.
+        window.animationBehavior = .none
 
         // Sound here, on the title bar's right as drawn: off keeps the sound on the phone.
         if let on = sound {
@@ -190,10 +195,15 @@ final class MirrorWindow: NSObject, NSWindowDelegate {
         window.center()
         MirrorWindow.open.append(self)
         MirrorWindow.policy()
+        if hidden { window.alphaValue = 0 }
         window.makeKeyAndOrderFront(nil)
         window.makeFirstResponder(view)
-        NSApp.activate()
+        if !hidden { NSApp.activate() }
     }
+
+    /// For the app's tests: the window is there, ordered and closed as any, but drawn see-through
+    /// and never brought forward, so a test run doesn't take over the screen.
+    var hidden = false
 
     /// Something went wrong before the first picture: say so in the window.
     func say(_ words: String) {
@@ -317,13 +327,41 @@ final class MirrorWindow: NSObject, NSWindowDelegate {
     func windowWillClose(_ notification: Notification) {
         output.close()
         MirrorWindow.open.removeAll { $0 === self }
-        DispatchQueue.main.async { MirrorWindow.policy() }
+        // Back to the menu bar only once the window is off the screen, not while it is going.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { MirrorWindow.policy() }
+        // And make sure it has gone: if the window server still shows it a moment later, order it
+        // out again and say so (media.log), rather than leave a dead mirror on the screen.
+        let number = window.windowNumber
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [window] in
+            guard MirrorWindow.onScreen(number) else { return }
+            Bridge.note("a closed mirror window was still on the screen; ordering it out again")
+            window.orderOut(nil)
+            window.setIsVisible(false)
+        }
+    }
+
+    /// Whether the window server shows this app's window `number` (its own windows: no permission needed).
+    static func onScreen(_ number: Int) -> Bool {
+        windowsOnScreen().contains { $0.number == number }
+    }
+
+    /// This app's windows the window server shows now, with their frames.
+    static func windowsOnScreen() -> [(number: Int, frame: String)] {
+        let pid = ProcessInfo.processInfo.processIdentifier
+        let list = (CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]]) ?? []
+        return list.compactMap { info in
+            guard (info[kCGWindowOwnerPID as String] as? Int32) == pid, (info[kCGWindowLayer as String] as? Int) == 0,
+                  let number = info[kCGWindowNumber as String] as? Int else { return nil }
+            let bounds = info[kCGWindowBounds as String] as? [String: Any] ?? [:]
+            return (number, "\(bounds["X"] ?? 0) \(bounds["Y"] ?? 0) \(bounds["Width"] ?? 0) \(bounds["Height"] ?? 0)")
+        }
     }
 
     /// A Dock icon, the app switcher and full screen while a window is open; only the menu bar's
     /// OpenGarden otherwise. The screen stays awake while one shows.
     static func policy() {
-        if open.isEmpty {
+        // A test's see-through window doesn't put Media in the Dock.
+        if open.allSatisfy(\.hidden) {
             NSApp.setActivationPolicy(.accessory)
             Awake.release("window")
         } else {

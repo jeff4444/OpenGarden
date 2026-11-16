@@ -195,6 +195,69 @@ class MediaTest {
         }
     }
 
+    /**
+     * However a session ends, its mirror window leaves the screen within 3 s: the source says
+     * ended, the source's connection just closes, the app ends it (a STOP from the phone), the
+     * person presses Stop. The window server is asked, not only AppKit: on the first real phone
+     * session a closing animation stalled and left the window on the screen after AppKit had let
+     * it go. The windows are see-through here, so a test run doesn't take over the screen.
+     */
+    @Test
+    fun aSessionsWindowGoesWhenItEnds() {
+        for (how in listOf("said", "closed", "app", "stop")) {
+            val source = assertNotNull(Native.start(media))
+            val watcher = assertNotNull(Native.start(media))
+            try {
+                val ended = LinkedBlockingQueue<JsonObject>()
+                watcher.on("ended") { ended.add(it) }
+                val session = b64(bytes(16))
+                val key = bytes(32)
+                val port = assertNotNull(source.ask("test.serve") {
+                    put("session", session)
+                    put("key", b64(key))
+                    put("real", true)
+                    put("width", 1080)
+                    put("height", 2400)
+                    put("frames", if (how == "said" || how == "closed") 30 else 900)
+                    if (how == "said" || how == "closed") put("end", how)
+                })["port"]!!.jsonPrimitive.int
+                assertNotNull(watcher.ask("watch") {
+                    put("session", session)
+                    putJsonArray("hosts") { add(JsonPrimitive("127.0.0.1")) }
+                    put("port", port)
+                    put("key", b64(key))
+                    put("kind", "screen")
+                    put("output", "window")
+                    put("video", "h264")
+                    put("control", true)
+                    put("title", "Test phone")
+                    put("hidden", true)
+                })
+                fun shown() = assertNotNull(watcher.ask("test.windows"))
+                val until = System.currentTimeMillis() + 5_000
+                while ((shown()["server"] as? kotlinx.serialization.json.JsonArray).isNullOrEmpty() && System.currentTimeMillis() < until) Thread.sleep(100)
+                assertTrue(!(shown()["server"] as? kotlinx.serialization.json.JsonArray).isNullOrEmpty(), "$how: the window is on the screen")
+                when (how) {
+                    "app" -> watcher.ask("end") { put("session", session) }
+                    "stop" -> watcher.ask("test.stop")
+                    else -> assertNotNull(ended.poll(10, TimeUnit.SECONDS), "$how: the session ended")
+                }
+                val since = System.currentTimeMillis()
+                var now = shown()
+                while (System.currentTimeMillis() - since < 3_000 &&
+                    (now["mirrors"]!!.jsonPrimitive.int > 0 || !(now["server"] as? kotlinx.serialization.json.JsonArray).isNullOrEmpty())) {
+                    Thread.sleep(100)
+                    now = shown()
+                }
+                assertEquals(0, now["mirrors"]!!.jsonPrimitive.int, "$how: AppKit let the window go")
+                assertTrue((now["server"] as? kotlinx.serialization.json.JsonArray).isNullOrEmpty(), "$how: the window server shows it no more: $now")
+            } finally {
+                watcher.close()
+                source.close()
+            }
+        }
+    }
+
     @Test
     fun theOfferSaysWhatThisMacCanDo() {
         assertEquals(Offer(), MacLive(null).offer(), "without Media, nothing")

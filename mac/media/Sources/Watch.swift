@@ -78,6 +78,7 @@ final class WatchSession: MirrorDelegate {
                 let window = MirrorWindow(title: title, kind: kind, delegate: self, sound: audio == nil ? nil : divert,
                                           separate: ask.bool("separate") ?? false, control: ask.bool("control") ?? false, via: ask.string("via"))
                 window.output.wantKeyFrame = { [weak self] in self?.control("keyframe", [:]) }
+                window.hidden = ask.bool("hidden") ?? false
                 if kind == "app", let player { window.output.holdBack { player.latency } }
                 window.show()
                 mirror = window
@@ -144,6 +145,8 @@ final class WatchSession: MirrorDelegate {
                         guard let format = PictureFormat(message) else { continue }
                         if let codec = VideoCodec(rawValue: format.codec) { decoder?.use(codec) }
                         output?.format(format)
+                        // And to the app, whose screens show the real size and rate (the Camera tab).
+                        Bridge.say("control", ["session": id, "message": message])
                     case "audio":
                         player?.configure(codec: message.string("codec") ?? "pcm", rate: message.int("rate"), channels: message.int("channels"))
                     case "ended":
@@ -207,7 +210,7 @@ final class WatchSession: MirrorDelegate {
             if let why, !byPerson {
                 // Say why for a moment before the window goes.
                 mirror.say(why)
-                DispatchQueue.main.asyncAfter(deadline: .now() + 2) { mirror.close() }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { mirror.close() }
             } else {
                 mirror.close()
             }

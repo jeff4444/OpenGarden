@@ -20,6 +20,7 @@ import AppKit
 import CoreMedia
 import CoreVideo
 import Foundation
+import os
 
 /// For the app's tests (mac/src/test, MediaChannelTest): this end of a session with made-up
 /// frames, no screen and no window, so core's Kotlin LiveChannel can be checked against Media's
@@ -45,9 +46,12 @@ enum TestPeer {
         Bridge.say("test.heard", heard)
     }
 
-    /// `count` pictures of 480 by 800 grey, a little lighter each time, at 30 a second.
-    private static func picture(_ channel: LiveChannel, _ count: Int) {
-        let width = 480, height = 800
+    /// The test sources' connections, for "test.close".
+    private static let open = OSAllocatedUnfairLock<[LiveChannel]>(initialState: [])
+
+    /// `count` pictures of grey, a little lighter each time, at 30 a second.
+    private static func picture(_ channel: LiveChannel, _ count: Int, _ size: (Int, Int)) {
+        let (width, height) = size
         guard let encoder = try? VideoEncoder(width: width, height: height, fps: 30, bitrate: 1_000_000, deliver: { unit in
             if let config = unit.config { try? channel.send(track: LiveWire.Track.video, flags: LiveWire.Flags.config, pts: unit.pts, payload: config) }
             try? channel.send(track: LiveWire.Track.video, flags: unit.key ? LiveWire.Flags.key : 0, pts: unit.pts, payload: unit.data)
@@ -82,6 +86,35 @@ enum TestPeer {
     }
 
     static func register() {
+        /// Every window of this app on screen, and the mirror windows it knows: for checking that
+        /// a session's window goes when the session does.
+        Bridge.on("test.windows") { _, answer in
+            let shown = NSApp.windows.filter(\.isVisible).map { "\($0.title) \($0.frame)" }
+            // What the window server shows, which a stalled animation can leave behind when AppKit says it's gone.
+            let server = MirrorWindow.windowsOnScreen().map { "\($0.number): \($0.frame)" }
+            answer(["visible": shown, "server": server, "mirrors": MirrorWindow.open.count, "watching": WatchSession.all.count, "active": NSApp.isActive,
+                    "policy": NSApp.activationPolicy() == .regular ? "regular" : "accessory"])
+        }
+
+        /// The test sources' connections close, as a phone's does when it stops.
+        Bridge.on("test.close") { _, answer in
+            open.withLockUnchecked { channels in
+                channels.forEach { $0.close() }
+                channels.removeAll()
+            }
+            answer([:])
+        }
+
+        /// As if the person pressed Stop in the newest mirror window.
+        Bridge.on("test.stop") { _, answer in
+            guard let mirror = MirrorWindow.open.last else {
+                answer(["error": "missing"])
+                return
+            }
+            mirror.window.performClose(nil)
+            answer([:])
+        }
+
         /// The newest mirror window's layout, and a picture of its controls (not the video, which
         /// the system draws) to {path}: for checking the window without anyone looking.
         Bridge.on("test.window") { ask, answer in
@@ -118,6 +151,10 @@ enum TestPeer {
             }
             let count = ask.int("frames") ?? 10
             let real = ask.bool("real") ?? false
+            // How a real source ends after its pictures: "said" (ended, then it closes), "closed" (the
+            // connection only), or nil (it goes on until the watcher leaves).
+            let end = ask.string("end")
+            let size = (ask.int("width") ?? 480, ask.int("height") ?? 800)
             answer(["port": listener.port])
             Thread.detachNewThread {
                 guard let channel = try? listener.accept(timeoutMs: 15_000) else {
@@ -127,8 +164,11 @@ enum TestPeer {
                 Bridge.say("test.in", ["peer": channel.peer])
                 if real {
                     // A real picture: the Mac's encoder, as a phone's would come. Kept going until the watcher leaves.
+                    open.withLockUnchecked { $0.append(channel) }
                     Thread.detachNewThread { listen(channel) }
-                    picture(channel, count)
+                    picture(channel, count, size)
+                    if end == "said" { try? channel.send(json: LiveWire.Track.control, "ended", ["why": "The test source stopped"]) }
+                    if end != nil { channel.close() }
                     return
                 }
                 try? channel.send(json: LiveWire.Track.control, "format", ["width": 1080, "height": 2400, "rotation": 0, "mirrored": false, "codec": "h264", "fps": 60])
