@@ -101,6 +101,15 @@ AirPods' connection and broadcasts, the sound
 output, pausing, and beacons. A few one-off questions (the Mac's name, model and picture)
 are still asked of macOS's command-line tools from `MacPlatform`.
 
+Live sessions (a phone's screen in a window, an app's sound, this Mac's screen on a phone) have
+a Swift program of their own, `mac/media`: OpenGarden Media, an app nested inside OpenGarden.app
+(Contents/Helpers) so a mirror window gets a Dock icon and full screen while it is open. The app
+starts it the same way and speaks the same JSON lines (`MacLive` is its side, the Mac's
+`LiveHost`); Media opens each session's own encrypted connection itself, decodes and shows with
+VideoToolbox, captures with ScreenCaptureKit, so no picture passes through the JVM. A decoder's
+trouble there never stalls the clipboard or the pages. `OpenGarden Media --self-test` checks it
+against PROTOCOL.md and docs/live-vectors.json.
+
 `./gradlew :mac:run` runs it; `./gradlew :mac:snapshots` draws every screen to a picture without
 opening a window, to hold up against the design; `mac/bundle.sh install` builds OpenGarden.app
 and puts it in ~/Applications.
