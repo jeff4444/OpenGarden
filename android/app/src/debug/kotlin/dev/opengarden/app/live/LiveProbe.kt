@@ -110,7 +110,15 @@ class LiveProbe : Activity() {
                     say("no device called '$name'; linked: " + state.devices.filter { it.id in state.linked }.joinToString { it.name })
                 } else {
                     val offer = garden.live.offer(device.id)
-                    val request = Request(Kind.COMPUTER, video = dev.opengarden.core.live.VideoWant(), audio = AudioWant(divert = false), control = offer?.control == true)
+                    say("offer of ${device.name}: " + (offer?.let { "sends=${it.sends} encodes=${it.encodes} control=${it.control} displays=${it.displays.size} needs=${it.needs}" } ?: "null"))
+                    // What happens to the sessions for the next 20 s, and why any ends.
+                    val listening = garden.live.listen(object : dev.opengarden.core.live.LiveListener {
+                        override fun sessionsChanged(sessions: List<dev.opengarden.core.live.Session>) = say("sessions now: " + sessions.joinToString { "${it.id.take(6)} ${it.kind} sending=${it.sending} ${it.output}" })
+                        override fun ended(session: String, why: String?) = say("ended ${session.take(6)}: ${why ?: "(no words)"}")
+                    })
+                    android.os.Handler(mainLooper).postDelayed({ listening.close() }, 20_000)
+                    // The computer's first display, as the page's button asks: no display means what someone picks at the computer.
+                    val request = Request(Kind.COMPUTER, display = offer?.displays?.firstOrNull()?.id, video = dev.opengarden.core.live.VideoWant(), audio = AudioWant(divert = false), control = offer?.control == true)
                     val started = SystemClock.elapsedRealtime()
                     garden.live.start(device.id, request, Output.WINDOW).whenComplete { id, error ->
                         say(if (error == null) "watching ${device.name} (session ${id.take(6)}) in ${SystemClock.elapsedRealtime() - started} ms" else "refused: ${(error.cause ?: error).message}")
