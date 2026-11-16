@@ -29,6 +29,9 @@ import Foundation
     private let context: OutputContext
     private let sink: CameraSink
     private let size: (width: Int, height: Int)?
+    /** The menu bar's thumbnail of what the camera shows: small pictures, a few a second. */
+    private let thumbnail: PreviewOutput
+    private var count = 0
 
     required init?(context: OutputContext) {
         self.context = context
@@ -40,19 +43,26 @@ import Foundation
         // The size the camera's app chose, which the phone was asked for exactly (upright, cropped to fill).
         let exact = (context.request["video"] as? Message)?["exact"] as? Message
         if let width = exact?["width"] as? Int, let height = exact?["height"] as? Int { size = (width, height) } else { size = nil }
+        thumbnail = PreviewOutput(session: context.session)
         super.init()
     }
 
     var wants: PixelWant { PixelWant(width: size?.width, height: size?.height) }
 
-    func format(_ format: PictureFormat) {}
+    func format(_ format: PictureFormat) {
+        thumbnail.format(format)
+    }
 
     func show(_ picture: CVPixelBuffer, pts: Int64) {
         sink.put(picture)
+        // One in eight (about four a second at 30): enough for a thumbnail, and cheap for an hour's call.
+        count += 1
+        if count % 8 == 1 { thumbnail.show(picture, pts: pts) }
     }
 
     func close() {
         sink.close()
+        thumbnail.close()
     }
 }
 
