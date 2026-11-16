@@ -120,6 +120,7 @@ class LiveService(
     @Serializable private data class Stopping(val session: String, val why: String? = null)
     @Serializable private data class Opener(val id: Long, val url: String, val at: Double? = null)
     @Serializable private data class Done(val id: Long)
+    @Serializable private data class Inviting(val id: Long, val request: Request)
 
     init {
         folder.mkdirs()
@@ -161,6 +162,7 @@ class LiveService(
             STOP -> read(text, Stopping.serializer())?.let { stopped(from, it) }
             OPEN -> read(text, Opener.serializer())?.let { opening(from, it) }
             DONE -> read(text, Done.serializer())?.let { done(from, it) }
+            INVITE -> read(text, Inviting.serializer())?.let { invited(from, it) }
             // A message from a newer version: nothing to do with it.
             else -> Unit
         }
@@ -198,7 +200,7 @@ class LiveService(
         val message = runCatching { Wire.json.parseToJsonElement(text) as? JsonObject }.getOrNull() ?: return
         val id = (message["id"] as? JsonPrimitive)?.contentOrNull?.toLongOrNull() ?: return
         // A kind or a codec from a newer version is something this device doesn't send.
-        val request = runCatching { Wire.json.decodeFromJsonElement(Asking.serializer(), message).request }.getOrNull()
+        val request = runCatching { Live17.json.decodeFromJsonElement(Asking.serializer(), message).request }.getOrNull()
             ?: return refuse(from, id, LiveError(LiveError.Code.NOT_OFFERED, "$selfName can't send that."))
         problem(request)?.let { return refuse(from, id, it) }
         val host = host ?: return
@@ -429,6 +431,36 @@ class LiveService(
         }
     }
 
+    // ---- Inviting another device to watch -----------------------------------------------------------
+
+    override fun invite(device: String, request: Request): CompletableFuture<Unit> {
+        val future = CompletableFuture<Unit>()
+        problemAsking(device)?.let {
+            future.completeExceptionally(it)
+            return future
+        }
+        if (!sharing(request.kind) || request.kind !in ownOffer().sends) {
+            future.completeExceptionally(LiveError(LiveError.Code.NOT_OFFERED, switchedOff(request.kind)))
+            return future
+        }
+        ask(Opening(device, future)) { id -> encode(INVITE, Inviting.serializer(), Inviting(id, request)) }
+        return future
+    }
+
+    /**
+     * [from] asks this device to watch it. It is answered at once, and then asked back as any
+     * session is, so the asking can take its own time without the invitation timing out.
+     */
+    private fun invited(from: String, message: Inviting) {
+        val request = message.request
+        if (host == null || request.kind !in ownOffer().shows) {
+            return refuse(from, message.id, LiveError(LiveError.Code.NOT_OFFERED, "$selfName can't show ${thing(request.kind).replace("its ", "")} from ${name(from)}."))
+        }
+        send(from, DONE, Done.serializer(), Done(message.id))
+        val output = if (request.video == null) Output.NONE else Output.WINDOW
+        start(from, request, output)
+    }
+
     private fun done(from: String, message: Done) {
         val ask = asks[message.id] as? Opening ?: return
         if (ask.device != from) return
@@ -533,12 +565,12 @@ class LiveService(
     }
 
     private fun <T> encode(type: Int, serializer: KSerializer<T>, value: T): ByteArray =
-        byteArrayOf(type.toByte()) + Wire.json.encodeToString(serializer, value).toByteArray(Charsets.UTF_8)
+        byteArrayOf(type.toByte()) + Live17.json.encodeToString(serializer, value).toByteArray(Charsets.UTF_8)
 
     private fun <T> send(to: String, type: Int, serializer: KSerializer<T>, value: T): Boolean =
         runCatching { member.send(to, CHANNEL, encode(type, serializer, value)) }.getOrDefault(false)
 
-    private fun <T> read(text: String, serializer: KSerializer<T>): T? = runCatching { Wire.json.decodeFromString(serializer, text) }.getOrNull()
+    private fun <T> read(text: String, serializer: KSerializer<T>): T? = runCatching { Live17.json.decodeFromString(serializer, text) }.getOrNull()
 
     /**
      * Features can miss a link coming or going: what this one believes is checked against the
@@ -587,6 +619,7 @@ class LiveService(
         private const val STOP = 5
         private const val OPEN = 6
         private const val DONE = 7
+        private const val INVITE = 8
 
         private const val ANSWER_MS = 20_000L
         private const val RECONCILE_S = 3L
@@ -624,7 +657,7 @@ class LiveService(
          */
         internal fun readOffer(text: String): Offer? {
             val whole = runCatching { Wire.json.parseToJsonElement(text) as? JsonObject }.getOrNull() ?: return null
-            runCatching { return Wire.json.decodeFromJsonElement(Offer.serializer(), whole) }
+            runCatching { return Live17.json.decodeFromJsonElement(Offer.serializer(), whole) }
             val kinds = names(Kind.serializer().descriptor)
             val codecs = names(Codec.serializer().descriptor)
             val facings = names(Facing.serializer().descriptor)
@@ -636,8 +669,17 @@ class LiveService(
             }
             (fields["needs"] as? JsonObject)?.let { needs -> fields["needs"] = JsonObject(needs.filterKeys { it in kinds }) }
             (fields["cameras"] as? JsonArray)?.let { list -> fields["cameras"] = JsonArray(list.filter { known((it as? JsonObject)?.get("facing"), facings) }) }
-            return runCatching { Wire.json.decodeFromJsonElement(Offer.serializer(), JsonObject(fields)) }.getOrNull()
+            return runCatching { Live17.json.decodeFromJsonElement(Offer.serializer(), JsonObject(fields)) }.getOrNull()
         }
+    }
+
+    /**
+     * Channel 17's JSON: as the pages' ([Wire.json]), but a null is written as null. Without that,
+     * a sound-only request (`video: null`) was read back as the default picture, since a field
+     * that isn't there takes its default.
+     */
+    private object Live17 {
+        val json = kotlinx.serialization.json.Json(Wire.json) { explicitNulls = true }
     }
 
     /** This device's switches, kept in [folder] between runs. */

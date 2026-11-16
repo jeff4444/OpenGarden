@@ -475,7 +475,8 @@ ignored). Field names are those of the Kotlin types in `core/live/Live.kt`.
 | 4 | REFUSE | `{id, code, words}`: `code` the name of one of `LiveError.Code` (`"NOT_OFFERED"`), `words` to show as they are | |
 | 5 | STOP | `{session, why?}`: either end, any time | Nothing: both ends close the session |
 | 6 | OPEN | `{id, url, at?}`: open `url` there ("Open on Mac"), `at` seconds into a video | DONE or REFUSE with that `id` |
-| 7 | DONE | `{id}`: it has been opened | |
+| 7 | DONE | `{id}`: it has been opened, or (to INVITE) it will ask | |
+| 8 | INVITE | `{id, request: Request}`: watch what I send. For what starts at the source (a phone's "Play on" tile, "Show this Mac on a phone") | DONE at once, then a REQUEST with that `request`; REFUSE if it doesn't show that kind. Where it goes there is the watcher's: a window for a picture, nowhere for sound alone |
 
 A type a device doesn't know is ignored.
 

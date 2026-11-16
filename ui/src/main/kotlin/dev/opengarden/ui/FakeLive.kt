@@ -133,6 +133,8 @@ class FakeLive(
 
     override fun open(device: String, url: String, at: Double?): CompletableFuture<Unit> = CompletableFuture.completedFuture(Unit)
 
+    override fun invite(device: String, request: Request): CompletableFuture<Unit> = CompletableFuture.completedFuture(Unit)
+
     override fun sharing(kind: Kind): Boolean = kind in shared
 
     override fun share(kind: Kind, on: Boolean) {

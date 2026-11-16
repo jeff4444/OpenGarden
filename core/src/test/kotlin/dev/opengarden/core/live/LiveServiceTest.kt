@@ -422,4 +422,33 @@ class LiveServiceTest {
         }
         assertEquals(3, mac.host.opened.size)
     }
+
+    // ---- Invited to watch -------------------------------------------------------------------------
+
+    @Test
+    fun `a source invites a device to watch it, and the session starts from there`() {
+        val mac = mac()
+        val phone = phone()
+        join(phone, mac)
+        // Sound alone, as the phone's "Play on" tile asks: it goes nowhere but the speakers.
+        val sound = Request(Kind.APP, video = null, audio = AudioWant(divert = true))
+        phone.live.invite(mac.id, sound).await()
+        eventually("the Mac asked back and the phone granted it") { mac.live.sessions.size == 1 && phone.live.sessions.size == 1 }
+        val watched = mac.live.sessions.single()
+        assertFalse(watched.sending)
+        assertEquals(phone.id, watched.peer)
+        assertEquals(sound, watched.request)
+        assertEquals(Output.NONE, watched.output)
+        assertTrue(phone.live.sessions.single().sending)
+
+        // A picture opens a window.
+        val screen = Request(Kind.SCREEN, display = Request.MAIN_DISPLAY)
+        phone.live.invite(mac.id, screen).await()
+        eventually("a second session, in a window") { mac.live.sessions.size == 2 }
+        assertEquals(Output.WINDOW, mac.live.sessions.single { it.request == screen }.output)
+
+        // What the inviter has switched off is refused in words before anything is asked.
+        phone.live.share(Kind.SCREEN, false)
+        assertEquals(LiveError.Code.NOT_OFFERED, phone.live.invite(mac.id, screen).refused().code)
+    }
 }
