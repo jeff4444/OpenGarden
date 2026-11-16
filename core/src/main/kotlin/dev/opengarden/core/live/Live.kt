@@ -289,6 +289,15 @@ interface Live {
      */
     fun preview(session: String, frames: (ByteArray) -> Unit): Closeable
 
+    /**
+     * Asks [device] to watch what this device sends: it asks back with [request], as if it had
+     * started it (a REQUEST, granted here). For what starts at the source: a phone's "Play on" tile,
+     * a Mac's "Show this Mac on a phone". Completes once [device] has said it will ask; the
+     * session itself then shows in [sessions]. Where it goes there is its own: a window for a
+     * picture, nowhere for sound alone.
+     */
+    fun invite(device: String, request: Request): CompletableFuture<Unit>
+
     /** Ends a session, either way: the other end hears it. */
     fun stop(session: String)
 

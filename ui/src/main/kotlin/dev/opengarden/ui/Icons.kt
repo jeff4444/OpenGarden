@@ -140,6 +140,16 @@ object Icons {
         ring(10f, 10f, 7f)
         line("M3 10h14M10 3c2 2.2 2.8 4.5 2.8 7s-.8 4.8-2.8 7M10 3C8 5.2 7.2 7.5 7.2 10s.8 4.8 2.8 7")
     }
+
+    // Live sessions: a phone's screen, and a computer's.
+    val PhoneScreen = icon(18f, 1.7f) {
+        box(5.5f, 2.5f, 7f, 13f, 1.6f)
+        line("M8 13h2")
+    }
+    val Display = icon(20f, 1.6f) {
+        box(2.5f, 4f, 15f, 10f, 1.5f)
+        line("M7 17h6M10 14v3")
+    }
     private class Drawing(val builder: ImageVector.Builder, val stroke: Float) {
         private val ink = SolidColor(Color.Black)
 
