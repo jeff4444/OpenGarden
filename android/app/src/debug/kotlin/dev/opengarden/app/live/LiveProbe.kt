@@ -75,6 +75,7 @@ class LiveProbe : Activity() {
         val file = File(filesDir, intent.getStringExtra("file") ?: "live-test.${if (codec == "h265") "h265" else "h264"}")
         when (what) {
             "codecs" -> codecs()
+            "decode" -> if (file.exists()) decode(TestStream(file, codec, fps, false), intent.getIntExtra("seconds", 12)) else say("no ${file.name} in files/")
             "offer" -> say("offer: ${live.offer()}")
             "viewer", "relay" -> {
                 if (!file.exists()) {
@@ -111,6 +112,33 @@ class LiveProbe : Activity() {
             }
         }
         say("decodes ${Codecs.decodes}, encodes ${Codecs.encodes}")
+    }
+
+    /**
+     * The viewer's decoder, with nothing on screen: the file decoded into an off-screen surface for
+     * [seconds], for timing the phone's hardware decoder where no window can show (a locked phone).
+     * The decoder logs what it took and how long pictures took every five seconds.
+     */
+    private fun decode(stream: TestStream, seconds: Int) {
+        val handler = android.os.Handler(android.os.HandlerThread("probe-frames").apply { start() }.looper)
+        val reader = android.media.ImageReader.newInstance(stream.width, stream.height, android.graphics.ImageFormat.PRIVATE, 4,
+            android.hardware.HardwareBuffer.USAGE_GPU_SAMPLED_IMAGE)
+        reader.setOnImageAvailableListener({ it.acquireLatestImage()?.close() }, handler)
+        lateinit var player: Player
+        val decoder = VideoDecoder(askKeyFrame = { player.keyFrame() })
+        decoder.surface(reader.surface)
+        player = Player(stream, { f -> if (f.track == Tracks.VIDEO) decoder.frame(f.flags, f.pts, f.payload) }) { json ->
+            val m = JSONObject(json)
+            if (m.optString("t") == "format") LiveJson.codec(m.optString("codec"))?.let { decoder.format(it, m.optInt("width"), m.optInt("height"), m.optInt("fps")) }
+        }
+        player.start()
+        say("decoding ${stream.width}x${stream.height} at ${stream.fps} fps off screen for $seconds s")
+        handler.postDelayed({
+            player.stop()
+            say("decode: ${decoder.stats}")
+            decoder.stop()
+            reader.close()
+        }, seconds * 1000L)
     }
 
     /** The file through a Relay, from a stand-in helper, to the viewer over a stand-in connection (or core's). */

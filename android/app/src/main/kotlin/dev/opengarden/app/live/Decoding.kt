@@ -82,7 +82,12 @@ class VideoDecoder(
     @Volatile var lowLatency: String = "not started"
         private set
 
-    fun surface(surface: Surface?) = items.offerFirst(Target(surface))
+    @Volatile private var wanted: Surface? = null
+
+    fun surface(surface: Surface?) {
+        wanted = surface
+        items.offerFirst(Target(surface))
+    }
 
     fun format(codec: Codec, width: Int, height: Int, fps: Int) = items.offer(Setup(codec, width, height, fps))
 
@@ -108,7 +113,11 @@ class VideoDecoder(
                     }
                     when (item) {
                         is Target -> {
-                            surface = item.surface
+                            // The newest surface, whatever order the changes came in: a turn of
+                            // the phone destroys one and makes another in quick succession.
+                            // (The same Surface object comes back with a new surface behind it.)
+                            items.removeIf { it is Target }
+                            surface = wanted
                             release()
                             if (surface != null) open()
                         }
