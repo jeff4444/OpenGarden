@@ -125,6 +125,20 @@ class PhoneLive(
     private val senders = CopyOnWriteArrayList<Sender>()
     private val watches = ConcurrentHashMap<String, Watch>()
     private val sounds = ConcurrentHashMap<String, SoundWatch>()
+    private val webcams = ConcurrentHashMap<String, WebcamWatch>()
+
+    /** The Camera feature's camera window, while it is ready to take a camera ([setWebcam]). */
+    @Volatile private var webcam: WebcamTarget? = null
+
+    /**
+     * Where sessions watched as this phone's camera go (the camera window); null when there is
+     * none. While one is set, this phone shows cameras.
+     */
+    fun setWebcam(target: WebcamTarget?) {
+        if (webcam === target) return
+        webcam = target
+        runCatching { service?.offerChanged() }
+    }
 
     /** Android's own screen sharing: the way to show this phone without the helper. */
     val projection = PhoneProjection(context, this)
@@ -201,7 +215,7 @@ class PhoneLive(
             (runCatching { service?.separateAllowed }.getOrNull() ?: false)
         return Offer(
             sends = sends,
-            shows = setOf(Kind.COMPUTER),
+            shows = if (webcam != null) setOf(Kind.COMPUTER, Kind.CAMERA) else setOf(Kind.COMPUTER),
             displays = displays,
             cameras = cameras.distinctBy { it.id },
             encodes = encodes,
@@ -389,6 +403,10 @@ class PhoneLive(
         delegated.remove(session)?.let { runCatching { it.sender.end(session, why) } }
         watches.remove(session)?.let { runCatching { it.onEnd(why) } }
         sounds.remove(session)?.stop()
+        webcams.remove(session)?.let {
+            it.stop()
+            runCatching { webcam?.ended(session, why) }
+        }
         projection.end(session, why)
         update()
     }
@@ -435,8 +453,25 @@ class PhoneLive(
             }
             Output.WEBCAM -> {
                 watches.remove(watch.session)
-                tellEnded(watch.session, "$name can’t be a webcam for itself.")
+                val target = webcam
+                val exact = watch.request.video?.exact
+                val surface = if (target == null || exact == null) null else runCatching { target.surface(watch.session, exact.width, exact.height) }.getOrNull()
+                if (surface == null) {
+                    tellEnded(watch.session, "$name has no camera window open for it.")
+                } else {
+                    val camera = WebcamWatch(watch, surface, { why -> webcamEnded(watch.session, why) }) { text -> controlled(watch.session, text) }
+                    webcams[watch.session] = camera
+                    camera.start()
+                }
             }
+        }
+        update()
+    }
+
+    private fun webcamEnded(session: String, why: String?) {
+        if (webcams.remove(session) != null) {
+            runCatching { webcam?.ended(session, why) }
+            tellEnded(session, why)
         }
         update()
     }
