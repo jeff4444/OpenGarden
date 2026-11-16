@@ -1,0 +1,296 @@
+/*
+    OpenGarden: one garden for your Android phones, Macs and earbuds.
+    Copyright (C) 2026 OpenGarden contributors
+
+    This program is free software: you can redistribute it and/or modify
+    it under the terms of the GNU General Public License as published by
+    the Free Software Foundation, either version 3 of the License, or
+    any later version.
+
+    This program is distributed in the hope that it will be useful,
+    but WITHOUT ANY WARRANTY; without even the implied warranty of
+    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+    GNU General Public License for more details.
+
+    You should have received a copy of the GNU General Public License
+    along with this program.  If not, see <https://www.gnu.org/licenses/>.
+*/
+package dev.opengarden.helper.daemon;
+
+import android.view.Surface;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.nio.ByteBuffer;
+import java.util.List;
+
+/**
+ * A live session of kind `camera`: the Camera feature's CameraCapture drawing into the shared
+ * VideoEncoder's Surface. The plan the capture makes decides the encoder's size and rate exactly;
+ * its rotation and mirroring travel in `live.format`, as the screen's turn does.
+ *
+ *   live.start {slot, kind: camera, camera?, video: {exact?, maxSide?, fps?, codecs, bitrate?}}
+ *   live.switch {slot, camera?, exact?, maxSide?, fps?}   the same Surface where the size allows
+ *   live.camera.zoom {slot, ratio}, live.camera.torch {slot, on}, live.camera.focus {slot, x, y}
+ *       each answered with live.camera.state {slot, zoom, torch}
+ */
+final class CameraSession implements LiveHub.Source {
+    /** Makes camera sessions for the hub, and lists the cameras for live.offer. */
+    static final class Maker implements LiveHub.Maker {
+        private JSONArray cameras;
+
+        @Override
+        public LiveHub.Source start(int slot, JSONObject start, LiveHub.Sink sink) throws Exception {
+            CameraSession s = new CameraSession(slot, sink);
+            s.begin(start);
+            return s;
+        }
+
+        @Override
+        public synchronized JSONArray cameras() {
+            if (cameras != null) return cameras;
+            try {
+                cameras = CameraInfo.toJson(CameraCapture.cameras(MainLooper.context()));
+            } catch (Throwable t) {
+                Log.i("the cameras could not be listed: " + t.getClass().getSimpleName());
+                return new JSONArray(); // and asked again next time
+            }
+            return cameras;
+        }
+    }
+
+    private final int slot;
+    private final LiveHub.Sink sink;
+    private CameraCapture capture;
+    private CapturePlan current;
+    private volatile VideoEncoder encoder;
+    private String codec;
+    private VideoEncoder.Want want;
+
+    /** What is being captured, and how it was asked for (a switch changes some of it). */
+    private static final class CapturePlan {
+        final CameraCapture.Plan plan;
+        final String camera;
+        final int maxSide;
+        final int fps;
+        final int exactWidth;
+        final int exactHeight;
+
+        CapturePlan(CameraCapture.Plan plan, String camera, int maxSide, int fps, int exactWidth, int exactHeight) {
+            this.plan = plan;
+            this.camera = camera;
+            this.maxSide = maxSide;
+            this.fps = fps;
+            this.exactWidth = exactWidth;
+            this.exactHeight = exactHeight;
+        }
+    }
+
+    private CameraSession(int slot, LiveHub.Sink sink) {
+        this.slot = slot;
+        this.sink = sink;
+    }
+
+    private void begin(JSONObject m) throws Exception {
+        JSONObject video = m.optJSONObject("video");
+        if (video == null) throw new LiveHub.Refused("A camera sends pictures: none were asked for.");
+        want = VideoEncoder.Want.from(video);
+        codec = VideoEncoder.choose(want.codecs);
+        if (codec == null) throw new LiveHub.Refused("This phone can't make any of the video formats asked for.");
+        String camera = m.isNull("camera") ? null : m.optString("camera", null);
+        if (camera == null || camera.isEmpty()) camera = firstCamera();
+        capture = new CameraCapture(MainLooper.context(), new CameraCapture.Listener() {
+            @Override
+            public void ended(String why) {
+                sink.ended(why);
+            }
+        });
+        try {
+            CapturePlan p = plan(camera, want.maxSide, want.fps, want.exactWidth, want.exactHeight);
+            VideoEncoder e = newEncoder(p);
+            encoder = e; // so stop() lets go of it whatever happens next
+            Surface in = configure(e, p);
+            sendFormat(p);
+            e.begin();
+            capture.start(p.plan, in);
+            current = p;
+            Log.i("slot " + slot + ": camera " + p.plan);
+        } catch (CameraCapture.Failure f) {
+            stop();
+            throw new LiveHub.Refused(f.getMessage());
+        } catch (Exception e) {
+            stop();
+            throw e;
+        }
+    }
+
+    @Override
+    public JSONObject chosen() {
+        try {
+            return new JSONObject().put("video", codec);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    @Override
+    public void message(JSONObject m) {
+        try {
+            switch (m.optString("t")) {
+                case "live.switch":
+                    change(m);
+                    break;
+                case "live.camera.zoom": {
+                    float z = capture.zoom((float) m.optDouble("ratio", Double.NaN));
+                    state(z, capture.torchOn());
+                    break;
+                }
+                case "live.camera.torch": {
+                    boolean on = m.optBoolean("on", false);
+                    capture.torch(on);
+                    CapturePlan p = current;
+                    state(capture.zoomRatio(), on && p != null && p.plan.info.torch);
+                    break;
+                }
+                case "live.camera.focus":
+                    capture.focus((float) m.optDouble("x", 0.5), (float) m.optDouble("y", 0.5));
+                    state(capture.zoomRatio(), capture.torchOn());
+                    break;
+                case "live.pause": {
+                    // Not stopping the camera (it is slow to open again): its pictures aren't encoded.
+                    VideoEncoder e = encoder;
+                    if (e != null) e.pause(m.optBoolean("on", true));
+                    break;
+                }
+                default:
+                    break; // camera.photo is the Camera feature's own, later
+            }
+        } catch (Throwable t) {
+            Log.i("slot " + slot + ": " + m.optString("t") + " failed: " + t.getClass().getSimpleName());
+        }
+    }
+
+    @Override
+    public void keyFrame() {
+        VideoEncoder e = encoder;
+        if (e != null) e.requestKeyFrame();
+    }
+
+    @Override
+    public void bitrate(int bps) {
+        VideoEncoder e = encoder;
+        if (e != null) e.setBitrate(bps);
+    }
+
+    @Override
+    public void stop() {
+        CameraCapture c = capture;
+        if (c != null) c.stop(); // before the encoder's Surface goes
+        VideoEncoder e = encoder;
+        encoder = null;
+        if (e != null) e.release();
+    }
+
+    // ------------------------------------------------------------------
+
+    /** Another camera, size or rate: the same Surface when the size stays, else a new encoder. */
+    private void change(JSONObject m) throws Exception {
+        CapturePlan was = current;
+        if (was == null) return;
+        String camera = m.has("camera") && !m.isNull("camera") ? m.optString("camera") : was.camera;
+        int maxSide = m.has("maxSide") ? VideoEncoder.clamp(m.optInt("maxSide"), 160, 4096) : was.maxSide;
+        int fps = m.has("fps") ? VideoEncoder.clamp(m.optInt("fps"), 1, 120) : was.fps;
+        int ew = was.exactWidth, eh = was.exactHeight;
+        if (m.has("exact")) {
+            JSONObject exact = m.optJSONObject("exact");
+            ew = exact == null ? 0 : exact.optInt("width", 0);
+            eh = exact == null ? 0 : exact.optInt("height", 0);
+        }
+        CapturePlan next;
+        try {
+            next = plan(camera, maxSide, fps, ew, eh);
+        } catch (CameraCapture.Failure f) {
+            Log.i("slot " + slot + ": the camera can't switch: " + f.getMessage());
+            return;
+        }
+        VideoEncoder old = encoder;
+        boolean sameSize = next.plan.width == was.plan.width && next.plan.height == was.plan.height && next.plan.fps == was.plan.fps;
+        if (sameSize && old != null) {
+            sendFormat(next);
+            capture.switchTo(next.plan, null);
+            old.requestKeyFrame();
+            current = next;
+        } else {
+            // A new encoder at the new size; the old one's late pictures are dropped (see newEncoder).
+            VideoEncoder e = newEncoder(next);
+            Surface in = configure(e, next);
+            sendFormat(next);
+            e.begin();
+            encoder = e;
+            try {
+                capture.switchTo(next.plan, in);
+            } finally {
+                if (old != null) old.release();
+            }
+            current = next;
+        }
+        Log.i("slot " + slot + ": camera switched to " + next.plan);
+    }
+
+    private CapturePlan plan(String camera, int maxSide, int fps, int exactWidth, int exactHeight) throws CameraCapture.Failure {
+        boolean exact = exactWidth > 0 && exactHeight > 0;
+        int w = exact ? exactWidth : maxSide;
+        int h = exact ? exactHeight : maxSide * 9 / 16;
+        CameraCapture.Plan p = capture.plan(camera, w, h, fps, exact);
+        return new CapturePlan(p, camera, maxSide, fps, exactWidth, exactHeight);
+    }
+
+    /** An encoder for exactly the plan's size and rate, whose pictures go out only while it is current. */
+    private VideoEncoder newEncoder(CapturePlan p) throws Exception {
+        VideoEncoder.Want w = new VideoEncoder.Want(want.codecs, Math.max(p.plan.width, p.plan.height), p.plan.fps, want.bitrate, 0, 0);
+        VideoEncoder[] self = new VideoEncoder[1];
+        VideoEncoder made = new VideoEncoder(codec, w, new VideoEncoder.Output() {
+            @Override
+            public void packet(int flags, long ptsUs, ByteBuffer data) {
+                if (encoder == self[0]) sink.video(flags, ptsUs, data);
+            }
+
+            @Override
+            public void failed(String why) {
+                if (encoder == self[0]) sink.ended("The phone's video encoder stopped.");
+            }
+        });
+        VideoEncoder old = encoder;
+        if (old != null) made.limitNext(old.limit());
+        self[0] = made;
+        return made;
+    }
+
+    private static Surface configure(VideoEncoder e, CapturePlan p) throws Exception {
+        Surface in = e.configure(p.plan.width, p.plan.height);
+        if (e.width() != p.plan.width || e.height() != p.plan.height) {
+            e.release();
+            throw new LiveHub.Refused("The phone's encoder can't take the camera's picture size.");
+        }
+        return in;
+    }
+
+    private void sendFormat(CapturePlan p) {
+        sink.format(p.plan.width, p.plan.height, p.plan.rotation, p.plan.mirrored, codec, p.plan.fps);
+    }
+
+    private void state(float zoom, boolean torch) {
+        try {
+            sink.json(new JSONObject().put("t", "live.camera.state").put("zoom", Math.round(zoom * 100) / 100.0).put("torch", torch));
+        } catch (Exception ignored) {
+        }
+    }
+
+    private static String firstCamera() throws Exception {
+        List<CameraInfo> all = CameraCapture.cameras(MainLooper.context());
+        if (all.isEmpty()) throw new LiveHub.Refused("The phone has no camera it will share.");
+        for (CameraInfo c : all) if ("back".equals(c.facing)) return c.id;
+        return all.get(0).id;
+    }
+}

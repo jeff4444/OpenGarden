@@ -54,3 +54,15 @@ Inter, by Rasmus Andersson, SIL Open Font License 1.1.
 The phone's helper (`android/app/src/main/java/dev/opengarden/helper`), the Mac's pasteboard
 code (`mac/native/Sources/Pasteboard.swift`) and the end-to-end clipboard checks
 (`tools/clipboard-e2e.sh`, `tools/pbtool.swift`) come from ClipBridge, by the same author.
+
+## scrcpy
+
+The helper's live sessions (screen capture, the video encoder, sound diversion and input) are
+ported from the phone side of [scrcpy](https://github.com/Genymobile/scrcpy), at commit
+a60891a (v5.0.1): Copyright (C) 2018 Genymobile, Copyright (C) 2018-2026 Romain Vimont, under the
+Apache License 2.0. The ported files, in `android/app/src/main/java/dev/opengarden/helper/daemon`,
+are `Displays.java`, `VideoEncoder.java`, `ScreenSession.java`, `AudioMirror.java` and
+`InputInjector.java`; each says at its top which scrcpy files it comes from and how it was changed.
+scrcpy has no NOTICE file. The licence is `legal/LICENSE-Apache-2.0.txt`, and scrcpy's own
+`LICENSE` ships inside the phone app as `assets/licenses/scrcpy-LICENSE.txt`. "scrcpy" is
+Genymobile's name for their program and is not used for anything in OpenGarden.

@@ -101,10 +101,15 @@ final class Config {
     }
 }
 
-/** Screen state, via the hidden IPowerManager. */
+/**
+ * The phone's own screen state, via the hidden IPowerManager. The main display is asked by its
+ * id where Android can say (14 and later): a separate display of a live session has its own power
+ * group, and the phone counts as "interactive" while any group is awake.
+ */
 final class Power {
     private Object service;
     private Method isInteractive;
+    private Method isDisplayInteractive;
 
     Power() {
         try {
@@ -112,12 +117,24 @@ final class Power {
             IBinder b = (IBinder) sm.getMethod("getService", String.class).invoke(null, "power");
             service = Class.forName("android.os.IPowerManager$Stub").getMethod("asInterface", IBinder.class).invoke(null, b);
             isInteractive = service.getClass().getMethod("isInteractive");
+            try {
+                isDisplayInteractive = service.getClass().getMethod("isDisplayInteractive", int.class);
+            } catch (NoSuchMethodException ignored) {
+                // before Android 14: one group
+            }
         } catch (Throwable t) {
             Log.e("power service unavailable; assuming screen is always on", t);
         }
     }
 
     boolean interactive() {
+        if (isDisplayInteractive != null) {
+            try {
+                return (Boolean) isDisplayInteractive.invoke(service, 0);
+            } catch (Throwable t) {
+                // fall back to the phone as a whole
+            }
+        }
         if (isInteractive == null) return true;
         try {
             return (Boolean) isInteractive.invoke(service);
@@ -261,6 +278,73 @@ final class ContentIo {
         } catch (Throwable t) {
             Log.i("content write failed: " + t.getClass().getSimpleName());
             return false;
+        } finally {
+            if (p != null) p.destroy();
+        }
+    }
+}
+
+/**
+ * The process's main looper, on a thread of its own. Android's audio and display classes look for
+ * one (they make Handlers as they are built), and app_process never made one. The microphone mix
+ * and the live sessions share it; nothing slow may run on it.
+ */
+final class MainLooper {
+    private static android.os.Handler handler;
+
+    private MainLooper() {
+    }
+
+    static synchronized android.os.Handler get() throws InterruptedException {
+        if (handler != null) return handler;
+        java.util.concurrent.CountDownLatch up = new java.util.concurrent.CountDownLatch(1);
+        Thread t = new Thread(() -> {
+            android.os.Looper.prepareMainLooper();
+            handler = new android.os.Handler(android.os.Looper.myLooper());
+            up.countDown();
+            android.os.Looper.loop();
+        }, "main-looper");
+        t.setDaemon(true);
+        t.start();
+        up.await();
+        return handler;
+    }
+
+    /** Runs [work] on the looper's thread and waits for it, at most [ms]. */
+    static <T> T call(java.util.concurrent.Callable<T> work, long ms) throws Exception {
+        android.os.Handler h = get();
+        if (android.os.Looper.myLooper() == h.getLooper()) return work.call();
+        java.util.concurrent.FutureTask<T> task = new java.util.concurrent.FutureTask<>(work);
+        h.post(task);
+        try {
+            return task.get(ms, TimeUnit.MILLISECONDS);
+        } catch (java.util.concurrent.ExecutionException e) {
+            Throwable c = e.getCause();
+            if (c instanceof Exception) throw (Exception) c;
+            throw e;
+        }
+    }
+
+    /** The shell's Context, made on the looper's thread as it must be. */
+    static android.content.Context context() throws Exception {
+        return call(ShellContext::get, 5000);
+    }
+}
+
+/** Runs a platform shell tool (am, cmd) as this process's user, and waits a little for it. */
+final class Shell {
+    private Shell() {
+    }
+
+    /** The tool's exit code, or -1 if it couldn't run or took too long. Its output is dropped. */
+    static int run(String... command) {
+        Process p = null;
+        try {
+            p = new ProcessBuilder(command).redirectErrorStream(true).redirectOutput(new File("/dev/null")).start();
+            if (!p.waitFor(10, TimeUnit.SECONDS)) return -1;
+            return p.exitValue();
+        } catch (Throwable t) {
+            return -1;
         } finally {
             if (p != null) p.destroy();
         }
