@@ -11,6 +11,7 @@
 #include <windows.h>
 
 #include <cstdint>
+#include <string>
 
 namespace camera {
 
@@ -24,8 +25,23 @@ inline constexpr wchar_t const NAME[] = L"OpenGarden Camera";
 inline constexpr wchar_t const SECTION[] = L"Global\\OpenGardenCamera";
 inline constexpr wchar_t const FRAME_EVENT[] = L"Global\\OpenGardenCameraFrame";
 
-/** The person's programs may read and write; LOCAL SERVICE and SYSTEM own it. Low label: no write-up block. */
-inline constexpr wchar_t const SDDL[] = L"D:(A;;GA;;;SY)(A;;GA;;;LS)(A;;GRGW;;;AU)S:(ML;;NW;;;LW)";
+/**
+ * Tests (--test-camera) meet under a name of their own, OPENGARDEN_CAMERA_TEST's, in their own
+ * session, apart from the camera Windows runs: empty when it isn't set.
+ */
+inline std::wstring testName() {
+    wchar_t name[64];
+    DWORD got = GetEnvironmentVariableW(L"OPENGARDEN_CAMERA_TEST", name, 64);
+    return got > 0 && got < 64 ? std::wstring(L"Local\\") + name : std::wstring();
+}
+
+/**
+ * Who may open it: SYSTEM and LOCAL SERVICE (the Frame Server), and programs of the person signed
+ * in at the PC (interactive users), at medium integrity or above: a sandboxed, low-integrity
+ * program can neither read the phone's pictures nor put its own in, which would get round
+ * Windows' camera privacy switch; nor can a service or a batch job of another account.
+ */
+inline constexpr wchar_t const SDDL[] = L"D:(A;;GA;;;SY)(A;;GA;;;LS)(A;;GRGW;;;IU)S:(ML;;NWNR;;;ME)";
 
 inline constexpr uint32_t MAGIC = 0x4D43474F; // "OGCM"
 inline constexpr uint32_t VERSION = 1;

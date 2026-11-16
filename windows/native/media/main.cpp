@@ -304,6 +304,8 @@ int testOpus(std::wstring const& path) {
  */
 int testCamera(std::wstring const& dll, int width, int height) {
     winrt::init_apartment(winrt::apartment_type::multi_threaded);
+    // Apart from the camera Windows may be running: a meeting place of the test's own.
+    SetEnvironmentVariableW(L"OPENGARDEN_CAMERA_TEST", (L"OpenGardenCameraTest" + std::to_wstring(GetCurrentProcessId())).c_str());
     try {
         live::startMediaFoundation();
         HMODULE module = LoadLibraryW(dll.c_str());
@@ -799,6 +801,7 @@ int wmain(int argc, wchar_t** argv) {
         }
         bridge::putFlag(o, L"on", live::virtualCamera().on());
         bridge::putFlag(o, L"installed", live::cameraInstalled());
+        bridge::putFlag(o, L"current", live::cameraCurrent());
         answer(o);
     });
 
