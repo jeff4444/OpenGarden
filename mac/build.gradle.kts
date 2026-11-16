@@ -38,12 +38,24 @@ val buildNative = tasks.register<Exec>("buildNative") {
 }
 tasks.matching { it.name == "run" }.configureEach { dependsOn(buildNative) }
 
+// OpenGarden Media (Swift), the app inside the app that shows and sends live sessions.
+val buildMedia = tasks.register<Exec>("buildMedia") {
+    inputs.dir("media/Sources")
+    outputs.dir(layout.buildDirectory.dir("media/OpenGarden Media.app"))
+    commandLine("sh", "media/build.sh")
+}
+val mediaBinary = layout.buildDirectory.file("media/OpenGarden Media.app/Contents/MacOS/OpenGarden Media").get().asFile.absolutePath
+tasks.matching { it.name == "run" }.configureEach { dependsOn(buildMedia) }
+
 // The device pages' sources are tested against the real native layer, on made-up folders and a
 // made-up Messages database the tests make; never the person's own.
 tasks.test {
     useJUnitPlatform()
-    dependsOn(buildNative)
+    dependsOn(buildNative, buildMedia)
     systemProperty("opengarden.native", layout.buildDirectory.file("native/opengarden-native").get().asFile.absolutePath)
+    // Media's self-test, and core's test vectors for the session's connection.
+    systemProperty("opengarden.media", mediaBinary)
+    systemProperty("opengarden.live.vectors", rootProject.file("docs/live-vectors.json").absolutePath)
 }
 
 compose.desktop {
@@ -51,6 +63,7 @@ compose.desktop {
         mainClass = "dev.opengarden.mac.MainKt"
         jvmArgs += listOf("-Dapple.awt.application.appearance=system", "-Dopengarden.version=$appVersionName")
         jvmArgs += "-Dopengarden.native=${layout.buildDirectory.file("native/opengarden-native").get().asFile.absolutePath}"
+        jvmArgs += "-Dopengarden.media=$mediaBinary"
         // For trying things out: OPENGARDEN_JVM_ARGS="-Dopengarden.folder=/tmp/x -Dopengarden.debug=true" ./gradlew :mac:run
         jvmArgs += (System.getenv("OPENGARDEN_JVM_ARGS") ?: "").split(" ").filter { it.isNotBlank() }
     }

@@ -1,0 +1,96 @@
+/*
+    OpenGarden: one garden for your Android phones, Macs and earbuds.
+    Copyright (C) 2026 OpenGarden contributors
+
+    This program is free software: you can redistribute it and/or modify
+    it under the terms of the GNU General Public License as published by
+    the Free Software Foundation, either version 3 of the License, or
+    any later version.
+
+    This program is distributed in the hope that it will be useful,
+    but WITHOUT ANY WARRANTY; without even the implied warranty of
+    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+    GNU General Public License for more details.
+
+    You should have received a copy of the GNU General Public License
+    along with this program.  If not, see <https://www.gnu.org/licenses/>.
+*/
+
+import Foundation
+
+/// For the app's tests (mac/src/test, MediaChannelTest): this end of a session with made-up
+/// frames, no screen and no window, so core's Kotlin LiveChannel can be checked against Media's
+/// Swift one byte for byte. Every frame heard is reported as "test.heard", by its size and kind.
+enum TestPeer {
+    /// The frames a test source sends, the same every time.
+    static func frames(_ count: Int) -> [LiveWire.Frame] {
+        var out: [LiveWire.Frame] = []
+        out.append(.init(track: LiveWire.Track.video, flags: LiveWire.Flags.config, pts: 0, payload: Data([0, 0, 0, 1, 0x67, 0x42, 0, 0, 0, 1, 0x68, 0xCE])))
+        for i in 0..<count {
+            let size = i == 0 ? 200_000 : 1_000 + i * 37
+            let payload = Data((0..<size).map { UInt8(truncatingIfNeeded: $0 &* 31 &+ i) })
+            out.append(.init(track: LiveWire.Track.video, flags: i == 0 ? LiveWire.Flags.key : 0, pts: Int64(i) * 16_667, payload: payload))
+            out.append(.init(track: LiveWire.Track.audio, flags: 0, pts: Int64(i) * 20_000, payload: Data(repeating: UInt8(i & 0xFF), count: 3_840)))
+        }
+        return out
+    }
+
+    private static func report(_ frame: LiveWire.Frame) {
+        var heard: Message = ["track": Int(frame.track), "flags": Int(frame.flags), "pts": frame.pts, "size": frame.payload.count,
+                              "sum": frame.payload.reduce(0) { ($0 &* 31 &+ Int($1)) & 0xFFFFFF }]
+        if frame.track == LiveWire.Track.control || frame.track == LiveWire.Track.input, let json = LiveChannel.json(frame) { heard["message"] = json }
+        Bridge.say("test.heard", heard)
+    }
+
+    private static func listen(_ channel: LiveChannel) {
+        while let frame = try? channel.receive() { report(frame) }
+        Bridge.say("test.closed")
+    }
+
+    static func register() {
+        /// A source: {session, key, frames}. Answers the port; once a watcher is in it sends a
+        /// format, the frames, and an input it expects to come back, then reports what it hears.
+        Bridge.on("test.serve") { ask, answer in
+            guard let id = ask.string("session"), let session = LiveWire.sessionBytes(id),
+                  let key = ask.string("key").flatMap(Base64URL.decode), let listener = try? LiveChannel.Listener(session: session, key: key) else {
+                answer(["error": "failed"])
+                return
+            }
+            let count = ask.int("frames") ?? 10
+            answer(["port": listener.port])
+            Thread.detachNewThread {
+                guard let channel = try? listener.accept(timeoutMs: 15_000) else {
+                    Bridge.say("test.closed", ["why": "no watcher"])
+                    return
+                }
+                Bridge.say("test.in", ["peer": channel.peer])
+                try? channel.send(json: LiveWire.Track.control, "format", ["width": 1080, "height": 2400, "rotation": 0, "mirrored": false, "codec": "h264", "fps": 60])
+                for frame in frames(count) { try? channel.send(track: frame.track, flags: frame.flags, pts: frame.pts, payload: frame.payload) }
+                try? channel.send(json: LiveWire.Track.control, "ended", ["why": "test"])
+                listen(channel)
+            }
+        }
+
+        /// A watcher: {hosts, port, session, key}. Sends a key frame request and a touch, then reports what it hears.
+        Bridge.on("test.connect") { ask, answer in
+            guard let id = ask.string("session"), let session = LiveWire.sessionBytes(id), let port = ask.int("port"),
+                  let key = ask.string("key").flatMap(Base64URL.decode) else {
+                answer(["error": "failed"])
+                return
+            }
+            let hosts = ask.strings("hosts")
+            Thread.detachNewThread {
+                do {
+                    let channel = try LiveChannel.connect(hosts: hosts, port: port, session: session, key: key)
+                    answer(["peer": channel.peer])
+                    try channel.send(json: LiveWire.Track.control, "keyframe")
+                    try channel.send(json: LiveWire.Track.input, "touch", ["a": "down", "id": 0, "x": 0.25, "y": 0.75])
+                    for frame in frames(3) { try channel.send(track: frame.track, flags: frame.flags, pts: frame.pts, payload: frame.payload) }
+                    listen(channel)
+                } catch {
+                    answer(["error": "\(error)"])
+                }
+            }
+        }
+    }
+}

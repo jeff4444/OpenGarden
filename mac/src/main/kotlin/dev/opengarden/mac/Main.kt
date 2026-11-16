@@ -28,6 +28,7 @@ import dev.opengarden.desktop.desktopApp
 import dev.opengarden.desktop.drawMark
 import dev.opengarden.core.pages.DeviceServices
 import dev.opengarden.core.pages.Sources
+import dev.opengarden.core.live.LiveHost
 import dev.opengarden.mac.pages.MacPages
 import dev.opengarden.mac.pages.NativeLayer
 import java.awt.image.BufferedImage
@@ -82,6 +83,14 @@ object MacHost : Host {
     override fun serving(services: DeviceServices) {
         pages?.changes = services.changes
     }
+
+    /** This Mac's part in live sessions, once made: the screens use it for "Show this Mac on a phone". */
+    @Volatile var live: MacLive? = null
+        private set
+
+    /** A phone's screen in a window here, this Mac's screen on a phone: OpenGarden Media does both. */
+    override fun live(native: Native?, platform: DesktopPlatform): LiveHost =
+        MacLive(MacLive.mediaBinary(), File(platform.folder, "media.log"), computerName(platform)).also { live = it }
 
     /** What this Mac is called, read once ("Jeff's MacBook Pro"). */
     private fun computerName(platform: DesktopPlatform): () -> String {
