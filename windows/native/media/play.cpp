@@ -70,6 +70,7 @@ std::wstring Player::tally() {
     if (undecoded) out += L" (" + std::to_wstring(undecoded) + L" not decoded)";
     out += opened ? L", " + std::to_wstring(framesPlayed * 1000 / std::max(rate, 1)) + L" ms played, ran dry " + std::to_wstring(dry) + L" times"
                   : std::wstring(L", no output opened");
+    out += L", " + std::to_wstring(targetMs.load()) + L" ms behind at the end";
     if (muted) out += L", quiet here";
     return out;
 }
@@ -214,6 +215,8 @@ void Player::run() {
                         if (wasPlaying) {
                             dry++;
                             wasPlaying = false;
+                            targetMs = std::min(targetMs + 20, static_cast<int>(MAX_TARGET_MS));
+                            target = static_cast<size_t>(rate) * static_cast<size_t>(targetMs) / 1000;
                         }
                         priming = true;
                         out[i * 2] = 0;

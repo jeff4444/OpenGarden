@@ -20,7 +20,10 @@ namespace live {
 
 class Player {
 public:
-    /** [targetMs]: how far behind it plays (50 for a screen). */
+    /**
+     * [targetMs]: how far behind it plays (50 for a screen). Wi-Fi holds packets up now and then,
+     * so each time it runs dry it stays a little further behind, as far as 150 ms.
+     */
     explicit Player(int targetMs);
     ~Player();
 
@@ -45,7 +48,9 @@ private:
     void run();
     void write(int16_t const* samples, size_t frames, int channels);
 
-    int targetMs;
+    /** Starts where it was asked to; each time the sound runs dry, 20 ms further behind, up to MAX_TARGET_MS. */
+    std::atomic<int> targetMs;
+    static constexpr int MAX_TARGET_MS = 150;
     std::mutex lock;
     std::condition_variable changed;
     std::wstring codec = L"pcm";
