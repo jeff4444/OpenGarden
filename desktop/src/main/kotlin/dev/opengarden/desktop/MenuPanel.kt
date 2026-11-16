@@ -26,6 +26,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -185,14 +187,37 @@ fun MenuPanel(
                 Say("${desktop.self.replaceFirstChar { it.uppercase() }} isn’t in a garden yet. Open OpenGarden to add it.", look.type.note, Modifier.padding(24.dp), color = look.colors.quiet)
             }
         } else {
-            Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                if (airPods != null) Earbuds(airPods, onBring)
-                MenuCamera(state)
-                quick?.playing?.let { Playing(it, quick) }
-                if (quick != null) Devices(quick)
-                else if (members.isNotEmpty()) PlainDevices(members.map { Lines.member(it, state) })
-                if (onShowHere != null && showOn.isNotEmpty()) ShowHere(showOn, onShowHere)
-                if (clipboard != null) Clipboard(clipboard, onClipboard)
+            val scroll = rememberScrollState()
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                Column(Modifier.fillMaxSize().verticalScroll(scroll), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    if (airPods != null) Earbuds(airPods, onBring)
+                    MenuCamera(state)
+                    quick?.playing?.let { Playing(it, quick) }
+                    if (quick != null) Devices(quick)
+                    else if (members.isNotEmpty()) PlainDevices(members.map { Lines.member(it, state) })
+                    if (onShowHere != null && showOn.isNotEmpty()) ShowHere(showOn, onShowHere)
+                    if (clipboard != null) Clipboard(clipboard, onClipboard)
+                }
+                // More below than fits (a song playing, many devices): a fade at the foot says so,
+                // and a thin bar in the margin shows where, so the last card isn't simply cut off.
+                if (scroll.canScrollForward) {
+                    Box(
+                        Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(32.dp)
+                            .background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(look.colors.ground.copy(alpha = 0f), look.colors.ground))),
+                    )
+                }
+                if (scroll.maxValue > 0) {
+                    androidx.compose.foundation.VerticalScrollbar(
+                        androidx.compose.foundation.rememberScrollbarAdapter(scroll),
+                        Modifier.align(Alignment.CenterEnd).offset(x = 12.dp).fillMaxHeight(),
+                        style = androidx.compose.foundation.LocalScrollbarStyle.current.copy(
+                            thickness = 5.dp,
+                            shape = RoundedCornerShape(3.dp),
+                            unhoverColor = look.colors.track,
+                            hoverColor = look.colors.quiet,
+                        ),
+                    )
+                }
             }
         }
 
