@@ -81,6 +81,11 @@
     <!-- Reads the pairing code on another device's screen. Nothing else. -->
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <!-- Live sessions (dev.opengarden.app.live): while this phone shows its screen or plays on a
+         Mac, or plays a computer's sound, a notification with Stop keeps it going in the
+         background. Screen sharing without the helper is Android's own, asked every time. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
 <!--    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"-->
 <!--        android:maxSdkVersion="30" />-->
 <!--    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"-->
@@ -293,6 +298,84 @@
                 <data android:mimeType="*/*" />
             </intent-filter>
         </activity>
+
+        <!-- Live sessions: a computer's screen here, the notification while this phone sends or
+             plays, the Play on tile and its chooser, Open on Mac in the share sheet, and showing
+             this phone with Android's own screen sharing when there's no helper. -->
+        <activity
+            android:name="dev.opengarden.app.live.ScreenViewer"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:taskAffinity="dev.opengarden.viewer"
+            android:screenOrientation="userLandscape"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|density|uiMode"
+            android:supportsPictureInPicture="true"
+            android:resizeableActivity="true"
+            android:windowSoftInputMode="adjustResize"
+            android:theme="@style/Theme.OpenGarden.Viewer" />
+
+        <service
+            android:name="dev.opengarden.app.live.LiveNotice"
+            android:exported="false"
+            android:foregroundServiceType="connectedDevice|mediaProjection|mediaPlayback" />
+
+        <receiver
+            android:name="dev.opengarden.app.live.LiveActions"
+            android:exported="false" />
+
+        <service
+            android:name="dev.opengarden.app.live.PlayOnTile"
+            android:exported="true"
+            android:icon="@drawable/ic_play_on"
+            android:label="Play on Mac"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.service.quicksettings.TOGGLEABLE_TILE"
+                android:value="true" />
+        </service>
+
+        <activity
+            android:name="dev.opengarden.app.live.PlayOnChoice"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:label="Play on"
+            android:taskAffinity=""
+            android:theme="@style/Theme.LibrePods">
+            <!-- Long-pressing the Play on tile. -->
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE_PREFERENCES" />
+            </intent-filter>
+        </activity>
+
+        <activity
+            android:name="dev.opengarden.app.live.OpenOnMac"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:icon="@drawable/ic_open_on_mac"
+            android:label="Open on Mac"
+            android:taskAffinity=""
+            android:theme="@style/Theme.LibrePods">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
+        </activity>
+
+        <activity
+            android:name="dev.opengarden.app.live.ShowPhoneActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:theme="@style/Theme.LibrePods" />
 
         <activity
             android:name=".presentation.activities.PrivacyPolicyActivity"

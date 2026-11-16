@@ -95,11 +95,18 @@ object Crypto {
     /** Throws if [sealed] was not made with this key and counter. */
     fun open(key: ByteArray, counter: Long, sealed: ByteArray): ByteArray = gcm(Cipher.DECRYPT_MODE, key, counter, sealed)
 
-    private fun gcm(mode: Int, key: ByteArray, counter: Long, data: ByteArray): ByteArray {
+    private fun gcm(mode: Int, key: ByteArray, counter: Long, data: ByteArray): ByteArray = frameCipher(mode, key, counter).doFinal(data)
+
+    /**
+     * The AES-256-GCM cipher [seal] and [open] use, for a caller that seals a frame in parts (a
+     * live session's header and then its picture, so a large picture isn't copied first).
+     * [mode] is [Cipher.ENCRYPT_MODE] or [Cipher.DECRYPT_MODE].
+     */
+    fun frameCipher(mode: Int, key: ByteArray, counter: Long): Cipher {
         val nonce = ByteBuffer.allocate(12).putInt(0).putLong(counter).array()
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(mode, SecretKeySpec(key, "AES"), GCMParameterSpec(TAG_BITS, nonce))
-        return cipher.doFinal(data)
+        return cipher
     }
 }
 

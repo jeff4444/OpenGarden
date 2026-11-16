@@ -20,6 +20,7 @@ package dev.opengarden.core.live
 
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonObject
 import java.io.Closeable
 import java.util.concurrent.CompletableFuture
 
@@ -85,6 +86,11 @@ data class Camera(
     /** "wide", "ultrawide", "tele", or null. */
     val lens: String? = null,
     val formats: List<Format> = emptyList(),
+    /** The zoom it can do, as [lowest, highest] ratios (0.6 to 7 on a phone's back camera); null for none. */
+    val zoom: List<Float>? = null,
+    val torch: Boolean = false,
+    /** It can focus and expose at a point. */
+    val focus: Boolean = false,
 )
 
 /**
@@ -123,7 +129,11 @@ data class VideoWant(
     val fps: Int = 60,
     /** In order of preference; the source picks the first it can encode and the watcher decode. */
     val codecs: List<Codec> = listOf(Codec.H265, Codec.H264),
-    /** Exactly this size, cropped to fill, never letterboxed (a webcam's chosen format). */
+    /**
+     * Exactly this size, cropped to fill, never letterboxed (a webcam's chosen format). The source
+     * sends it upright and unmirrored, `format.rotation` 0: a webcam's client can't turn it, and a
+     * phone held upright still fills 1920 by 1080.
+     */
     val exact: Format? = null,
     /** At most this many bits a second; null for the source's own choice. */
     val bitrate: Int? = null,
@@ -176,6 +186,42 @@ data class Grant(
     val audio: Codec? = null,
 )
 
+/**
+ * Where a session this device watches goes, here: never sent, only between the screens and the
+ * platform. The Mac's OpenGarden Media and the phone's viewer pick their output by it.
+ */
+enum class Output {
+    /** A window of its own (a phone's screen on a Mac, a computer's screen on a phone). */
+    WINDOW,
+
+    /** The system's camera, for other apps (the Camera feature's virtual webcam). */
+    WEBCAM,
+
+    /** Small pictures inside OpenGarden's own screens ([Live.preview]); the full one stays out. */
+    PREVIEW,
+
+    /** Nowhere: sound only. */
+    NONE,
+}
+
+/**
+ * Another feature's way of sending some kinds on this device, which the platform's [LiveHost]
+ * hands those kinds to when it can't send them itself: the Camera feature's in-app camera on a
+ * phone whose helper isn't set up.
+ */
+interface Sender {
+    val kinds: Set<Kind>
+
+    /** The cameras it can send, for the [Offer]. */
+    fun cameras(): List<Camera> = emptyList()
+
+    /** As [LiveHost.send]. */
+    fun send(session: String, key: ByteArray, request: Request, watcher: String): Sending
+
+    /** As [LiveHost.end]. */
+    fun end(session: String, why: String?)
+}
+
 /** A session open on this device, either way. */
 data class Session(
     val id: String,
@@ -186,6 +232,8 @@ data class Session(
     val sending: Boolean,
     val request: Request,
     val since: Long,
+    /** Where it goes here, for one this device watches. */
+    val output: Output = Output.WINDOW,
 )
 
 /** Why a session couldn't start, or ended, in words for the person. */
@@ -216,6 +264,12 @@ interface LiveListener {
 
     /** [from] asked this device to open [url] ("Open on Mac"); the platform has opened it. */
     fun opened(from: String, url: String) {}
+
+    /**
+     * A control message on [session] that the platform doesn't handle itself, as the other end
+     * sent it: `t` and its fields (`camera.state`, `camera.taken`).
+     */
+    fun control(session: String, message: JsonObject) {}
 }
 
 /**
@@ -230,10 +284,33 @@ interface Live {
     fun ownOffer(): Offer
 
     /**
-     * Asks [device] to send what [request] says, and has this device's [LiveHost] watch it.
-     * Completes with the session's id once the source has granted it; fails with [LiveError].
+     * Asks [device] to send what [request] says, and has this device's [LiveHost] watch it, into
+     * [output]. Completes with the session's id once the source has granted it; fails with
+     * [LiveError].
      */
-    fun start(device: String, request: Request): CompletableFuture<String>
+    fun start(device: String, request: Request, output: Output = Output.WINDOW): CompletableFuture<String>
+
+    /**
+     * Small pictures (JPEG, at most 640 pixels a side, about 15 a second) of a session watched
+     * into [Output.PREVIEW], for a live view in OpenGarden's own screens. Close to stop.
+     */
+    fun preview(session: String, frames: (ByteArray) -> Unit): Closeable
+
+    /**
+     * Sends one control message on [session]'s control track: `t` and its fields (`camera.zoom`,
+     * `switch`). Through whoever holds the session's connection here (OpenGarden Media on a Mac,
+     * the app's relay on a phone). Nothing happens if the session has gone.
+     */
+    fun control(session: String, message: JsonObject)
+
+    /**
+     * Asks [device] to watch what this device sends: it asks back with [request], as if it had
+     * started it (a REQUEST, granted here). For what starts at the source: a phone's "Play on" tile,
+     * a Mac's "Show this Mac on a phone". Completes once [device] has said it will ask; the
+     * session itself then shows in [sessions]. Where it goes there is its own: a window for a
+     * picture, nowhere for sound alone.
+     */
+    fun invite(device: String, request: Request): CompletableFuture<Unit>
 
     /** Ends a session, either way: the other end hears it. */
     fun stop(session: String)
@@ -245,8 +322,14 @@ interface Live {
     /** Asks [device] to open [url] there; [at] is where a video was up to, in seconds. */
     fun open(device: String, url: String, at: Double? = null): CompletableFuture<Unit>
 
-    /** This device's Screen switch: whether it sends anything at all. On at first. */
-    var sharing: Boolean
+    /**
+     * Whether this device sends [kind] at all: its switches under "Shared with your garden". The
+     * Screen switch is SCREEN, APP and COMPUTER together, on at first; the Camera switch is
+     * CAMERA, off at first. A kind switched off is left out of [Offer.sends].
+     */
+    fun sharing(kind: Kind): Boolean
+
+    fun share(kind: Kind, on: Boolean)
 
     /** Whether other devices may make a separate screen here ("Apps on the Mac"). Off at first. */
     var separateAllowed: Boolean
@@ -270,8 +353,20 @@ interface LiveHost {
      */
     fun send(session: String, key: ByteArray, request: Request, watcher: String): Sending
 
-    /** Shows and plays [grant] from [source]: connects to it (on a Mac, OpenGarden Media does). */
-    fun watch(session: String, grant: Grant, source: String, request: Request)
+    /** Shows and plays [grant] from [source] into [output]: connects to it (on a Mac, OpenGarden Media does). */
+    fun watch(session: String, grant: Grant, source: String, request: Request, output: Output)
+
+    /** As [Live.preview], for a session this host watches into [Output.PREVIEW]. */
+    fun preview(session: String, frames: (ByteArray) -> Unit): Closeable = Closeable {}
+
+    /** Another feature's sender for kinds this host can't send itself ([Sender]). */
+    fun addSender(sender: Sender) {}
+
+    /**
+     * Sends [message] on [session]'s control track, for [Live.control]. Control messages the
+     * other end sends that the host doesn't handle itself go up through [LiveService.controlled].
+     */
+    fun control(session: String, message: JsonObject) {}
 
     /**
      * Ends a session this device sends or watches: the other end said stop, the link went, or
