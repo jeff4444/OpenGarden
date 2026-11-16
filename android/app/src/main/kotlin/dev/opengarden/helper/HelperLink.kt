@@ -322,6 +322,49 @@ class HelperLink(context: Context) {
         runCatching { to.channel.send(CH_JSON, JSONObject().put("t", "mic.off").bytes()) }
     }
 
+    // ---- Live sessions through the helper (docs/PROTOCOL.md, "Live sessions through the helper"):
+    // the helper captures, encodes and puts input in; the app relays each session, by its slot, to
+    // the session's own connection (dev.opengarden.app.live.PhoneLive).
+
+    private val _liveOffer = MutableStateFlow<JSONObject?>(null)
+
+    /**
+     * What the helper last said it can do for live sessions (`live.offer`: displays, encodes,
+     * separate, control, cameras). Null while there is no helper, and for one too old to say.
+     */
+    val liveOffer: StateFlow<JSONObject?> = _liveOffer.asStateFlow()
+
+    /**
+     * A `live.*` message from the helper (live.started, live.format, live.audio, live.ended).
+     * Called on the thread that reads the helper, in order with [onLiveFrame], so a picture's
+     * format always comes before its frames; the receiver must only hand it on, never wait.
+     */
+    @Volatile var onLive: (JSONObject) -> Unit = {}
+
+    /**
+     * A frame from the helper: [channel] 5 (video) or 6 (sound), its slot, flags and pts, and the
+     * payload, which is [body] from [offset] on. Called on the reading thread, like [onLive].
+     */
+    @Volatile var onLiveFrame: (channel: Int, slot: Int, flags: Int, pts: Long, body: ByteArray, offset: Int) -> Unit = { _, _, _, _, _, _ -> }
+
+    /** The helper's connection ended: every live session through it has stopped. */
+    @Volatile var onLiveLost: () -> Unit = {}
+
+    /** Sends a `live.*` message to the helper. False if there is no helper to send it to. */
+    fun liveSend(message: JSONObject): Boolean {
+        val to = lock.withLock { session } ?: return false
+        return runCatching { to.channel.send(CH_JSON, message.bytes()) }.isSuccess
+    }
+
+    /** One input message (a JSON object, UTF-8) for the session in [slot], on channel 7. */
+    fun liveInput(slot: Int, json: ByteArray, offset: Int = 0, length: Int = json.size - offset): Boolean {
+        val to = lock.withLock { session } ?: return false
+        val body = ByteArray(1 + length)
+        body[0] = slot.toByte()
+        System.arraycopy(json, offset, body, 1, length)
+        return runCatching { to.channel.send(CH_LIVE_INPUT, body) }.isSuccess
+    }
+
     /** Begins the one-time setup: a notification that takes the six-digit pairing code. Call it with the app in front. */
     fun startPairing() {
         start()
@@ -498,6 +541,9 @@ class HelperLink(context: Context) {
             running = true
             // Before anything else: until it is told, the helper reads nothing that is copied.
             channel.send(CH_JSON, JSONObject().put("t", "share").put("on", sharing).bytes())
+            // What it can do for live sessions; a helper from before them says nothing, and the
+            // phone then offers no screen.
+            channel.send(CH_JSON, JSONObject().put("t", "live.offer").bytes())
             // Waited for, so nothing more is read from the helper until the app knows it is there.
             runCatching { events.submit { runCatching { onRunning(true) } }.get() }
             val awake = hello.optBoolean("awake", true)
@@ -526,6 +572,8 @@ class HelperLink(context: Context) {
                     headHost = -1
                     events.execute { runCatching { onHeadLost() } }
                 }
+                _liveOffer.value = null
+                runCatching { onLiveLost() }
                 events.execute { runCatching { onRunning(false) } }
                 Log.i(TAG, "the helper's connection ended")
             }
@@ -594,6 +642,14 @@ class HelperLink(context: Context) {
         try {
             while (true) {
                 val frame = from.channel.receive()
+                if (frame.channel == CH_LIVE_VIDEO || frame.channel == CH_LIVE_SOUND) {
+                    // slot (1) | flags (1) | pts (8, big endian) | payload
+                    val body = frame.body
+                    if (body.size < 10) continue
+                    val pts = java.nio.ByteBuffer.wrap(body, 2, 8).long
+                    runCatching { onLiveFrame(frame.channel, body[0].toInt() and 0xff, body[1].toInt() and 0xff, pts, body, 10) }
+                    continue
+                }
                 if (frame.channel == CH_DATA) {
                     val coming = incoming ?: continue
                     if (!coming.append(frame.body)) {
@@ -643,6 +699,8 @@ class HelperLink(context: Context) {
                         micWanted = message.optBoolean("on", false)
                         events.execute { runCatching { onMicChanged() } }
                     }
+                    "live.offer" -> _liveOffer.value = message
+                    else -> if (message.optString("t").startsWith("live.")) runCatching { onLive(message) }
                 }
             }
         } finally {
@@ -687,6 +745,9 @@ class HelperLink(context: Context) {
         private const val CH_DATA = 2
         private const val CH_HEAD = 3
         private const val CH_MIC = 4
+        private const val CH_LIVE_VIDEO = 5
+        private const val CH_LIVE_SOUND = 6
+        private const val CH_LIVE_INPUT = 7
         private const val CHUNK = 256 * 1024
         private const val CONNECT_MS = 500
         private const val HANDSHAKE_MS = 3000
