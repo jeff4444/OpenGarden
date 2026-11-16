@@ -25,6 +25,7 @@ import kotlinx.serialization.json.Json
 import org.json.JSONObject
 import java.io.Closeable
 import java.io.IOException
+import kotlin.concurrent.thread
 
 /**
  * One live session's connection as the phone's code uses it: the session's [LiveChannel], or a
@@ -44,6 +45,18 @@ interface LiveLine : Closeable {
 
     /** Bytes written but not yet sent, as far as can be told. */
     val queued: Int
+}
+
+/**
+ * Ends a watched session's connection from this side: `stop` first, so the source reads it as
+ * ended and not as a lost connection, then closes. Off the calling thread, which may be the main
+ * one; a connection already gone just closes.
+ */
+internal fun LiveLine.stopAndClose() {
+    thread(name = "live-stop", isDaemon = true) {
+        runCatching { sendJson(Tracks.CONTROL, LiveJson.message("stop").toString()) }
+        close()
+    }
 }
 
 /** The real thing. */

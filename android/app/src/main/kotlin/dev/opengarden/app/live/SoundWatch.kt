@@ -40,7 +40,7 @@ class SoundWatch(val watch: Watch, private val ended: (String?) -> Unit, private
             try {
                 val connected = watch.connect()
                 line = connected
-                if (over.get()) connected.close()
+                if (over.get()) connected.stopAndClose()
                 while (!over.get()) {
                     val frame = connected.receive()
                     when (frame.track) {
@@ -78,7 +78,7 @@ class SoundWatch(val watch: Watch, private val ended: (String?) -> Unit, private
     fun stop() {
         if (!over.compareAndSet(false, true)) return
         player.stop()
-        line?.close()
+        line?.stopAndClose()
     }
 
     private companion object {
