@@ -78,22 +78,17 @@ cat > "$app/Contents/Info.plist" <<PLIST
 PLIST
 
 # The app's own program starts the runtime inside itself (see mac/launcher/launcher.c).
-xcrun clang -O2 -arch arm64 -mmacosx-version-min=13.0 -Wall -Werror mac/launcher/launcher.c -o "$app/Contents/MacOS/OpenGarden"
+xcrun clang -O2 -arch arm64 -mmacosx-version-min=13.0 -Wall -Werror -fobjc-arc mac/launcher/launcher.c mac/launcher/extension.m \
+    -framework Foundation -framework SystemExtensions -o "$app/Contents/MacOS/OpenGarden"
 
-# Signed with a Developer ID certificate from this Mac's keychain when it has one, so macOS keeps
-# what the app was allowed (Photos, Contacts, Full Disk Access) from one build to the next: it
-# ties those to the signature, and an ad hoc signature is new with every build. Without one, ad
-# hoc. OPENGARDEN_SIGN_IDENTITY names another certificate, or "-" for ad hoc.
-identity="${OPENGARDEN_SIGN_IDENTITY:-$(security find-identity -v -p codesigning 2>/dev/null | sed -n 's/.*"\(Developer ID Application: [^"]*\)".*/\1/p' | head -1)}"
-# Inside out: OpenGarden Media first, as an app of its own, then OpenGarden around it.
-if [ -n "$identity" ] && [ "$identity" != "-" ]; then
-    codesign --force --timestamp=none --sign "$identity" "$media" || { echo "Couldn't sign OpenGarden Media with \"$identity\"." >&2; exit 1; }
-    codesign --force --deep --timestamp=none --sign "$identity" "$app" || { echo "Couldn't sign with \"$identity\"." >&2; exit 1; }
-    echo "Signed with $identity"
-else
-    codesign --force --sign - "$media" 2>/dev/null
-    codesign --force --deep --sign - "$app" 2>/dev/null || echo "Not signed; it still runs on this Mac." >&2
-fi
+# OpenGarden Camera, the camera extension (mac/camera): mac/sign.sh keeps it only when it can be turned on.
+sh mac/camera/build.sh >/dev/null
+mkdir -p "$app/Contents/Library/SystemExtensions"
+cp -R mac/build/camera/dev.opengarden.mac.camera.systemextension "$app/Contents/Library/SystemExtensions/"
+
+# Signed by mac/sign.sh: Developer ID and the hardened runtime when the keychain has the
+# certificate (macOS then keeps what the app was allowed across builds), else ad hoc.
+sh mac/sign.sh "$app"
 
 rm -rf mac/build/OpenGarden.app
 ditto "$app" mac/build/OpenGarden.app

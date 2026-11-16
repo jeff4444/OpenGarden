@@ -1,0 +1,287 @@
+/*
+    OpenGarden: one garden for your Android phones, Macs and earbuds.
+    Copyright (C) 2026 OpenGarden contributors
+
+    This program is free software: you can redistribute it and/or modify
+    it under the terms of the GNU General Public License as published by
+    the Free Software Foundation, either version 3 of the License, or
+    any later version.
+
+    This program is distributed in the hope that it will be useful,
+    but WITHOUT ANY WARRANTY; without even the implied warranty of
+    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+    GNU General Public License for more details.
+
+    You should have received a copy of the GNU General Public License
+    along with this program.  If not, see <https://www.gnu.org/licenses/>.
+*/
+
+// OpenGarden Camera: a camera macOS lists beside the built-in one, for FaceTime, Zoom, Meet, OBS
+// and the rest. What it shows comes from OpenGarden: the app (OpenGarden Media) puts each picture
+// from another device's camera into this camera's sink stream, and the camera passes it on to
+// whichever apps are reading it. With nothing coming in, it shows a still card that says how to
+// start, so an app never sees a frozen picture.
+//
+// It is a Core Media I/O camera extension: a system extension inside OpenGarden.app, sandboxed,
+// started by macOS when an app first opens the camera.
+
+import CoreMediaIO
+import CoreMedia
+import CoreVideo
+import Foundation
+import IOKit.audio
+import os.log
+
+let log = Logger(subsystem: "dev.opengarden.mac.camera", category: "camera")
+
+/// The sizes apps can choose, all at 30 pictures a second. OpenGarden asks the phone for exactly
+/// the one chosen, cropped to fill, so no picture is ever letterboxed.
+let sizes: [(width: Int32, height: Int32)] = [(1280, 720), (1920, 1080)]
+let fps: Int32 = 30
+
+final class ProviderSource: NSObject, CMIOExtensionProviderSource {
+    private(set) var provider: CMIOExtensionProvider!
+    private var deviceSource: DeviceSource!
+
+    init(clientQueue: DispatchQueue?) {
+        super.init()
+        provider = CMIOExtensionProvider(source: self, clientQueue: clientQueue)
+        deviceSource = DeviceSource(localizedName: "OpenGarden Camera")
+        do {
+            try provider.addDevice(deviceSource.device)
+        } catch {
+            log.error("couldn't add the camera: \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
+    func connect(to client: CMIOExtensionClient) throws {}
+
+    func disconnect(from client: CMIOExtensionClient) {}
+
+    var availableProperties: Set<CMIOExtensionProperty> { [.providerManufacturer] }
+
+    func providerProperties(forProperties properties: Set<CMIOExtensionProperty>) throws -> CMIOExtensionProviderProperties {
+        let found = CMIOExtensionProviderProperties(dictionary: [:])
+        if properties.contains(.providerManufacturer) { found.manufacturer = "OpenGarden" }
+        return found
+    }
+
+    func setProviderProperties(_ providerProperties: CMIOExtensionProviderProperties) throws {}
+}
+
+/// The camera: a source stream apps read, and a sink stream OpenGarden writes.
+final class DeviceSource: NSObject, CMIOExtensionDeviceSource {
+    private(set) var device: CMIOExtensionDevice!
+    private(set) var source: StreamSource!
+    private(set) var sink: SinkSource!
+
+    private let queue = DispatchQueue(label: "dev.opengarden.mac.camera.frames", qos: .userInteractive)
+    private var timer: DispatchSourceTimer?
+    private var pools: [Int: CVPixelBufferPool] = [:]
+    private var descriptions: [Int: CMFormatDescription] = [:]
+    /// How many apps are reading.
+    private var readers = 0
+    /// When the last picture came in from OpenGarden; the card shows when none has for a moment.
+    private var lastFed: UInt64 = 0
+    private var card: [Int: CVPixelBuffer] = [:]
+
+    init(localizedName: String) {
+        super.init()
+        // The same id on every start, so an app that chose this camera finds it again.
+        let id = UUID(uuidString: "6F70656E-4761-7264-656E-43616D657261")!
+        device = CMIOExtensionDevice(localizedName: localizedName, deviceID: id, legacyDeviceID: nil, source: self)
+
+        var formats: [CMIOExtensionStreamFormat] = []
+        for (index, size) in sizes.enumerated() {
+            var description: CMFormatDescription?
+            CMVideoFormatDescriptionCreate(allocator: kCFAllocatorDefault, codecType: kCVPixelFormatType_32BGRA, width: size.width, height: size.height, extensions: nil, formatDescriptionOut: &description)
+            guard let description else { continue }
+            descriptions[index] = description
+            let attributes: NSDictionary = [
+                kCVPixelBufferWidthKey: size.width,
+                kCVPixelBufferHeightKey: size.height,
+                kCVPixelBufferPixelFormatTypeKey: kCVPixelFormatType_32BGRA,
+                kCVPixelBufferIOSurfacePropertiesKey: [:] as NSDictionary,
+            ]
+            var pool: CVPixelBufferPool?
+            CVPixelBufferPoolCreate(kCFAllocatorDefault, nil, attributes, &pool)
+            pools[index] = pool
+            let duration = CMTime(value: 1, timescale: fps)
+            formats.append(CMIOExtensionStreamFormat(formatDescription: description, maxFrameDuration: duration, minFrameDuration: duration, validFrameDurations: nil))
+        }
+        source = StreamSource(localizedName: "OpenGarden Camera", streamID: UUID(uuidString: "6F70656E-4761-7264-656E-536F75726365")!, formats: formats, device: device)
+        sink = SinkSource(localizedName: "OpenGarden Camera Input", streamID: UUID(uuidString: "6F70656E-4761-7264-656E-53696E6B0000")!, formats: formats, device: device)
+        do {
+            try device.addStream(source.stream)
+            try device.addStream(sink.stream)
+        } catch {
+            log.error("couldn't add the streams: \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
+    var availableProperties: Set<CMIOExtensionProperty> { [.deviceTransportType, .deviceModel] }
+
+    func deviceProperties(forProperties properties: Set<CMIOExtensionProperty>) throws -> CMIOExtensionDeviceProperties {
+        let found = CMIOExtensionDeviceProperties(dictionary: [:])
+        if properties.contains(.deviceTransportType) { found.transportType = kIOAudioDeviceTransportTypeVirtual }
+        if properties.contains(.deviceModel) { found.model = "OpenGarden Camera" }
+        return found
+    }
+
+    func setDeviceProperties(_ deviceProperties: CMIOExtensionDeviceProperties) throws {}
+
+    // MARK: Apps reading
+
+    func startReading() {
+        queue.async { [self] in
+            readers += 1
+            guard timer == nil else { return }
+            let tick = DispatchSource.makeTimerSource(flags: .strict, queue: queue)
+            tick.schedule(deadline: .now(), repeating: 1.0 / Double(fps), leeway: .milliseconds(2))
+            tick.setEventHandler { [weak self] in self?.showCardIfQuiet() }
+            tick.resume()
+            timer = tick
+        }
+    }
+
+    func stopReading() {
+        queue.async { [self] in
+            readers = max(0, readers - 1)
+            if readers == 0 {
+                timer?.cancel()
+                timer = nil
+            }
+        }
+    }
+
+    /// A picture from OpenGarden: passed straight on to the apps reading.
+    func fed(_ buffer: CMSampleBuffer) {
+        queue.async { [self] in
+            lastFed = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
+            guard readers > 0 else { return }
+            let now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
+            source.stream.send(buffer, discontinuity: [], hostTimeInNanoseconds: now)
+        }
+    }
+
+    /// With no picture from OpenGarden for half a second, the still card, so apps see something.
+    private func showCardIfQuiet() {
+        let now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
+        guard now - lastFed > 500_000_000 else { return }
+        let index = source.activeFormatIndex
+        guard let picture = card[index] ?? makeCard(index), let description = descriptions[index] else { return }
+        card[index] = picture
+        var timing = CMSampleTimingInfo(duration: CMTime(value: 1, timescale: fps), presentationTimeStamp: CMClockGetTime(CMClockGetHostTimeClock()), decodeTimeStamp: .invalid)
+        var sample: CMSampleBuffer?
+        let made = CMSampleBufferCreateForImageBuffer(allocator: kCFAllocatorDefault, imageBuffer: picture, dataReady: true, makeDataReadyCallback: nil, refcon: nil, formatDescription: description, sampleTiming: &timing, sampleBufferOut: &sample)
+        guard made == noErr, let sample else { return }
+        source.stream.send(sample, discontinuity: [], hostTimeInNanoseconds: now)
+    }
+
+    private func makeCard(_ index: Int) -> CVPixelBuffer? {
+        guard let pool = pools[index] else { return nil }
+        var buffer: CVPixelBuffer?
+        CVPixelBufferPoolCreatePixelBuffer(kCFAllocatorDefault, pool, &buffer)
+        guard let buffer else { return nil }
+        Card.draw(into: buffer)
+        return buffer
+    }
+}
+
+/// What apps read.
+final class StreamSource: NSObject, CMIOExtensionStreamSource {
+    private(set) var stream: CMIOExtensionStream!
+    let device: CMIOExtensionDevice
+    let formats: [CMIOExtensionStreamFormat]
+    var activeFormatIndex: Int = 0
+
+    init(localizedName: String, streamID: UUID, formats: [CMIOExtensionStreamFormat], device: CMIOExtensionDevice) {
+        self.device = device
+        self.formats = formats
+        super.init()
+        stream = CMIOExtensionStream(localizedName: localizedName, streamID: streamID, direction: .source, clockType: .hostTime, source: self)
+    }
+
+    var availableProperties: Set<CMIOExtensionProperty> { [.streamActiveFormatIndex, .streamFrameDuration] }
+
+    func streamProperties(forProperties properties: Set<CMIOExtensionProperty>) throws -> CMIOExtensionStreamProperties {
+        let found = CMIOExtensionStreamProperties(dictionary: [:])
+        if properties.contains(.streamActiveFormatIndex) { found.activeFormatIndex = activeFormatIndex }
+        if properties.contains(.streamFrameDuration) { found.frameDuration = CMTime(value: 1, timescale: fps) }
+        return found
+    }
+
+    func setStreamProperties(_ streamProperties: CMIOExtensionStreamProperties) throws {
+        if let index = streamProperties.activeFormatIndex, index >= 0, index < formats.count { activeFormatIndex = index }
+    }
+
+    func authorizedToStartStream(for client: CMIOExtensionClient) -> Bool { true }
+
+    func startStream() throws { (device.source as? DeviceSource)?.startReading() }
+
+    func stopStream() throws { (device.source as? DeviceSource)?.stopReading() }
+}
+
+/// What OpenGarden writes: each picture it is sent goes on to the apps reading.
+final class SinkSource: NSObject, CMIOExtensionStreamSource {
+    private(set) var stream: CMIOExtensionStream!
+    let device: CMIOExtensionDevice
+    let formats: [CMIOExtensionStreamFormat]
+    var activeFormatIndex: Int = 0
+    private var client: CMIOExtensionClient?
+
+    init(localizedName: String, streamID: UUID, formats: [CMIOExtensionStreamFormat], device: CMIOExtensionDevice) {
+        self.device = device
+        self.formats = formats
+        super.init()
+        stream = CMIOExtensionStream(localizedName: localizedName, streamID: streamID, direction: .sink, clockType: .hostTime, source: self)
+    }
+
+    var availableProperties: Set<CMIOExtensionProperty> {
+        [.streamActiveFormatIndex, .streamFrameDuration, .streamSinkBufferQueueSize, .streamSinkBuffersRequiredForStartup, .streamSinkBufferUnderrunCount, .streamSinkEndOfData]
+    }
+
+    func streamProperties(forProperties properties: Set<CMIOExtensionProperty>) throws -> CMIOExtensionStreamProperties {
+        let found = CMIOExtensionStreamProperties(dictionary: [:])
+        if properties.contains(.streamActiveFormatIndex) { found.activeFormatIndex = activeFormatIndex }
+        if properties.contains(.streamFrameDuration) { found.frameDuration = CMTime(value: 1, timescale: fps) }
+        if properties.contains(.streamSinkBufferQueueSize) { found.sinkBufferQueueSize = 1 }
+        if properties.contains(.streamSinkBuffersRequiredForStartup) { found.sinkBuffersRequiredForStartup = 1 }
+        return found
+    }
+
+    func setStreamProperties(_ streamProperties: CMIOExtensionStreamProperties) throws {
+        if let index = streamProperties.activeFormatIndex, index >= 0, index < formats.count { activeFormatIndex = index }
+    }
+
+    func authorizedToStartStream(for client: CMIOExtensionClient) -> Bool {
+        self.client = client
+        return true
+    }
+
+    func startStream() throws {
+        guard let client else { return }
+        take(from: client)
+    }
+
+    func stopStream() throws {
+        client = nil
+    }
+
+    /// Takes OpenGarden's pictures one at a time, for as long as it writes.
+    private func take(from client: CMIOExtensionClient) {
+        stream.consumeSampleBuffer(from: client) { [weak self] buffer, sequence, _, _, error in
+            guard let self, self.client === client else { return }
+            if let buffer {
+                (self.device.source as? DeviceSource)?.fed(buffer)
+                let output = CMIOExtensionScheduledOutput(sequenceNumber: sequence, hostTimeInNanoseconds: clock_gettime_nsec_np(CLOCK_UPTIME_RAW))
+                self.stream.notifyScheduledOutputChanged(output)
+                self.take(from: client)
+            } else {
+                if let error { log.debug("sink: \(error.localizedDescription, privacy: .public)") }
+                // Nothing yet: look again shortly, rather than asking in a tight loop.
+                DispatchQueue.global(qos: .userInteractive).asyncAfter(deadline: .now() + .milliseconds(10)) { self.take(from: client) }
+            }
+        }
+    }
+}
