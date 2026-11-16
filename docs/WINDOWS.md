@@ -143,6 +143,17 @@ Media (`WSADuplicateSocket`): Windows Firewall takes the phone's connection as O
 was allowed when it first ran, and asks nothing for Media. `opengarden-media.exe --self-test
 docs/live-vectors.json` checks the session's connection against the protocol's vectors.
 
+**A phone's screen on the PC.** Media also watches: a phone's screen or one of its apps in a window
+of its own, from the phone's *Show on* or the PC's screens. Windows' own decoder takes the picture
+on the graphics card (H.264 on every PC; H.265 only where Windows' HEVC Video Extensions are
+installed, so the PC offers only what it really decodes), and the video processor draws it into
+the window straight from NV12, the bar over it in Direct2D. A click is a tap, a drag a swipe, the
+right button Back, the middle one Home; the wheel scrolls; what a key types goes as text (so the
+PC's keyboard layout and input methods decide it), Enter, the arrows and shortcuts as keys. The
+sound plays 50 ms behind, on the PC unless *Sound here* is off (an app's too: a Mac plays an app's
+200 ms behind, smoother, and holds its picture back to match, which a PC doesn't yet). `opengarden-media.exe --test-decode 3` encodes the screen and decodes it
+again, and says which codecs this PC decodes.
+
 **Where it keeps things.** `%LOCALAPPDATA%\OpenGarden`, which Windows never copies to another PC
 (the garden's key is in there, and a copy would be a second this-PC). Thumbnails the shell makes
 pass through `shell-thumbnails` in it for a moment, and are deleted as soon as they are read.

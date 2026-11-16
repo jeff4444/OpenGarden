@@ -65,8 +65,9 @@ void WatchSession::start() {
         mirror = std::make_unique<Mirror>(gpu, look, events);
     }
     if (!setup.audio.empty()) {
-        // An app's sound plays further behind, smooth, with its picture held back to match.
-        player = std::make_unique<Player>(setup.kind == L"app" ? 200 : 50);
+        // 50 ms behind, an app's sound too: a Mac plays an app's 200 ms behind and holds its
+        // picture back to match, which this window doesn't yet, so it would lag the picture.
+        player = std::make_unique<Player>(50);
         player->mute(!setup.divert);
     }
     auto self = shared_from_this();

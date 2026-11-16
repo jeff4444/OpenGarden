@@ -19,7 +19,7 @@ namespace live {
 
 class Player {
 public:
-    /** [targetMs]: how far behind it plays (50 for a screen; 200 for an app, whose picture is held back to match). */
+    /** [targetMs]: how far behind it plays (50 for a screen). */
     explicit Player(int targetMs);
     ~Player();
 
