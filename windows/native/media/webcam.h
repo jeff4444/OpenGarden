@@ -29,6 +29,7 @@ public:
     /** Makes it, where the camera is installed; [why] says why not otherwise. */
     bool start(std::wstring& why);
     void stop();
+    bool on() const;
 
 private:
     winrt::com_ptr<IMFVirtualCamera> camera;
@@ -67,5 +68,11 @@ private:
     ULONGLONG triedAt = 0;
     winrt::com_ptr<ID3D11Texture2D> staging;
 };
+
+/** The one meeting place this Media has with the camera. */
+CameraMeeting& cameraMeeting();
+
+/** The one virtual camera this Media makes. */
+VirtualCamera& virtualCamera();
 
 } // namespace live

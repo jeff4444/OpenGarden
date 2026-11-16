@@ -31,6 +31,7 @@ dependencies {
     // The window's title bar and the login item: two small calls into Windows from the app itself.
     implementation(libs.jna)
     implementation(libs.jna.platform)
+    testImplementation(kotlin("test"))
 }
 
 // The native layer (C++), built with Visual Studio's compiler (see native/build.cmd).

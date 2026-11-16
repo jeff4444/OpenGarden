@@ -2,6 +2,7 @@
 
 #include "watch.h"
 #include "sound.h"
+#include "webcam.h"
 
 #include <thread>
 
@@ -39,12 +40,29 @@ WatchSession::~WatchSession() {
 void WatchSession::start() {
     all[setup.id] = shared_from_this();
     startedAt = nowMicroseconds();
-    bool picture = setup.output == L"window" && !setup.video.empty();
-    bridge::log(L"watch " + shortId() + L": " + setup.kind + L" in a " + (picture ? L"window" : L"no window") + L", video " +
+    bool window = setup.output == L"window" && !setup.video.empty();
+    bool picture = !setup.video.empty() && (window || setup.output == L"webcam" || setup.output == L"preview");
+    bridge::log(L"watch " + shortId() + L": " + setup.kind + L" to " + (picture ? setup.output : std::wstring(L"no picture")) + L", video " +
                 (setup.video.empty() ? L"none" : setup.video) + L", sound " + (setup.audio.empty() ? L"none" : setup.audio) +
                 (setup.control ? L", with control" : L""));
-    if (picture) {
-        gpu = Gpu::make();
+    if (picture) gpu = Gpu::make();
+    if (picture && setup.output != L"window") {
+        // OpenGarden's own screens get small pictures: the Camera tab's view a dozen and more a
+        // second; the tray panel's thumbnail of the webcam a few (as a Mac sends 1 in 8).
+        std::weak_ptr<WatchSession> weak = shared_from_this();
+        auto id = setup.id;
+        previewer = std::make_unique<Previewer>(gpu, setup.output == L"webcam" ? 250 : 66, [weak, id](std::string const& jpeg) {
+            bridge::post([weak, id, jpeg] {
+                auto self = weak.lock();
+                if (!self || self->ended) return;
+                bridge::JsonObject said;
+                bridge::putText(said, L"session", id);
+                bridge::putText(said, L"jpeg", bridge::wide(jpeg));
+                bridge::say(L"preview", said);
+            });
+        });
+    }
+    if (window) {
         std::weak_ptr<WatchSession> weak = shared_from_this();
         Mirror::Setup look{setup.title, setup.kind, setup.control, !setup.audio.empty(), setup.divert, setup.separate, setup.via, setup.hidden};
         Mirror::Events events;
@@ -83,6 +101,9 @@ void WatchSession::start() {
 
 void WatchSession::run() {
     winrt::init_apartment(winrt::apartment_type::multi_threaded);
+    // A webcam feeds a call that may go on with nobody touching the PC: it stays awake for it
+    // (the screen may still sleep).
+    if (setup.output == L"webcam") SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED);
     std::shared_ptr<Channel> connected;
     try {
         auto made = Channel::connect(setup.hosts, setup.port, setup.session, setup.key, 5000);
@@ -127,6 +148,7 @@ void WatchSession::run() {
         bridge::post([self] { self->finish(L"The connection to " + self->setup.title + L" was lost", true, false); });
     }
     decoder.reset();
+    SetThreadExecutionState(ES_CONTINUOUS);
 }
 
 void WatchSession::heard(bridge::JsonObject const& message) {
@@ -165,6 +187,7 @@ void WatchSession::heard(bridge::JsonObject const& message) {
             waitingForKey = true;
         }
         if (mirror) mirror->format(w, h, static_cast<int>(bridge::number(message, L"rotation")), bridge::flag(message, L"mirrored"));
+        if (previewer) previewer->format(static_cast<int>(bridge::number(message, L"rotation")), bridge::flag(message, L"mirrored"));
         bridge::log(L"watch " + shortId() + L": format " + std::to_wstring(w) + L"x" + std::to_wstring(h) + L" " + codec);
     }
     // The format, and what this end doesn't handle itself (camera.state, say), go to the app too.
@@ -179,7 +202,7 @@ void WatchSession::heard(bridge::JsonObject const& message) {
 }
 
 void WatchSession::video(Frame const& frame) {
-    if (!mirror || codec.empty()) return;
+    if (!gpu || codec.empty()) return;
     bool h265 = codec == L"h265";
     // The codec's setup (SPS and PPS; VPS too for H.265), kept for the key frames after it.
     if (frame.flags & 2) {
@@ -215,7 +238,11 @@ void WatchSession::video(Frame const& frame) {
             bridge::log(L"watch " + shortId() + L": first picture, " + std::to_wstring(picture.width) + L"x" + std::to_wstring(picture.height) + L", " +
                         std::to_wstring((firstPictureAt - startedAt) / 1000) + L" ms after asking");
         }
-        mirror->show(picture);
+        if (mirror) mirror->show(picture);
+        // The webcam's picture: upright, unmirrored and at the size asked for already, as the phone
+        // sends a webcam's, so it goes to the camera as it is.
+        if (setup.output == L"webcam") cameraMeeting().put(*gpu, picture.texture, picture.subresource, picture.width, picture.height);
+        if (previewer) previewer->offer(picture);
     });
     if (!taken) {
         // A picture the decoder couldn't take: everything after it waits for the next key frame.

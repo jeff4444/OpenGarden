@@ -44,6 +44,18 @@ HRESULT callExport(std::filesystem::path const& dll, char const* name) {
 
 } // namespace
 
+CameraMeeting& cameraMeeting() {
+    static CameraMeeting meeting;
+    return meeting;
+}
+
+VirtualCamera& virtualCamera() {
+    static VirtualCamera camera;
+    return camera;
+}
+
+bool VirtualCamera::on() const { return camera != nullptr; }
+
 bool cameraInstalled() {
     std::wstring dll = registeredDll();
     return !dll.empty() && GetFileAttributesW(dll.c_str()) != INVALID_FILE_ATTRIBUTES;
