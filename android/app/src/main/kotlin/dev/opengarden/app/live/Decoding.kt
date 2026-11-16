@@ -63,7 +63,7 @@ class VideoDecoder(
     private var codec: MediaCodec? = null
     private var name: String? = null
     private val failed = mutableSetOf<String>()
-    private val broken = mutableSetOf<String>()
+
     private var surface: Surface? = null
     private var setup: Setup? = null
     private var config: ByteArray? = null
@@ -345,6 +345,9 @@ class VideoDecoder(
         private const val MAX_FAILURES = 5
 
         private const val KEY_ASK_MS = 500L
+
+        /** Decoders that failed twice in this run of the app: not tried again until it restarts. */
+        private val broken = java.util.Collections.synchronizedSet(mutableSetOf<String>())
     }
 }
 
