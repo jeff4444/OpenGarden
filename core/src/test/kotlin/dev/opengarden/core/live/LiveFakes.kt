@@ -40,6 +40,7 @@ class FakeHost(@Volatile var now: Offer) : LiveHost {
     val watching = ConcurrentHashMap<String, LiveChannel>()
     val grants = ConcurrentHashMap<String, Grant>()
     val outputs = ConcurrentHashMap<String, Output>()
+    val controls = CopyOnWriteArrayList<Pair<String, kotlinx.serialization.json.JsonObject>>()
     val requests = ConcurrentHashMap<String, Request>()
     val heard = ConcurrentHashMap<String, CopyOnWriteArrayList<LiveChannel.Frame>>()
     val ends = CopyOnWriteArrayList<Pair<String, String?>>()
@@ -110,6 +111,10 @@ class FakeHost(@Volatile var now: Offer) : LiveHost {
         watching.remove(session)?.close()
     }
 
+    override fun control(session: String, message: kotlinx.serialization.json.JsonObject) {
+        controls += session to message
+    }
+
     override fun open(url: String, at: Double?, from: String) {
         opened += Triple(url, at, from)
     }
@@ -142,6 +147,11 @@ class Heard : LiveListener {
     val sessions = CopyOnWriteArrayList<List<Session>>()
     val ended = CopyOnWriteArrayList<Pair<String, String?>>()
     val opened = CopyOnWriteArrayList<Pair<String, String>>()
+    val controls = CopyOnWriteArrayList<Pair<String, kotlinx.serialization.json.JsonObject>>()
+
+    override fun control(session: String, message: kotlinx.serialization.json.JsonObject) {
+        controls += session to message
+    }
 
     override fun offerChanged(device: String, offer: Offer?) {
         offers += device to offer
