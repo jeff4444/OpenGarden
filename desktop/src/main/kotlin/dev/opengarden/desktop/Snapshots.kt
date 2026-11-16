@@ -337,7 +337,15 @@ object Samples {
     private val panelGarden = pagesGarden.copy(devices = pagesGarden.devices.filter { it.id != PC }, linked = setOf(PRO, SIX))
 
     /** The menu bar panel with [live] behind it, worked out as the app does. [said] stands for a press that said why. */
-    private fun livePanel(name: String, live: FakeLive, dark: Boolean = false, full: Boolean = false, said: Map<String, String> = emptyMap()) = Sample(name, 380, 660, dark) {
+    private fun livePanel(
+        name: String,
+        live: FakeLive,
+        dark: Boolean = false,
+        full: Boolean = false,
+        said: Map<String, String> = emptyMap(),
+        // The phones this Mac can be shown on: the 6a alone, as most gardens have one such phone.
+        phones: List<MenuPhone> = panelGarden.devices.filter { it.id == SIX }.map { MenuPhone(it.id, it.name) },
+    ) = Sample(name, 380, 660, dark) {
         CompositionLocalProvider(LocalLive provides live) {
             val quick = MenuGarden.quick(pages(away = emptySet()), panelGarden, null, {}, live = live, here = LocalDesktop.current.self, said = said)
             MenuPanel(
@@ -346,6 +354,7 @@ object Samples {
                 DesktopClipboardView(true, "Shared with Pixel 10 Pro", "An image, 2 minutes ago, from this Mac").takeIf { full },
                 {}, {}, {}, {},
                 quick,
+                showOn = phones,
                 onShowHere = {},
             )
         }
@@ -355,7 +364,8 @@ object Samples {
     private fun liveScreens(): List<Sample> = listOf(
         // The panel as drawn: a screen button on each phone, Play here and With the picture, this Mac on a phone.
         livePanel("mac-menu-screens", live(Role.MACBOOK)),
-        livePanel("mac-menu-screens-dark", live(Role.MACBOOK), dark = true, full = true),
+        // Two phones that can show this Mac: each has its own Choose.
+        livePanel("mac-menu-screens-dark", live(Role.MACBOOK), dark = true, full = true, phones = panelGarden.devices.filter { it.id == PRO || it.id == SIX }.sortedBy { it.name.lowercase() }.map { MenuPhone(it.id, it.name) }),
         // Pixel 10 Pro's screen showing here; the 6a not set up yet, pressed to say why.
         livePanel(
             "mac-menu-session",

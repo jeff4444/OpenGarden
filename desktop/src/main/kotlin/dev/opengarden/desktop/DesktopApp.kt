@@ -146,13 +146,14 @@ fun desktopApp(host: Host, args: Array<String>) {
             }
         }
         val webcam = remember(live) { host.webcam(live) }
-        // "Show this Mac on a phone" in the panel: the platform's picker, then the session, to the
-        // first linked phone that can show a computer's screen. Hidden where there's none.
+        // "Show this Mac on a phone" in the panel: each linked phone that can show a computer's
+        // screen, by name, for the person to choose; then the platform's picker and the session.
+        // Hidden where there's none.
         val showOn = remember(live) { host.showHere() }
-        val showTo = state.devices
+        val showPhones = state.devices
             .filter { it.kind == DeviceKind.PHONE && it.id in state.linked && live.offer(it.id)?.shows?.contains(dev.opengarden.core.live.Kind.COMPUTER) == true }
-            .minByOrNull { it.name.lowercase() }
-        val showHere: (() -> Unit)? = if (showOn != null && showTo != null) ({ showOn(showTo.id) }) else null
+            .sortedBy { it.name.lowercase() }
+            .map { MenuPhone(it.id, it.name) }
         LaunchedEffect(state.selfId) {
             if (state.selfId.isEmpty() || ownImage == null) return@LaunchedEffect
             val png = java.io.ByteArrayOutputStream().also { javax.imageio.ImageIO.write(ownImage, "png", it) }.toByteArray()
@@ -325,10 +326,11 @@ fun desktopApp(host: Host, args: Array<String>) {
                         },
                         onQuit = quit,
                         quick = quick,
-                        onShowHere = showHere?.let { show ->
-                            {
+                        showOn = showPhones,
+                        onShowHere = showOn?.let { show ->
+                            { phone ->
                                 panelAt = null
-                                show()
+                                show(phone)
                             }
                         },
                     )
