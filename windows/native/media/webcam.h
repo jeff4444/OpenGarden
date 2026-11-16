@@ -9,6 +9,7 @@
 
 #include <mfvirtualcamera.h>
 
+#include <atomic>
 #include <mutex>
 #include <string>
 
@@ -33,6 +34,7 @@ public:
 
 private:
     winrt::com_ptr<IMFVirtualCamera> camera;
+    std::atomic<bool> made{false};
 };
 
 /** The meeting place, from Media's side. */

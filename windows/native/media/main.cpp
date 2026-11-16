@@ -431,7 +431,7 @@ int testCameraDevice(int seconds, int width, int height) {
             UINT32 length = 0;
             if (SUCCEEDED(found[i]->GetAllocatedString(MF_DEVSOURCE_ATTRIBUTE_FRIENDLY_NAME, &name, &length))) {
                 names += (names.empty() ? "" : ", ") + bridge::utf8(name);
-                if (std::wstring(name) == camera::NAME) ours.copy_from(found[i]);
+                if (std::wstring(name).rfind(camera::NAME, 0) == 0) ours.copy_from(found[i]); // "OpenGarden Camera (Windows Virtual Camera)"
                 CoTaskMemFree(name);
             }
             found[i]->Release();
@@ -818,27 +818,33 @@ int wmain(int argc, wchar_t** argv) {
         std::wstring why;
         bridge::log(live::virtualCamera().start(why) ? std::wstring(L"camera: on") : L"camera: " + why);
     }
-    struct ReadersWatch {
-        static void every() {
-            static live::CameraMeeting::Readers said;
+    // Who reads it, looked at twice a second on a thread of its own (the bridge's timers want its
+    // loop, which isn't running yet), and said on the main thread when it changes.
+    std::thread([] {
+        winrt::init_apartment(winrt::apartment_type::multi_threaded);
+        live::CameraMeeting::Readers said;
+        Sleep(1000);
+        while (true) {
             if (live::virtualCamera().on()) {
                 auto now = live::cameraMeeting().readers();
                 if (!(now == said)) {
                     said = now;
-                    bridge::JsonObject o;
-                    bridge::putNumber(o, L"count", now.count);
-                    if (now.width > 0) {
-                        bridge::putNumber(o, L"width", now.width);
-                        bridge::putNumber(o, L"height", now.height);
-                    }
-                    bridge::log(L"camera: " + std::to_wstring(now.count) + L" reading" + (now.width > 0 ? L" at " + std::to_wstring(now.width) + L"x" + std::to_wstring(now.height) : L""));
-                    bridge::say(L"camera.readers", o);
+                    bridge::post([now] {
+                        bridge::JsonObject o;
+                        bridge::putNumber(o, L"count", now.count);
+                        if (now.width > 0) {
+                            bridge::putNumber(o, L"width", now.width);
+                            bridge::putNumber(o, L"height", now.height);
+                        }
+                        bridge::log(L"camera: " + std::to_wstring(now.count) + L" reading" +
+                                    (now.width > 0 ? L" at " + std::to_wstring(now.width) + L"x" + std::to_wstring(now.height) : L""));
+                        bridge::say(L"camera.readers", o);
+                    });
                 }
             }
-            bridge::after(500, [] { every(); });
+            Sleep(500);
         }
-    };
-    ReadersWatch::every();
+    }).detach();
 
     // A graphics card's encoder can take seconds to start the first time in a process (its driver
     // loading): one is started and closed now, while nobody waits for it.

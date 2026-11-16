@@ -55,7 +55,7 @@ VirtualCamera& virtualCamera() {
     return camera;
 }
 
-bool VirtualCamera::on() const { return camera != nullptr; }
+bool VirtualCamera::on() const { return made.load(); }
 
 bool cameraInstalled() {
     std::wstring dll = registeredDll();
@@ -124,11 +124,13 @@ bool VirtualCamera::start(std::wstring& why) {
         return false;
     }
     camera = made;
+    this->made = true;
     return true;
 }
 
 void VirtualCamera::stop() {
     if (!camera) return;
+    this->made = false;
     camera->Remove();
     camera->Shutdown();
     camera = nullptr;
