@@ -41,6 +41,12 @@ void Player::stop() {
 }
 
 bool Player::configure(std::wstring const& codec, int rate, int channels) {
+    if (codec == L"opus") {
+        // Opus is decoded at 48 kHz whatever was recorded.
+        rate = 48000;
+        opus.reset();
+        opusFailed = false;
+    }
     std::lock_guard<std::mutex> held(lock);
     rate = rate > 0 ? rate : 48000;
     channels = std::clamp(channels, 1, 2);
@@ -55,17 +61,48 @@ bool Player::configure(std::wstring const& codec, int rate, int channels) {
         reopen = true;
         changed.notify_all();
     }
-    return codec == L"pcm";
+    return codec == L"pcm" || (codec == L"opus" && OpusDecoder::can());
 }
 
 void Player::packet(Bytes const& data, bool config) {
-    if (config) return;
+    std::wstring now;
+    int count;
+    {
+        std::lock_guard<std::mutex> held(lock);
+        now = codec;
+        count = channels;
+    }
+    if (now == L"pcm") {
+        if (!config) write(reinterpret_cast<int16_t const*>(data.data()), data.size() / (2 * static_cast<size_t>(count)), count);
+        return;
+    }
+    if (now != L"opus") return;
+    if (config) {
+        // The stream's OpusHead: the decoder is made again with it.
+        auto head = OpusDecoder::findHead(data);
+        if (!head.empty()) {
+            opusHead = head;
+            opus.reset();
+            opusFailed = false;
+        }
+        return;
+    }
+    if (!opus && !opusFailed) {
+        try {
+            opus = std::make_unique<OpusDecoder>(count, opusHead);
+        } catch (...) {
+            opusFailed = true;
+        }
+    }
+    if (!opus) return;
+    decoded.clear();
+    if (opus->decode(data, decoded)) write(decoded.data(), decoded.size() / static_cast<size_t>(opus->channels()), opus->channels());
+}
+
+void Player::write(int16_t const* samples, size_t frames, int channels) {
     std::lock_guard<std::mutex> held(lock);
-    if (codec != L"pcm") return;
-    size_t frames = data.size() / (2 * static_cast<size_t>(channels));
     size_t capacity = ring.size() / 2;
     size_t target = static_cast<size_t>(rate) * static_cast<size_t>(targetMs) / 1000;
-    auto const* samples = reinterpret_cast<int16_t const*>(data.data());
     for (size_t i = 0; i < frames; i++) {
         int16_t left = samples[i * channels];
         int16_t right = channels == 2 ? samples[i * channels + 1] : left;

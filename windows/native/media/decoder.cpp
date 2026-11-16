@@ -47,7 +47,7 @@ bool VideoDecoder::can(VideoCodec codec) {
     }
 }
 
-VideoDecoder::VideoDecoder(std::shared_ptr<Gpu> gpu, VideoCodec codec) : gpu(std::move(gpu)) {
+VideoDecoder::VideoDecoder(std::shared_ptr<Gpu> gpu, VideoCodec codec, int width, int height) : gpu(std::move(gpu)) {
     for (auto const& activate : decoders(codec)) {
         if (FAILED(activate->ActivateObject(IID_PPV_ARGS(transform.put())))) continue;
         wchar_t* friendly = nullptr;
@@ -92,8 +92,10 @@ VideoDecoder::VideoDecoder(std::shared_ptr<Gpu> gpu, VideoCodec codec) : gpu(std
     input->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video);
     input->SetGUID(MF_MT_SUBTYPE, subtypeOf(codec));
     input->SetUINT32(MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive);
+    if (width > 0 && height > 0) MFSetAttributeSize(input.get(), MF_MT_FRAME_SIZE, static_cast<UINT32>(width), static_cast<UINT32>(height));
     winrt::check_hresult(transform->SetInputType(0, input.get(), 0));
-    if (!chooseOutput()) throw std::runtime_error("the decoder gives no NV12");
+    // H.265's says what it gives only once it has the stream's setup: then, at the first picture.
+    outputPending = !chooseOutput();
     transform->ProcessMessage(MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, 0);
     transform->ProcessMessage(MFT_MESSAGE_NOTIFY_START_OF_STREAM, 0);
 }
@@ -114,6 +116,8 @@ bool VideoDecoder::chooseOutput() {
         if (FAILED(transform->GetOutputAvailableType(0, i, offered.put()))) return false;
         GUID subtype{};
         if (FAILED(offered->GetGUID(MF_MT_SUBTYPE, &subtype)) || subtype != MFVideoFormat_NV12) continue;
+        UINT32 offeredWidth = 0, offeredHeight = 0;
+        MFGetAttributeSize(offered.get(), MF_MT_FRAME_SIZE, &offeredWidth, &offeredHeight);
         if (FAILED(transform->SetOutputType(0, offered.get(), 0))) return false;
         UINT32 w = 0, h = 0;
         MFGetAttributeSize(offered.get(), MF_MT_FRAME_SIZE, &w, &h);
@@ -162,6 +166,10 @@ bool VideoDecoder::decode(Bytes const& data, int64_t pts, std::function<void(Pic
 }
 
 bool VideoDecoder::drain(std::function<void(Picture const&)> const& decoded) {
+    if (outputPending) {
+        if (!chooseOutput()) return true;
+        outputPending = false;
+    }
     while (true) {
         winrt::com_ptr<IMFSample> ours;
         MFT_OUTPUT_DATA_BUFFER out{};
@@ -177,7 +185,7 @@ bool VideoDecoder::drain(std::function<void(Picture const&)> const& decoded) {
         winrt::com_ptr<IMFSample> given;
         if (providesSamples && out.pSample) given.attach(out.pSample);
         if (hr == MF_E_TRANSFORM_NEED_MORE_INPUT) return true;
-        if (hr == MF_E_TRANSFORM_STREAM_CHANGE) {
+        if (hr == MF_E_TRANSFORM_STREAM_CHANGE || hr == MF_E_TRANSFORM_TYPE_NOT_SET) {
             // The setup said the picture's size: the output is set again.
             if (!chooseOutput()) return false;
             continue;

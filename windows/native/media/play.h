@@ -1,11 +1,12 @@
-// A watched session's sound, played here: PCM from the session's audio track through the default
-// output (WASAPI, shared), kept a little behind what arrives so that it plays without gaps. As
+// A watched session's sound, played here: PCM or Opus from the session's audio track through the
+// default output (WASAPI, shared), kept a little behind what arrives so that it plays without gaps. As
 // OpenGarden Media's player on a Mac (mac/media/Sources/Sound.swift): a buffer that fills to its
 // target before it plays, plays silence and fills again when it runs dry (never stretching), drops
 // what is far behind, and drains a little that is just behind, one frame in 500, which nobody hears.
 
 #pragma once
 
+#include "opus.h"
 #include "wire.h"
 
 #include <atomic>
@@ -23,10 +24,10 @@ public:
     explicit Player(int targetMs);
     ~Player();
 
-    /** The session's `audio` message. True when this PC plays that codec (PCM). */
+    /** The session's `audio` message. True when this PC plays that codec (PCM; Opus where Windows decodes it). */
     bool configure(std::wstring const& codec, int rate, int channels);
 
-    /** One packet from the audio track: 16-bit samples, interleaved. */
+    /** One packet from the audio track: PCM's 16-bit samples, interleaved, or one Opus packet; or the codec's setup. */
     void packet(Bytes const& data, bool config);
 
     /** Plays nothing, still keeping up ("Sound here" off). */
@@ -39,6 +40,7 @@ public:
 
 private:
     void run();
+    void write(int16_t const* samples, size_t frames, int channels);
 
     int targetMs;
     std::mutex lock;
@@ -58,6 +60,12 @@ private:
     std::atomic<bool> stopping{false};
     std::atomic<int64_t> outputDelay{0};
     std::thread thread;
+
+    // Opus (the receiving thread's): the decoder, made at the first packet, and the stream's OpusHead.
+    std::unique_ptr<OpusDecoder> opus;
+    Bytes opusHead;
+    bool opusFailed = false;
+    std::vector<int16_t> decoded;
 };
 
 } // namespace live

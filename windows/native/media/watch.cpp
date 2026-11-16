@@ -150,6 +150,13 @@ void WatchSession::heard(bridge::JsonObject const& message) {
             config.clear();
             waitingForKey = true;
         }
+        if (w != formatWidth || h != formatHeight) {
+            // A decoder told one size may not take another: the next is told the new one.
+            formatWidth = w;
+            formatHeight = h;
+            decoder.reset();
+            waitingForKey = true;
+        }
         if (mirror) mirror->format(w, h, static_cast<int>(bridge::number(message, L"rotation")), bridge::flag(message, L"mirrored"));
         bridge::log(L"watch " + shortId() + L": format " + std::to_wstring(w) + L"x" + std::to_wstring(h) + L" " + codec);
     }
@@ -177,9 +184,11 @@ void WatchSession::video(Frame const& frame) {
         askKeyFrame();
         return;
     }
+    // The decoder is told the picture's size, which comes in the source's `format`, always first.
+    if (formatWidth <= 0 || formatHeight <= 0) return;
     if (!decoder) {
         try {
-            decoder = std::make_unique<VideoDecoder>(gpu, h265 ? VideoCodec::H265 : VideoCodec::H264);
+            decoder = std::make_unique<VideoDecoder>(gpu, h265 ? VideoCodec::H265 : VideoCodec::H264, formatWidth, formatHeight);
             bridge::log(L"watch " + shortId() + L": decoder " + decoder->name + (decoder->onGpu ? L" on the graphics card" : L" in memory"));
         } catch (std::exception const& e) {
             bridge::log(L"watch " + shortId() + L": no decoder: " + bridge::wide(e.what()));

@@ -79,6 +79,8 @@ private:
     // The picture (the receiving thread's).
     std::unique_ptr<VideoDecoder> decoder;
     std::wstring codec;
+    int formatWidth = 0;
+    int formatHeight = 0;
     Bytes config;
     bool waitingForKey = true;
     int64_t lastAsked = 0;

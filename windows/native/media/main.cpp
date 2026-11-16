@@ -11,11 +11,14 @@
 #include "convert.h"
 #include "decoder.h"
 #include "encoder.h"
+#include "opus.h"
 #include "screens.h"
 #include "selftest.h"
 #include "send.h"
 #include "watch.h"
 
+#include <cmath>
+#include <cstring>
 #include <fstream>
 #include <map>
 
@@ -152,6 +155,142 @@ int testDecode(int seconds) {
 }
 
 /**
+ * `--test-decode-file <file> <h264|h265> [width height]`: an Annex-B file decoded as a phone's
+ * stream would be here, a picture at a time, the codec setup kept apart and put before each key
+ * frame as a session's CONFIG frames are.
+ */
+int testDecodeFile(std::wstring const& path, std::wstring const& codec, int width, int height) {
+    winrt::init_apartment(winrt::apartment_type::multi_threaded);
+    try {
+        std::ifstream file(path, std::ios::binary);
+        live::Bytes all((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+        bool h265 = codec == L"h265";
+        // The NAL units, and which are pictures (VCL) and which the setup.
+        std::vector<std::pair<size_t, size_t>> nals;
+        for (size_t i = 0; i + 3 <= all.size(); i++) {
+            if (all[i] == 0 && all[i + 1] == 0 && all[i + 2] == 1) {
+                if (!nals.empty()) nals.back().second = i - nals.back().first;
+                nals.push_back({i + 3, 0});
+                i += 2;
+            }
+        }
+        if (!nals.empty()) nals.back().second = all.size() - nals.back().first;
+        auto type = [&](std::pair<size_t, size_t> const& nal) { return h265 ? (all[nal.first] >> 1) & 0x3F : all[nal.first] & 0x1F; };
+        auto isSetup = [&](int t) { return h265 ? (t >= 32 && t <= 34) : (t == 7 || t == 8); };
+        auto isPicture = [&](int t) { return h265 ? t < 32 : (t >= 1 && t <= 5); };
+        auto isKey = [&](int t) { return h265 ? (t >= 16 && t <= 21) : t == 5; };
+        auto gpu = live::Gpu::make();
+        live::VideoDecoder decoder(gpu, h265 ? live::VideoCodec::H265 : live::VideoCodec::H264, width, height);
+        print("decoder: " + bridge::utf8(decoder.name) + (decoder.onGpu ? " (on the graphics card)" : " (in memory)"));
+        live::Bytes config, unit;
+        bool key = false, waiting = true;
+        int units = 0, pictures = 0, refused = 0, sameCall = 0;
+        std::string seen;
+        int64_t pts = 0;
+        auto put = [&](live::Bytes& into, std::pair<size_t, size_t> const& nal) {
+            static uint8_t const start[] = {0, 0, 0, 1};
+            into.insert(into.end(), start, start + 4);
+            into.insert(into.end(), all.begin() + static_cast<std::ptrdiff_t>(nal.first), all.begin() + static_cast<std::ptrdiff_t>(nal.first + nal.second));
+        };
+        for (auto const& nal : nals) {
+            if (nal.second == 0) continue;
+            int t = type(nal);
+            if (isSetup(t)) {
+                if (!unit.empty() || key) config.clear();
+                put(config, nal);
+                continue;
+            }
+            put(unit, nal);
+            if (!isPicture(t)) continue;
+            key = key || isKey(t);
+            if (waiting && !key) {
+                unit.clear();
+                continue;
+            }
+            live::Bytes given = key ? config : live::Bytes();
+            given.insert(given.end(), unit.begin(), unit.end());
+            units++;
+            int before = pictures;
+            bool taken = decoder.decode(given, pts, [&](live::VideoDecoder::Picture const& picture) {
+                pictures++;
+                seen = std::to_string(picture.width) + "x" + std::to_string(picture.height);
+            });
+            if (pictures > before) sameCall++;
+            if (!taken) {
+                refused++;
+                waiting = true;
+                decoder.flush();
+            } else if (key) {
+                waiting = false;
+            }
+            pts += 33'333;
+            unit.clear();
+            key = false;
+        }
+        print("fed " + std::to_string(units) + " pictures; decoded " + std::to_string(pictures) + " of " + seen + ", " + std::to_string(sameCall) +
+              " as soon as fed, " + std::to_string(refused) + " refused");
+        return pictures > 0 && refused == 0 ? 0 : 1;
+    } catch (std::exception const& e) {
+        print(std::string("failed: ") + e.what());
+    } catch (winrt::hresult_error const& e) {
+        print("failed: " + bridge::utf8(std::wstring(e.message())));
+    }
+    return 1;
+}
+
+/**
+ * `--test-opus <file.opus>`: an Ogg Opus file's packets decoded as a session's would be: the
+ * OpusHead first, as its codec setup, then each packet. Says how much sound came out, and how loud.
+ */
+int testOpus(std::wstring const& path) {
+    winrt::init_apartment(winrt::apartment_type::multi_threaded);
+    try {
+        std::ifstream file(path, std::ios::binary);
+        live::Bytes all((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+        std::vector<live::Bytes> packets;
+        live::Bytes partial;
+        size_t at = 0;
+        while (at + 27 <= all.size() && std::memcmp(all.data() + at, "OggS", 4) == 0) {
+            int segments = all[at + 26];
+            size_t data = at + 27 + segments;
+            for (int i = 0; i < segments && data <= all.size(); i++) {
+                int lace = all[at + 27 + i];
+                partial.insert(partial.end(), all.begin() + static_cast<std::ptrdiff_t>(data), all.begin() + static_cast<std::ptrdiff_t>(data + lace));
+                data += lace;
+                if (lace < 255) {
+                    packets.push_back(partial);
+                    partial.clear();
+                }
+            }
+            at = data;
+        }
+        if (packets.size() < 3) {
+            print("not an Ogg Opus file");
+            return 1;
+        }
+        print(std::string("decodes opus: ") + (live::OpusDecoder::can() ? "yes" : "no"));
+        live::OpusDecoder decoder(2, live::OpusDecoder::findHead(packets[0]));
+        std::vector<int16_t> out;
+        int refused = 0;
+        for (size_t i = 2; i < packets.size(); i++) {
+            if (!decoder.decode(packets[i], out)) refused++;
+        }
+        double sum = 0;
+        for (auto v : out) sum += static_cast<double>(v) * v;
+        double rms = out.empty() ? 0 : std::sqrt(sum / out.size());
+        size_t frames = out.size() / static_cast<size_t>(decoder.channels());
+        print("packets " + std::to_string(packets.size() - 2) + ", " + std::to_string(refused) + " refused; " + std::to_string(frames) + " frames (" +
+              std::to_string(frames / 48) + " ms) in " + std::to_string(decoder.channels()) + " channels, loudness " + std::to_string(static_cast<int>(rms)));
+        return refused == 0 && frames > 0 && rms > 100 ? 0 : 1;
+    } catch (std::exception const& e) {
+        print(std::string("failed: ") + e.what());
+    } catch (winrt::hresult_error const& e) {
+        print("failed: " + bridge::utf8(std::wstring(e.message())));
+    }
+    return 1;
+}
+
+/**
  * `--test-watch <host> <port> <session> <key> <seconds>`: a watcher, as a phone is one, for trying a
  * source on this PC: connects, asks for a key frame, and counts what comes. Sends no input.
  */
@@ -224,6 +363,9 @@ int wmain(int argc, wchar_t** argv) {
     for (int i = 1; i < argc; i++) {
         std::wstring arg = argv[i];
         if (arg == L"--self-test") return live::selfTest(i + 1 < argc ? argv[i + 1] : L"docs\\live-vectors.json");
+        if (arg == L"--test-opus" && i + 1 < argc) return testOpus(argv[i + 1]);
+        if (arg == L"--test-decode-file" && i + 2 < argc)
+            return testDecodeFile(argv[i + 1], argv[i + 2], i + 4 < argc ? _wtoi(argv[i + 3]) : 0, i + 4 < argc ? _wtoi(argv[i + 4]) : 0);
         if (arg == L"--test-decode") return testDecode(i + 1 < argc ? _wtoi(argv[i + 1]) : 3);
         if (arg == L"--test-encode") return testEncode(i + 1 < argc ? _wtoi(argv[i + 1]) : 3, i + 2 < argc ? argv[i + 2] : L"test.h264");
         if (arg == L"--test-watch" && i + 5 < argc) return testWatch(argv[i + 1], _wtoi(argv[i + 2]), argv[i + 3], argv[i + 4], _wtoi(argv[i + 5]));
@@ -258,7 +400,10 @@ int wmain(int argc, wchar_t** argv) {
         bridge::JsonArray decodes;
         if (live::VideoDecoder::can(live::VideoCodec::H264)) decodes.Append(bridge::JsonValue::CreateStringValue(L"h264"));
         if (live::VideoDecoder::can(live::VideoCodec::H265)) decodes.Append(bridge::JsonValue::CreateStringValue(L"h265"));
-        if (decodes.Size() > 0) decodes.Append(bridge::JsonValue::CreateStringValue(L"pcm"));
+        if (decodes.Size() > 0) {
+            if (live::OpusDecoder::can()) decodes.Append(bridge::JsonValue::CreateStringValue(L"opus"));
+            decodes.Append(bridge::JsonValue::CreateStringValue(L"pcm"));
+        }
         bridge::putArray(o, L"decodes", decodes);
         bridge::JsonArray outputs;
         outputs.Append(bridge::JsonValue::CreateStringValue(L"window"));
