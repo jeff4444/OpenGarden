@@ -16,6 +16,11 @@
 #include "selftest.h"
 #include "send.h"
 #include "watch.h"
+#include "webcam.h"
+
+#include <mfapi.h>
+#include <mfreadwrite.h>
+#include <timeapi.h>
 
 #include <cmath>
 #include <cstring>
@@ -291,6 +296,211 @@ int testOpus(std::wstring const& path) {
 }
 
 /**
+ * `--test-camera <opengarden-camera.dll> [width height]`: OpenGarden Camera's media source made
+ * from the DLL in this process (nothing registered) and read as an app reads a camera, through
+ * Media Foundation's source reader: two seconds of the still card, three of pictures put in the
+ * meeting place as Media puts a phone's, then the card again. Says what came, how fast, and that
+ * each part was what it should be.
+ */
+int testCamera(std::wstring const& dll, int width, int height) {
+    winrt::init_apartment(winrt::apartment_type::multi_threaded);
+    try {
+        live::startMediaFoundation();
+        HMODULE module = LoadLibraryW(dll.c_str());
+        if (!module) {
+            print("no DLL there");
+            return 1;
+        }
+        using GetClassObject = HRESULT(STDAPICALLTYPE*)(REFCLSID, REFIID, void**);
+        auto getClass = reinterpret_cast<GetClassObject>(GetProcAddress(module, "DllGetClassObject"));
+        winrt::com_ptr<IClassFactory> factory;
+        winrt::check_hresult(getClass(camera::CLSID_SOURCE, IID_PPV_ARGS(factory.put())));
+        winrt::com_ptr<IMFActivate> activate;
+        winrt::check_hresult(factory->CreateInstance(nullptr, IID_PPV_ARGS(activate.put())));
+        winrt::com_ptr<IMFMediaSource> source;
+        winrt::check_hresult(activate->ActivateObject(IID_PPV_ARGS(source.put())));
+        // As Windows' Frame Server does: the activation object let go of once it gave the source.
+        activate = nullptr;
+        factory = nullptr;
+        winrt::com_ptr<IMFSourceReader> reader;
+        winrt::check_hresult(MFCreateSourceReaderFromMediaSource(source.get(), nullptr, reader.put()));
+        std::string offered;
+        for (DWORD i = 0;; i++) {
+            winrt::com_ptr<IMFMediaType> type;
+            if (FAILED(reader->GetNativeMediaType(0, i, type.put()))) break;
+            UINT32 w = 0, h = 0, n = 0, d = 0;
+            MFGetAttributeSize(type.get(), MF_MT_FRAME_SIZE, &w, &h);
+            MFGetAttributeRatio(type.get(), MF_MT_FRAME_RATE, &n, &d);
+            offered += (offered.empty() ? "" : ", ") + std::to_string(w) + "x" + std::to_string(h) + "@" + std::to_string(d ? n / d : 0);
+        }
+        print("offers " + offered);
+        winrt::com_ptr<IMFMediaType> wanted;
+        for (DWORD i = 0;; i++) {
+            winrt::com_ptr<IMFMediaType> type;
+            if (FAILED(reader->GetNativeMediaType(0, i, type.put()))) break;
+            UINT32 w = 0, h = 0;
+            MFGetAttributeSize(type.get(), MF_MT_FRAME_SIZE, &w, &h);
+            if (static_cast<int>(w) == width && static_cast<int>(h) == height) wanted = type;
+        }
+        if (!wanted) {
+            print("not offered at that size");
+            return 1;
+        }
+        winrt::check_hresult(reader->SetCurrentMediaType(0, nullptr, wanted.get()));
+
+        live::CameraMeeting meeting;
+        std::vector<uint8_t> grey(static_cast<size_t>(width) * height * 3 / 2, 128);
+        std::fill(grey.begin(), grey.begin() + static_cast<std::ptrdiff_t>(width) * height, static_cast<uint8_t>(200));
+        int64_t began = live::nowMicroseconds();
+        // What each sample was: the card (green: its top left's Y is about 100) or a fed picture (Y 200).
+        int cards[3] = {0, 0, 0}, fed[3] = {0, 0, 0}, wrongSize = 0, failed = 0;
+        bool readersSeen = false;
+        std::atomic<bool> feeding{false}, done{false};
+        // 30 a second, as a phone's camera sends (a fine timer: Windows' own tick is 15.6 ms).
+        timeBeginPeriod(1);
+        std::thread feeder([&] {
+            while (!done) {
+                if (feeding) meeting.put(grey.data(), width, height);
+                Sleep(33);
+            }
+        });
+        while (live::nowMicroseconds() - began < 7'500'000) {
+            int64_t at = live::nowMicroseconds() - began;
+            int part = at < 2'000'000 ? 0 : at < 5'000'000 ? 1 : 2;
+            feeding = part == 1;
+            DWORD index = 0, flags = 0;
+            LONGLONG time = 0;
+            winrt::com_ptr<IMFSample> sample;
+            if (FAILED(reader->ReadSample(0, 0, &index, &flags, &time, sample.put())) || !sample) {
+                failed++;
+                continue;
+            }
+            auto readers = meeting.readers();
+            if (readers.count == 1 && readers.width == width && readers.height == height) readersSeen = true;
+            winrt::com_ptr<IMFMediaBuffer> buffer;
+            sample->ConvertToContiguousBuffer(buffer.put());
+            BYTE* bytes = nullptr;
+            DWORD length = 0;
+            buffer->Lock(&bytes, nullptr, &length);
+            if (length < static_cast<DWORD>(width * height * 3 / 2)) wrongSize++;
+            int y = bytes[static_cast<size_t>(10) * width + 10];
+            buffer->Unlock();
+            if (y > 180) fed[part]++;
+            else if (y > 60 && y < 140) cards[part]++;
+        }
+        done = true;
+        feeder.join();
+        timeEndPeriod(1);
+        source->Shutdown();
+        auto shown = [](int c, int f) { return std::to_string(c) + " card, " + std::to_string(f) + " fed"; };
+        print("0-2 s, nothing fed: " + shown(cards[0], fed[0]) + "; 2-5 s, fed at 30 a second: " + shown(cards[1], fed[1]) +
+              "; 5-7.5 s, nothing again: " + shown(cards[2], fed[2]));
+        print(std::to_string(wrongSize) + " of the wrong size, " + std::to_string(failed) + " failed reads; readers said " +
+              (readersSeen ? "1 at " + std::to_string(width) + "x" + std::to_string(height) : std::string("nothing")));
+        // The card at about 30 a second when nothing is fed; the fed pictures, with at most the half
+        // second's card at each change.
+        bool good = cards[0] >= 54 && fed[0] == 0 && fed[1] >= 80 && cards[2] >= 54 && wrongSize == 0 && readersSeen;
+        return good ? 0 : 1;
+    } catch (std::exception const& e) {
+        print(std::string("failed: ") + e.what());
+    } catch (winrt::hresult_error const& e) {
+        print("failed: " + bridge::utf8(std::wstring(e.message())));
+    }
+    return 1;
+}
+
+/**
+ * `--test-camera-device [seconds] [width height]`: OpenGarden Camera found among this PC's cameras
+ * (as installed, and made by a running Media) and read as an app reads it: how many pictures came,
+ * how fast, at what size, and how many were the still card and how many a phone's.
+ */
+int testCameraDevice(int seconds, int width, int height) {
+    winrt::init_apartment(winrt::apartment_type::multi_threaded);
+    try {
+        live::startMediaFoundation();
+        winrt::com_ptr<IMFAttributes> asked;
+        MFCreateAttributes(asked.put(), 1);
+        asked->SetGUID(MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE, MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_GUID);
+        IMFActivate** found = nullptr;
+        UINT32 count = 0;
+        winrt::check_hresult(MFEnumDeviceSources(asked.get(), &found, &count));
+        winrt::com_ptr<IMFActivate> ours;
+        std::string names;
+        for (UINT32 i = 0; i < count; i++) {
+            wchar_t* name = nullptr;
+            UINT32 length = 0;
+            if (SUCCEEDED(found[i]->GetAllocatedString(MF_DEVSOURCE_ATTRIBUTE_FRIENDLY_NAME, &name, &length))) {
+                names += (names.empty() ? "" : ", ") + bridge::utf8(name);
+                if (std::wstring(name).rfind(camera::NAME, 0) == 0) ours.copy_from(found[i]); // "OpenGarden Camera (Windows Virtual Camera)"
+                CoTaskMemFree(name);
+            }
+            found[i]->Release();
+        }
+        CoTaskMemFree(found);
+        print("cameras: " + names);
+        if (!ours) {
+            print("OpenGarden Camera isn't among them");
+            return 1;
+        }
+        winrt::com_ptr<IMFMediaSource> source;
+        winrt::check_hresult(ours->ActivateObject(IID_PPV_ARGS(source.put())));
+        winrt::com_ptr<IMFSourceReader> reader;
+        winrt::check_hresult(MFCreateSourceReaderFromMediaSource(source.get(), nullptr, reader.put()));
+        winrt::com_ptr<IMFMediaType> wanted;
+        for (DWORD i = 0;; i++) {
+            winrt::com_ptr<IMFMediaType> type;
+            if (FAILED(reader->GetNativeMediaType(0, i, type.put()))) break;
+            UINT32 w = 0, h = 0;
+            MFGetAttributeSize(type.get(), MF_MT_FRAME_SIZE, &w, &h);
+            GUID subtype{};
+            type->GetGUID(MF_MT_SUBTYPE, &subtype);
+            if (static_cast<int>(w) == width && static_cast<int>(h) == height && subtype == MFVideoFormat_NV12) wanted = type;
+        }
+        if (!wanted) {
+            print("not offered at that size");
+            return 1;
+        }
+        winrt::check_hresult(reader->SetCurrentMediaType(0, nullptr, wanted.get()));
+        int64_t began = live::nowMicroseconds(), firstAt = 0;
+        int samples = 0, cards = 0, fed = 0, wrongSize = 0, failed = 0;
+        while (live::nowMicroseconds() - began < static_cast<int64_t>(seconds) * 1'000'000) {
+            DWORD index = 0, flags = 0;
+            LONGLONG time = 0;
+            winrt::com_ptr<IMFSample> sample;
+            if (FAILED(reader->ReadSample(0, 0, &index, &flags, &time, sample.put())) || !sample) {
+                failed++;
+                continue;
+            }
+            if (!samples++) firstAt = live::nowMicroseconds() - began;
+            winrt::com_ptr<IMFMediaBuffer> buffer;
+            sample->ConvertToContiguousBuffer(buffer.put());
+            BYTE* bytes = nullptr;
+            DWORD length = 0;
+            buffer->Lock(&bytes, nullptr, &length);
+            if (length < static_cast<DWORD>(width * height * 3 / 2)) wrongSize++;
+            // The card's top left is OpenGarden's green (Y about 100) and its middle row is the same
+            // green either side of the words; a phone's picture is anything else.
+            int corner = bytes[static_cast<size_t>(10) * width + 10];
+            int edge = bytes[static_cast<size_t>(height / 5) * width + width - 10];
+            buffer->Unlock();
+            if (corner > 85 && corner < 120 && edge > 75 && edge < 120) cards++;
+            else fed++;
+        }
+        source->Shutdown();
+        double took = (live::nowMicroseconds() - began) / 1'000'000.0;
+        print(std::to_string(samples) + " pictures in " + std::to_string(took).substr(0, 4) + " s (" + std::to_string(static_cast<int>(samples / took)) +
+              " a second), the first after " + std::to_string(firstAt / 1000) + " ms: " + std::to_string(cards) + " still card, " + std::to_string(fed) +
+              " from a phone; " + std::to_string(wrongSize) + " of the wrong size, " + std::to_string(failed) + " failed reads");
+        return samples > 0 && wrongSize == 0 ? 0 : 1;
+    } catch (std::exception const& e) {
+        print(std::string("failed: ") + e.what());
+    } catch (winrt::hresult_error const& e) {
+        print("failed: " + bridge::utf8(std::wstring(e.message())));
+    }
+    return 1;
+}
+
+/**
  * `--test-watch <host> <port> <session> <key> <seconds>`: a watcher, as a phone is one, for trying a
  * source on this PC: connects, asks for a key frame, and counts what comes. Sends no input.
  */
@@ -364,6 +574,12 @@ int wmain(int argc, wchar_t** argv) {
         std::wstring arg = argv[i];
         if (arg == L"--self-test") return live::selfTest(i + 1 < argc ? argv[i + 1] : L"docs\\live-vectors.json");
         if (arg == L"--test-opus" && i + 1 < argc) return testOpus(argv[i + 1]);
+        if (arg == L"--test-camera" && i + 1 < argc)
+            return testCamera(argv[i + 1], i + 3 < argc ? _wtoi(argv[i + 2]) : 1280, i + 3 < argc ? _wtoi(argv[i + 3]) : 720);
+        if (arg == L"--test-camera-device")
+            return testCameraDevice(i + 1 < argc ? _wtoi(argv[i + 1]) : 5, i + 3 < argc ? _wtoi(argv[i + 2]) : 1280, i + 3 < argc ? _wtoi(argv[i + 3]) : 720);
+        if (arg == L"--install-camera" && i + 1 < argc) return live::installCamera(argv[i + 1]);
+        if (arg == L"--uninstall-camera") return live::uninstallCamera();
         if (arg == L"--test-decode-file" && i + 2 < argc)
             return testDecodeFile(argv[i + 1], argv[i + 2], i + 4 < argc ? _wtoi(argv[i + 3]) : 0, i + 4 < argc ? _wtoi(argv[i + 4]) : 0);
         if (arg == L"--test-decode") return testDecode(i + 1 < argc ? _wtoi(argv[i + 1]) : 3);
@@ -407,7 +623,9 @@ int wmain(int argc, wchar_t** argv) {
         bridge::putArray(o, L"decodes", decodes);
         bridge::JsonArray outputs;
         outputs.Append(bridge::JsonValue::CreateStringValue(L"window"));
+        outputs.Append(bridge::JsonValue::CreateStringValue(L"preview"));
         outputs.Append(bridge::JsonValue::CreateStringValue(L"none"));
+        if (live::virtualCamera().on()) outputs.Append(bridge::JsonValue::CreateStringValue(L"webcam"));
         bridge::putArray(o, L"outputs", outputs);
         answer(o);
     });
@@ -485,8 +703,9 @@ int wmain(int argc, wchar_t** argv) {
         setup.hosts = bridge::texts(ask, L"hosts");
         setup.kind = bridge::text(ask, L"kind", L"screen");
         setup.output = bridge::text(ask, L"output", L"window");
-        if (setup.output != L"window" && setup.output != L"none") {
-            // A webcam or a preview: not on a PC yet.
+        bool known = setup.output == L"window" || setup.output == L"none" || setup.output == L"preview";
+        if (!known && !(setup.output == L"webcam" && live::virtualCamera().on())) {
+            // OpenGarden Camera not installed, or Windows didn't make it.
             bridge::JsonObject o;
             bridge::putText(o, L"error", L"missing");
             answer(o);
@@ -568,6 +787,65 @@ int wmain(int argc, wchar_t** argv) {
         answer(bridge::JsonObject());
     });
 
+    /// OpenGarden Camera: {count, width, height, on, installed}. How many apps read it, at what size;
+    /// whether Media made it (it is made at start where it is installed, or by camera.start).
+    bridge::on(L"camera.watch", [](bridge::JsonObject const&, bridge::Answer const& answer) {
+        auto readers = live::cameraMeeting().readers();
+        bridge::JsonObject o;
+        bridge::putNumber(o, L"count", readers.count);
+        if (readers.width > 0) {
+            bridge::putNumber(o, L"width", readers.width);
+            bridge::putNumber(o, L"height", readers.height);
+        }
+        bridge::putFlag(o, L"on", live::virtualCamera().on());
+        bridge::putFlag(o, L"installed", live::cameraInstalled());
+        answer(o);
+    });
+
+    /// Makes the virtual camera now (once it is installed): {on, why?}.
+    bridge::on(L"camera.start", [](bridge::JsonObject const&, bridge::Answer const& answer) {
+        std::wstring why;
+        bool on = live::virtualCamera().start(why);
+        bridge::log(on ? std::wstring(L"camera: on") : L"camera: " + why);
+        bridge::JsonObject o;
+        bridge::putFlag(o, L"on", on);
+        if (!on) bridge::putText(o, L"why", why);
+        answer(o);
+    });
+
+    // The camera there while Media runs, where it is installed; and who reads it, said as it changes.
+    if (live::cameraInstalled()) {
+        std::wstring why;
+        bridge::log(live::virtualCamera().start(why) ? std::wstring(L"camera: on") : L"camera: " + why);
+    }
+    // Who reads it, looked at twice a second on a thread of its own (the bridge's timers want its
+    // loop, which isn't running yet), and said on the main thread when it changes.
+    std::thread([] {
+        winrt::init_apartment(winrt::apartment_type::multi_threaded);
+        live::CameraMeeting::Readers said;
+        Sleep(1000);
+        while (true) {
+            if (live::virtualCamera().on()) {
+                auto now = live::cameraMeeting().readers();
+                if (!(now == said)) {
+                    said = now;
+                    bridge::post([now] {
+                        bridge::JsonObject o;
+                        bridge::putNumber(o, L"count", now.count);
+                        if (now.width > 0) {
+                            bridge::putNumber(o, L"width", now.width);
+                            bridge::putNumber(o, L"height", now.height);
+                        }
+                        bridge::log(L"camera: " + std::to_wstring(now.count) + L" reading" +
+                                    (now.width > 0 ? L" at " + std::to_wstring(now.width) + L"x" + std::to_wstring(now.height) : L""));
+                        bridge::say(L"camera.readers", o);
+                    });
+                }
+            }
+            Sleep(500);
+        }
+    }).detach();
+
     // A graphics card's encoder can take seconds to start the first time in a process (its driver
     // loading): one is started and closed now, while nobody waits for it.
     std::thread([] {
@@ -590,6 +868,7 @@ int wmain(int argc, wchar_t** argv) {
         for (auto& [id, session] : watched) session->finish(std::nullopt, false, true);
         live::closePickers();
         Sleep(400);
+        live::virtualCamera().stop();
     });
 
     return bridge::run();

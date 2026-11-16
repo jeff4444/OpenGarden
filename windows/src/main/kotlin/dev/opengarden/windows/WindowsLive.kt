@@ -78,7 +78,7 @@ class WindowsLive(
     private val troubles: File? = null,
     /** "Jeffs-Zephyrus", for the words people see. */
     private val thisPC: () -> String = { "this PC" },
-) : LiveHost {
+) : LiveHost, CameraMedia {
     /** What another device is called, for words. Set by whoever has the garden's devices. */
     @Volatile var names: (String) -> String? = { null }
 
@@ -88,6 +88,12 @@ class WindowsLive(
 
     /** Sessions Media has, by id: what to end if it stops. */
     private val sessions = ConcurrentHashMap<String, Kind>()
+
+    /** Who wants a session's small pictures (the Camera tab, the tray panel's thumbnail), by session. */
+    private val previews = ConcurrentHashMap<String, (ByteArray) -> Unit>()
+
+    /** Who hears how many apps read OpenGarden Camera. */
+    private val cameraReaders = java.util.concurrent.CopyOnWriteArrayList<(JsonObject) -> Unit>()
 
     /**
      * "Show this PC on a phone" waiting for the phone to ask back, by phone: what the person chose
@@ -116,10 +122,10 @@ class WindowsLive(
 
     override fun offer(): Offer {
         if (!available) return Offer()
-        // A phone's screen or one of its apps in a window here, in what this PC really decodes
-        // (H.264 always; H.265 with Windows' HEVC Video Extensions). Its camera needs a preview
-        // or the webcam, which a PC hasn't yet.
-        val shows = if (mediaDecodes.any { it == Codec.H264 || it == Codec.H265 }) setOf(Kind.SCREEN, Kind.APP) else emptySet()
+        // A phone's screen, one of its apps or its camera here (in a window, the Camera tab, or as
+        // OpenGarden Camera), in what this PC really decodes: H.264 always; H.265 with Windows'
+        // HEVC Video Extensions.
+        val shows = if (mediaDecodes.any { it == Codec.H264 || it == Codec.H265 }) setOf(Kind.SCREEN, Kind.APP, Kind.CAMERA) else emptySet()
         return Offer(
             sends = if (capture) setOf(Kind.COMPUTER) else emptySet(),
             shows = shows,
@@ -210,6 +216,7 @@ class WindowsLive(
     }
 
     override fun end(session: String, why: String?) {
+        previews.remove(session)
         if (sessions.remove(session) == null) return
         layer.tell("end") {
             put("session", session)
@@ -248,7 +255,36 @@ class WindowsLive(
         runCatching { java.awt.Desktop.getDesktop().browse(URI(withTime)) }
     }
 
-    override fun preview(session: String, frames: (ByteArray) -> Unit): Closeable = Closeable {}
+    override fun preview(session: String, frames: (ByteArray) -> Unit): Closeable {
+        previews[session] = frames
+        return Closeable { previews.remove(session, frames) }
+    }
+
+    // ---- OpenGarden Camera ---------------------------------------------------------------------
+
+    /** Whether this copy of OpenGarden carries OpenGarden Camera (opengarden-camera.dll, beside Media). */
+    val carriesCamera: Boolean get() = cameraDll()?.isFile == true
+
+    private fun cameraDll(): File? = media?.parentFile?.let { File(it, "opengarden-camera.dll") }
+
+    override fun onReaders(heard: (JsonObject) -> Unit) {
+        cameraReaders += heard
+    }
+
+    override fun watchCamera(): JsonObject? = layer.ask("camera.watch", 10)
+
+    /**
+     * Installs OpenGarden Camera, which Windows loads into a service of its own: so it needs an
+     * administrator, once (Windows asks the person), to put it in Program Files and register it.
+     * Then Media makes the camera. True when it is there.
+     */
+    override fun installCamera(): Boolean {
+        val dll = cameraDll()?.takeIf { it.isFile } ?: return false
+        val program = media?.takeIf { it.canExecute() } ?: return false
+        val done = Elevated.run(program, "--install-camera \"${dll.absolutePath}\"")
+        if (done != 0) return false
+        return layer.ask("camera.start", 15)?.bool("on") == true
+    }
 
     /**
      * "Show this PC on a phone", from the notification area's panel: Windows' capture picker opens
@@ -311,8 +347,15 @@ class WindowsLive(
         val session = message.text("session")
         when (event) {
             "ended" -> if (session != null && sessions.remove(session) != null) {
+                previews.remove(session)
                 runCatching { service?.ended(session, message.text("why")) }
             }
+            "preview" -> {
+                val frames = session?.let { previews[it] } ?: return
+                val jpeg = message.text("jpeg")?.let { runCatching { Base64.getDecoder().decode(it) }.getOrNull() } ?: return
+                runCatching { frames(jpeg) }
+            }
+            "camera.readers" -> cameraReaders.forEach { runCatching { it(message) } }
             "control" -> {
                 val inside = message["message"] as? JsonObject ?: return
                 if (session != null && sessions.containsKey(session)) runCatching { service?.controlled(session, inside) }
@@ -341,7 +384,7 @@ class WindowsLive(
                 startedAt = now
                 val binary = media?.takeIf { it.canExecute() } ?: return null
                 val fresh = Native.start(binary, troubles) ?: return null
-                for (event in listOf("ended", "control", "status", "sending")) fresh.on(event) { heard(event, it) }
+                for (event in listOf("ended", "control", "status", "sending", "preview", "camera.readers")) fresh.on(event) { heard(event, it) }
                 pid = fresh.ask("hello", 5)?.int("pid")
                 native?.close()
                 native = fresh

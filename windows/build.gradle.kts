@@ -31,6 +31,7 @@ dependencies {
     // The window's title bar and the login item: two small calls into Windows from the app itself.
     implementation(libs.jna)
     implementation(libs.jna.platform)
+    testImplementation(kotlin("test"))
 }
 
 // The native layer (C++), built with Visual Studio's compiler (see native/build.cmd).
@@ -38,10 +39,13 @@ val buildNative = tasks.register<Exec>("buildNative") {
     onlyIf { System.getProperty("os.name").startsWith("Windows") }
     inputs.dir("native/src")
     inputs.dir("native/media")
+    inputs.dir("native/camera")
     inputs.file("native/build.cmd")
     outputs.file(layout.buildDirectory.file("native/opengarden-native.exe"))
     // OpenGarden Media: live sessions' pictures and sound, beside the native layer.
     outputs.file(layout.buildDirectory.file("native/opengarden-media.exe"))
+    // OpenGarden Camera: the virtual camera's media source, registered when the person turns it on.
+    outputs.file(layout.buildDirectory.file("native/opengarden-camera.dll"))
     commandLine("cmd", "/c", file("native/build.cmd").absolutePath)
 }
 

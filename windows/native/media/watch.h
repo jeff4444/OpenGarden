@@ -9,6 +9,7 @@
 #include "decoder.h"
 #include "mirror.h"
 #include "play.h"
+#include "preview.h"
 
 #include <atomic>
 #include <map>
@@ -29,7 +30,7 @@ public:
         int port = 0;
         /** "screen", "app", "computer" or "camera". */
         std::wstring kind = L"screen";
-        /** "window", or "none" for the sound alone. */
+        /** "window"; "webcam" (OpenGarden Camera's picture); "preview" (small pictures for the app's own screens); "none" (the sound alone). */
         std::wstring output = L"window";
         /** The codecs granted: "h264", "h265"; "pcm". Empty for none. */
         std::wstring video;
@@ -72,6 +73,7 @@ private:
     Setup setup;
     std::shared_ptr<Gpu> gpu;
     std::unique_ptr<Mirror> mirror;
+    std::unique_ptr<Previewer> previewer;
     std::unique_ptr<Player> player;
     std::shared_ptr<Channel> channel;
     std::mutex channelLock;
