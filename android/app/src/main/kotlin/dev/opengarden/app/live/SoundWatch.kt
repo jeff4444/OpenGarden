@@ -27,13 +27,14 @@ import kotlin.concurrent.thread
  * A session this phone only listens to: a computer's sound, with no window. It runs under the
  * live notification, which Android needs for sound played in the background.
  */
-class SoundWatch(val watch: Watch, private val ended: (String?) -> Unit) {
+class SoundWatch(val watch: Watch, private val ended: (String?) -> Unit, private val controlled: (String) -> Unit = {}) {
     private val player = SoundPlayer()
     private val over = AtomicBoolean(false)
     @Volatile private var line: LiveLine? = null
 
     fun start() {
         watch.onEnd = { stop() }
+        watch.control = { json -> thread(isDaemon = true) { runCatching { line?.sendJson(Tracks.CONTROL, json) } } }
         thread(name = "live-listen", isDaemon = true) {
             var why: String? = null
             try {
@@ -54,6 +55,8 @@ class SoundWatch(val watch: Watch, private val ended: (String?) -> Unit) {
                                     why = message.optString("why").takeIf { it.isNotBlank() }
                                     break
                                 }
+                                "hello", "format" -> {}
+                                else -> controlled(message.toString())
                             }
                         }
                     }

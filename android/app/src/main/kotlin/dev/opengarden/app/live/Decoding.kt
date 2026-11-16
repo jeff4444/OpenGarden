@@ -164,7 +164,7 @@ class VideoDecoder(
             }
             if (lastKey < 0) {
                 waitingForKey = true
-                askKeyFrame()
+                wantKey()
             }
             skipped++
             for (w in kept.asReversed()) items.offerFirst(w)
@@ -180,7 +180,7 @@ class VideoDecoder(
         if (!queue(codec, now.bytes, now.pts, if (now.key) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0)) {
             // The decoder took nothing in time: start again from a key frame.
             waitingForKey = true
-            askKeyFrame()
+            wantKey()
             skipped++
             return
         }
@@ -283,9 +283,19 @@ class VideoDecoder(
             inFlight = 0
             Log.i(TAG, "live: decoding ${setup.codec} ${setup.width}x${setup.height} on ${info.name} (hardware ${info.isHardwareAccelerated}, $said)")
             config?.let { queue(made, it, 0, MediaCodec.BUFFER_FLAG_CODEC_CONFIG) }
-            askKeyFrame()
+            wantKey(force = true)
             return
         }
+    }
+
+    private var lastKeyAsk = 0L
+
+    /** Asks for a key frame, at most twice a second unless [force]d: one is enough to start again from. */
+    private fun wantKey(force: Boolean = false) {
+        val now = SystemClock.elapsedRealtime()
+        if (!force && now - lastKeyAsk < KEY_ASK_MS) return
+        lastKeyAsk = now
+        askKeyFrame()
     }
 
     private fun vendorKey(name: String): String? = when {
@@ -333,6 +343,8 @@ class VideoDecoder(
 
         /** A decoder that keeps failing is given up on after this many new starts. */
         private const val MAX_FAILURES = 5
+
+        private const val KEY_ASK_MS = 500L
     }
 }
 

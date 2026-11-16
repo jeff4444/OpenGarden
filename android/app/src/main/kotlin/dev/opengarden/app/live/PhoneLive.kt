@@ -67,6 +67,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonObject
 import me.kavishdevar.librepods.LibrePodsApplication
 import me.kavishdevar.librepods.R
 import org.json.JSONArray
@@ -334,6 +336,28 @@ class PhoneLive(
         }
     }
 
+    /**
+     * A control message from the screens ([Live.control]): to the source of a session this phone
+     * watches, or to the watcher of one it sends.
+     */
+    override fun control(session: String, message: JsonObject) {
+        val text = message.toString()
+        when {
+            watches.containsKey(session) -> watches[session]?.control?.invoke(text)
+            sounds.containsKey(session) -> sounds[session]?.watch?.control?.invoke(text)
+            relays.containsKey(session) -> relays[session]?.toWatcher(text)
+        }
+    }
+
+    /** A control message from the other end that nothing here handles: up to the screens. */
+    internal fun controlled(session: String, text: String) {
+        try {
+            service?.controlled(session, LiveJson.json.parseToJsonElement(text).jsonObject)
+        } catch (t: Throwable) {
+            Log.i(TAG, "live: a control message couldn't be handed on: ${t.javaClass.simpleName}")
+        }
+    }
+
     override fun addSender(sender: Sender) {
         senders += sender
         offerChanged()
@@ -384,7 +408,7 @@ class PhoneLive(
             // then a preview session plays its sound, if it has any, and shows nothing.
             Output.PREVIEW, Output.NONE -> {
                 watches.remove(watch.session)
-                val sound = SoundWatch(watch) { why -> soundEnded(watch.session, why) }
+                val sound = SoundWatch(watch, { why -> soundEnded(watch.session, why) }) { text -> controlled(watch.session, text) }
                 sounds[watch.session] = sound
                 sound.start()
             }
@@ -663,6 +687,9 @@ class Watch(
 ) {
     /** Set by whatever shows it: the session was ended from elsewhere. */
     @Volatile var onEnd: (String?) -> Unit = {}
+
+    /** Set by whatever shows it: sends one control message (JSON) to the source, for [PhoneLive.control]. */
+    @Volatile var control: (String) -> Unit = {}
 }
 
 /** One thing this phone sends or plays now, for its notification and the tile. */

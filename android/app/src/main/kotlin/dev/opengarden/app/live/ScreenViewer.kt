@@ -138,6 +138,7 @@ class ScreenViewer : ComponentActivity() {
         }
         this.watch = watch
         watch.onEnd = { reason -> runOnUiThread { end(reason ?: "${watch.sourceName} stopped showing its screen.") } }
+        watch.control = { json -> outgoing.offer(Tracks.CONTROL to json) }
         soundOn = watch.request.audio != null
 
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -289,6 +290,9 @@ class ScreenViewer : ComponentActivity() {
                 why = message.optString("why").takeIf { it.isNotBlank() }
                 return false
             }
+            "hello" -> {}
+            // Anything else is the screens' (camera.state, and names added later).
+            else -> watch?.let { live.controlled(it.session, message.toString()) }
         }
         return true
     }

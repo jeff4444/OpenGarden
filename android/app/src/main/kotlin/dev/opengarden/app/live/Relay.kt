@@ -139,6 +139,11 @@ class Relay(
         }
     }
 
+    /** A control message from this phone's own screens, to the watcher (Live.control). */
+    fun toWatcher(json: String) {
+        if (!over.get() && line != null) queue.offer(Out(Tracks.CONTROL, 0, 0, NOTHING, 0, 0, json))
+    }
+
     // ---- The watcher's end
 
     /**
