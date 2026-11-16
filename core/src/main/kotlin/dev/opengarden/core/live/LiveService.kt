@@ -62,7 +62,9 @@ class LiveService(
 
     override fun ownOffer(): Offer = TODO("core-live")
 
-    override fun start(device: String, request: Request): CompletableFuture<String> = TODO("core-live")
+    override fun start(device: String, request: Request, output: Output): CompletableFuture<String> = TODO("core-live")
+
+    override fun preview(session: String, frames: (ByteArray) -> Unit): Closeable = TODO("core-live")
 
     override fun stop(session: String) {
         TODO("core-live")
@@ -74,11 +76,11 @@ class LiveService(
 
     override fun open(device: String, url: String, at: Double?): CompletableFuture<Unit> = TODO("core-live")
 
-    override var sharing: Boolean
-        get() = TODO("core-live")
-        set(value) {
-            TODO("core-live")
-        }
+    override fun sharing(kind: Kind): Boolean = TODO("core-live")
+
+    override fun share(kind: Kind, on: Boolean) {
+        TODO("core-live")
+    }
 
     override var separateAllowed: Boolean
         get() = TODO("core-live")
