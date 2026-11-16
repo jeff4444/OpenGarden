@@ -34,7 +34,7 @@ cl /nologo /std:c++20 /EHsc /O2 /MT /W3 /permissive- /utf-8 /DUNICODE /D_UNICODE
     /Fo"%OUT%\media\\" media\*.cpp src\bridge.cpp /Fe"%OUT%\opengarden-media.exe" ^
     /link /SUBSYSTEM:WINDOWS /ENTRY:wmainCRTStartup ^
     windowsapp.lib ws2_32.lib bcrypt.lib ole32.lib oleaut32.lib user32.lib gdi32.lib shell32.lib ^
-    d3d11.lib dxgi.lib mfplat.lib mfuuid.lib mf.lib strmiids.lib propsys.lib winmm.lib
+    d3d11.lib dxgi.lib mfplat.lib mfuuid.lib mf.lib strmiids.lib propsys.lib winmm.lib dwmapi.lib
 if errorlevel 1 exit /b 1
 del /q "%OUT%\media\*.obj" 2>nul
 exit /b 0
