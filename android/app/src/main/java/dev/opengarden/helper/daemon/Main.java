@@ -106,6 +106,13 @@ import dev.opengarden.core.SecureChannel;
  *                 pictures on channel 5, sound on channel 6
  * They all stop when the app's connection does.
  *
+ * And the camera window (see CameraWindows): another garden device's camera as the front camera
+ * of one app, run on a display of a virtual device's own inside OpenGarden's window. Only the
+ * shell may make the virtual device. The window's Surfaces and touches go over Binders, handed
+ * through the app's provider.
+ *   from the app  {"t":"camwin.open","nonce",...}, {"t":"camwin.close"}
+ * A window lasts as long as the app's Binder does.
+ *
  * Most of the clipboard handling is ClipBridge's helper, kept as it was.
  */
 public final class Main {
@@ -272,6 +279,8 @@ public final class Main {
         }
         power = new Power();
         interactive = power.interactive();
+        cameraWindows = new CameraWindows(config.pkg);
+        cameraWindows.cleanUpLater();
         clipboard = new ShellClipboard();
 
         // Whatever is on the clipboard at startup is known but has no contents here, so a helper
@@ -492,6 +501,9 @@ public final class Main {
 
     /** Live sessions: screen, sound and input, by slot. */
     private final LiveHub live = new LiveHub();
+
+    /** The camera window, made in run() once the app's package is known. */
+    private CameraWindows cameraWindows;
 
     /** Whether the person wants what they copy shared; the app says so each time it connects and when it changes. */
     private volatile boolean share = false;
@@ -1010,6 +1022,12 @@ public final class Main {
                         break;
                     case "mic.off":
                         micStop();
+                        break;
+                    case "camwin.open":
+                        cameraWindows.open(m);
+                        break;
+                    case "camwin.close":
+                        cameraWindows.close();
                         break;
                     case "write":
                         if (incoming != null) { // superseded before it finished

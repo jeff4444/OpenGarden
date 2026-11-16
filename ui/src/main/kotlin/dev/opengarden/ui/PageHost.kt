@@ -67,6 +67,13 @@ interface PageHost {
      * the camera can be shared now. Elsewhere nothing is needed.
      */
     fun cameraTurningOn(then: (Boolean) -> Unit) = then(true)
+
+    /**
+     * Opens this phone's camera window, "Use another camera in an app": an app here with another
+     * device's camera as its front camera. Null where there is none (a computer, a phone without
+     * its helper), and the row beside the Camera switch hides.
+     */
+    val cameraWindow: (() -> Unit)? get() = null
 }
 
 /** Where a page reaches its [PageHost]. Null where the app gives none: pictures then stay as placeholders. */

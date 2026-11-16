@@ -365,6 +365,16 @@ class HelperLink(context: Context) {
         return runCatching { to.channel.send(CH_LIVE_INPUT, body) }.isSuccess
     }
 
+    /**
+     * Sends a `camwin.*` message to the helper (dev.opengarden.app.camera.CameraWindow): the
+     * camera window's own traffic goes over Binders the helper hands to the app's provider.
+     * False if there is no helper to send it to.
+     */
+    fun cameraWindow(message: JSONObject): Boolean {
+        val to = lock.withLock { session } ?: return false
+        return runCatching { to.channel.send(CH_JSON, message.bytes()) }.isSuccess
+    }
+
     /** Begins the one-time setup: a notification that takes the six-digit pairing code. Call it with the app in front. */
     fun startPairing() {
         start()
