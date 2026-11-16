@@ -49,7 +49,6 @@ import dev.opengarden.core.live.Display
 import dev.opengarden.core.live.Kind
 import dev.opengarden.core.live.LiveChannel
 import dev.opengarden.core.live.LiveError
-import dev.opengarden.core.live.Output
 import dev.opengarden.core.live.Request
 import dev.opengarden.core.live.Sending
 import dev.opengarden.core.live.VideoWant
@@ -88,7 +87,7 @@ class PhoneProjection(private val context: Context, private val live: PhoneLive)
         allowed = Allowed(device, code, data, SystemClock.elapsedRealtime())
         live.offerChanged()
         val request = Request(kind = Kind.SCREEN, display = Request.MAIN_DISPLAY, video = VideoWant(), audio = null, control = false)
-        live.invite(device, request, Output.WINDOW).whenComplete { _, error ->
+        live.invite(device, request).whenComplete { _, error ->
             if (error != null) {
                 allowed = null
                 live.offerChanged()
@@ -187,7 +186,7 @@ class PhoneProjection(private val context: Context, private val live: PhoneLive)
                     encode(joined)
                 } catch (t: Throwable) {
                     if (!over.get()) Log.i(TAG, "live: screen sharing ended: ${t.javaClass.simpleName}: ${t.message}")
-                    stop(null, here = true)
+                    stop(if (line == null) "${live.deviceName(watcher)} didn’t connect." else null, here = true)
                 }
             }
         }
@@ -381,7 +380,7 @@ class ShowPhoneActivity : ComponentActivity() {
         // The helper shows the screen with no question, and the Mac can use it too.
         if (Kind.SCREEN in helper.sends && !live.projection.waiting) {
             val request = Request(kind = Kind.SCREEN, display = Request.MAIN_DISPLAY, control = true)
-            live.invite(to, request, Output.WINDOW).whenComplete { _, error ->
+            live.invite(to, request).whenComplete { _, error ->
                 if (error != null) runOnUiThread { Toast.makeText(this, (error.cause ?: error).message, Toast.LENGTH_LONG).show() }
             }
             finish()

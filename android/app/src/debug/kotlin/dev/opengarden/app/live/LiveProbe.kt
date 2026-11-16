@@ -31,7 +31,6 @@ import dev.opengarden.core.live.Request
 import org.json.JSONObject
 import java.io.File
 import java.io.IOException
-import java.util.UUID
 import java.util.concurrent.LinkedBlockingDeque
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -42,7 +41,7 @@ import kotlin.math.PI
 import kotlin.math.sin
 
 /**
- * Debug builds only: tries the phone's live pieces with no Mac and no core-live, from adb. Logs
+ * Debug builds only: tries the phone's live pieces with no Mac and no helper, from adb. Logs
  * under the tag LiveProbe.
  *
  *     # an H.264 or H.265 file (Annex-B), into the app's own folder:
@@ -55,6 +54,8 @@ import kotlin.math.sin
  *     ... --es what relay [--ei kbps 3000]
  *         the same, but through a Relay from a stand-in helper, over a stand-in connection that
  *         carries at most that many kilobits a second: the relay should skip to key frames
+ *     ... --ez real true      (with viewer or relay) over core's own LiveChannel on 127.0.0.1,
+ *         encrypted, instead of the stand-in connection
  *     ... --es what codecs     the decoders and encoders, and which have a low-latency mode
  *     ... --es what offer      what this phone offers now
  *
@@ -81,9 +82,15 @@ class LiveProbe : Activity() {
                 } else {
                     val stream = TestStream(file, codec, fps, tone)
                     say("${file.name}: ${stream.frames.size} pictures, ${stream.frames.count { it.key }} key, ${stream.width}x${stream.height} by its setup")
-                    val session = "probe-" + UUID.randomUUID().toString().take(8)
+                    val real = intent.getBooleanExtra("real", false)
+                    // A session id as core makes them: 16 random bytes, base64url.
+                    val session = java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(ByteArray(16).also { java.security.SecureRandom().nextBytes(it) })
                     val request = Request(kind = Kind.COMPUTER, audio = if (tone) AudioWant(divert = true) else null, control = true)
-                    val connect: () -> LiveLine = if (what == "viewer") ({ FileLine(stream) }) else relay(stream, session, intent.getIntExtra("kbps", 0))
+                    val connect: () -> LiveLine = when {
+                        what == "relay" -> relay(stream, session, intent.getIntExtra("kbps", 0), real)
+                        real -> channel(session) { line -> FileSource(stream, line).run() }
+                        else -> ({ FileLine(stream) })
+                    }
                     live.show(Watch(session, "probe", "Test picture", DeviceKind.MAC, request, Output.WINDOW, connect), this)
                 }
             }
@@ -106,16 +113,42 @@ class LiveProbe : Activity() {
         say("decodes ${Codecs.decodes}, encodes ${Codecs.encodes}")
     }
 
-    /** The file through a Relay, from a stand-in helper, to the viewer over a stand-in connection. */
-    private fun relay(stream: TestStream, session: String, kbps: Int): () -> LiveLine {
-        val (relaySide, viewerSide) = PipeLine.pair(kbps)
+    /** The file through a Relay, from a stand-in helper, to the viewer over a stand-in connection (or core's). */
+    private fun relay(stream: TestStream, session: String, kbps: Int, real: Boolean): () -> LiveLine {
         val helper = FakeHelper(stream)
-        val relay = Relay(session, 1, Request(kind = Kind.SCREEN), "probe", helper) { _, why, here -> say("relay stopped (${why ?: "no reason"}, here=$here)") }
+        val relay = Relay(session, 1, Request(kind = Kind.SCREEN), "probe", "The test viewer", helper) { _, why, here -> say("relay stopped (${why ?: "no reason"}, here=$here)") }
         helper.relay = relay
         relay.started.complete(JSONObject().put("ok", true))
         helper.start()
+        if (real) {
+            val key = ByteArray(32).also { java.security.SecureRandom().nextBytes(it) }
+            val listener = LiveChannel.Listener(session, key)
+            relay.begin { ChannelLine(listener.accept()).also { listener.close() } }
+            return { ChannelLine(LiveChannel.connect(listOf("127.0.0.1"), listener.port, session, key)) }
+        }
+        val (relaySide, viewerSide) = PipeLine.pair(kbps)
         relay.begin { relaySide }
         return { viewerSide }
+    }
+
+    /**
+     * Core's own connection on this phone: a listener whose one watcher is the viewer, and
+     * [source] run on the source's end once it is in.
+     */
+    private fun channel(session: String, source: (LiveLine) -> Unit): () -> LiveLine {
+        val key = ByteArray(32).also { java.security.SecureRandom().nextBytes(it) }
+        val listener = LiveChannel.Listener(session, key)
+        thread(name = "probe-source", isDaemon = true) {
+            try {
+                val line = ChannelLine(listener.accept())
+                listener.close()
+                say("the viewer is in, over LiveChannel")
+                source(line)
+            } catch (t: Throwable) {
+                say("source: ${t.javaClass.simpleName}: ${t.message}")
+            }
+        }
+        return { ChannelLine(LiveChannel.connect(listOf("127.0.0.1"), listener.port, session, key)) }
     }
 
     companion object {
@@ -314,6 +347,30 @@ class InputCount {
             said = now
             LiveProbe.say("input: " + counts.entries.joinToString { "${it.key}×${it.value}" })
             counts.clear()
+        }
+    }
+}
+
+/** A test source on core's own connection: plays the file, and hears what the viewer sends. */
+class FileSource(private val stream: TestStream, private val line: LiveLine) {
+    fun run() {
+        val inputs = InputCount()
+        val player = Player(stream, { f -> runCatching { line.send(f.track, f.flags, f.pts, f.payload) } }) { json -> runCatching { line.sendJson(Tracks.CONTROL, json) } }
+        player.start()
+        try {
+            while (true) {
+                val frame = line.receive()
+                val json = String(frame.payload, Charsets.UTF_8)
+                if (frame.track == Tracks.INPUT) inputs.add(json) else {
+                    LiveProbe.say("control from the viewer: $json")
+                    if (JSONObject(json).optString("t") == "keyframe") player.keyFrame()
+                }
+            }
+        } catch (t: Throwable) {
+            LiveProbe.say("the viewer's connection ended: ${t.javaClass.simpleName}")
+        } finally {
+            player.stop()
+            line.close()
         }
     }
 }

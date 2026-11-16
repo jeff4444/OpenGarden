@@ -52,6 +52,8 @@ class Relay(
     val slot: Int,
     val request: Request,
     val watcher: String,
+    /** The watcher's name, for the words when it never connects. */
+    private val watcherName: String,
     private val helper: HelperPort,
     /** Called once, when the relay has stopped: [why] in words, [here] if it ended at this end. */
     private val stopped: (Relay, String?, Boolean) -> Unit,
@@ -149,7 +151,8 @@ class Relay(
                 accept()
             } catch (t: Throwable) {
                 Log.i(TAG, "relay $slot: the watcher didn't connect: ${t.javaClass.simpleName}")
-                stop(null, here = true)
+                // The core can't see the watcher arrive, so it is told here (requests.md, live-core).
+                if (!over.get()) stop("$watcherName didn’t connect.", here = true)
                 return@thread
             }
             if (over.get()) {

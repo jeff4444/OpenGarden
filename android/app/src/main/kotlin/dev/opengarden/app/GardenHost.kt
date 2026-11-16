@@ -160,6 +160,8 @@ class GardenHost(private val context: Context) {
     val live = LiveService(member, liveHost, File(context.noBackupFilesDir, "live"))
 
     init {
+        // What a session's hello says is at this end.
+        dev.opengarden.core.live.LiveChannel.app = "OpenGarden ${me.kavishdevar.librepods.BuildConfig.VERSION_NAME} Android"
         liveHost.attach(live)
         member.add(live)
         // The helper coming, going or saying what it can do changes what this phone offers.

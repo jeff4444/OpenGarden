@@ -21,8 +21,6 @@ package dev.opengarden.app.live
 import dev.opengarden.core.live.Codec
 import dev.opengarden.core.live.Kind
 import dev.opengarden.core.live.LiveChannel
-import dev.opengarden.core.live.Output
-import dev.opengarden.core.live.Request
 import kotlinx.serialization.json.Json
 import org.json.JSONObject
 import java.io.Closeable
@@ -111,17 +109,4 @@ internal object LiveJson {
         Codec.AAC -> "aac"
         Codec.PCM -> "pcm"
     }
-
-    fun request(request: Request): String = json.encodeToString(Request.serializer(), request)
-
-    fun request(text: String): Request = json.decodeFromString(Request.serializer(), text)
-
-    fun output(name: String?): Output = when (name) {
-        "none" -> Output.NONE
-        "preview" -> Output.PREVIEW
-        "webcam" -> Output.WEBCAM
-        else -> Output.WINDOW
-    }
-
-    fun name(output: Output): String = output.name.lowercase()
 }

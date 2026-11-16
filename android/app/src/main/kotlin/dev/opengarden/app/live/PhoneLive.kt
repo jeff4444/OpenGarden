@@ -89,8 +89,8 @@ import java.util.concurrent.TimeoutException
  *   Android's own screen sharing, started here ([PhoneProjection]); kinds another feature can
  *   send itself (the Camera feature's in-app camera) go to its [Sender].
  * - **Watching** a computer opens [ScreenViewer], full screen; sound only plays here ([SoundWatch]).
- * - **Asking a computer to watch** this phone ("Play on", "Show this phone on") goes as [invite],
- *   until the contract has a message of its own for it (requests.md, 1).
+ * - **Asking a computer to watch** this phone ("Play on", "Show this phone on") is [invite]: it
+ *   asks back for what it was invited to watch.
  */
 class PhoneLive(
     private val context: Context,
@@ -273,7 +273,7 @@ class PhoneLive(
         } catch (t: Throwable) {
             throw LiveError(LiveError.Code.FAILED, "$name couldn’t make the connection.", t)
         }
-        val relay = Relay(session, slot, request, watcher, port) { done, why, here -> relayStopped(done, why, here) }
+        val relay = Relay(session, slot, request, watcher, deviceName(watcher), port) { done, why, here -> relayStopped(done, why, here) }
         relay.onDivert = { update() }
         bySlot[slot] = relay
         relays[session] = relay
@@ -447,14 +447,11 @@ class PhoneLive(
         notifications.notify(LiveNotice.READY_ID, notification)
     }
 
-    // ---- Opening what another device sent ("Open on Mac" from a Mac, or a Mac asking to be watched)
+    // ---- Opening what another device sent (a link "Open on" a phone)
 
     override fun open(url: String, at: Double?, from: String) {
-        if (url.startsWith(INVITE)) {
-            invited(Uri.parse(url), from)
-            return
-        }
         val uri = Uri.parse(Playing.at(url, at))
+        // OpenGarden's own links (opengarden:) mean nothing on a phone yet; only web addresses open.
         if (uri.scheme?.lowercase() !in setOf("http", "https")) {
             Log.i(TAG, "live: only web addresses are opened here (${uri.scheme})")
             return
@@ -475,28 +472,14 @@ class PhoneLive(
         context.getSystemService(NotificationManager::class.java).notify(LiveNotice.LINK_ID, notification)
     }
 
-    /** Another device asked this phone to watch it ("Show this Mac on Pixel 10 Pro"). */
-    private fun invited(uri: Uri, from: String) {
-        val request = runCatching { LiveJson.request(String(Base64.getUrlDecoder().decode(uri.getQueryParameter("r")), Charsets.UTF_8)) }.getOrNull()
-        if (request == null || request.kind !in offer().shows) {
-            Log.i(TAG, "live: an invitation this phone can't take")
-            return
-        }
-        val live = service ?: return
-        runCatching { live.start(from, request, LiveJson.output(uri.getQueryParameter("o"))) }
-            .onFailure { Log.i(TAG, "live: couldn't start what was asked: ${it.javaClass.simpleName}") }
-    }
-
     /**
-     * Asks [device] to watch this phone: it then asks for [request] as if it had started it there.
-     * A stand-in for a message of its own (requests.md, 1): an OPEN of an `opengarden:` address.
+     * Asks [device] to watch this phone (INVITE): it then asks for [request] as if it had started
+     * it there, into a window for a picture and nowhere for sound alone.
      */
-    fun invite(device: String, request: Request, output: Output = Output.WINDOW): CompletableFuture<Unit> {
-        val r = Base64.getUrlEncoder().withoutPadding().encodeToString(LiveJson.request(request).toByteArray(Charsets.UTF_8))
-        val url = "$INVITE?r=$r&o=${LiveJson.name(output)}"
+    fun invite(device: String, request: Request): CompletableFuture<Unit> {
         val live = service ?: return CompletableFuture.failedFuture(LiveError(LiveError.Code.FAILED, "Live sessions aren’t ready on $name."))
         return try {
-            live.open(device, url, null)
+            live.invite(device, request)
         } catch (t: Throwable) {
             CompletableFuture.failedFuture(LiveError(LiveError.Code.FAILED, "Live sessions aren’t ready on $name.", t))
         }
@@ -547,7 +530,7 @@ class PhoneLive(
     fun playOn(device: String): CompletableFuture<Unit> {
         remember(device)
         val request = Request(kind = Kind.APP, app = Playing.app(context), video = null, audio = AudioWant(divert = true), control = false)
-        return invite(device, request, Output.NONE)
+        return invite(device, request)
     }
 
     /** What plays on another device now, if anything. */
@@ -569,7 +552,7 @@ class PhoneLive(
             audio = null,
             control = true,
         )
-        invite(relay.watcher, request, Output.WINDOW).exceptionally { t ->
+        invite(relay.watcher, request).exceptionally { t ->
             Log.i(TAG, "live: the picture couldn't be asked for: ${t.javaClass.simpleName}")
             null
         }
@@ -659,9 +642,6 @@ class PhoneLive(
 
         /** The wake lock is let go after this long even if something forgets it. */
         private const val LOCK_MS = 6 * 60 * 60 * 1000L
-
-        /** An OPEN of this address asks the device to watch the asker (requests.md, 1). */
-        const val INVITE = "opengarden://live/watch"
 
         /** An OPEN of this, and a file's name, opens what was just sent to Downloads (requests.md, 4). */
         const val DOWNLOADS = "opengarden://downloads/"
