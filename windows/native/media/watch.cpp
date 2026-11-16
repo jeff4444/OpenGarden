@@ -49,7 +49,14 @@ void WatchSession::start() {
         Mirror::Setup look{setup.title, setup.kind, setup.control, !setup.audio.empty(), setup.divert, setup.separate, setup.via, setup.hidden};
         Mirror::Events events;
         events.input = [weak](std::wstring const& name, bridge::JsonObject const& fields) {
-            if (auto self = weak.lock()) self->send(track::INPUT, name, fields);
+            if (auto self = weak.lock()) {
+                {
+                    std::lock_guard<std::mutex> held(self->inputsLock);
+                    self->inputKinds[name]++;
+                    self->inputs++;
+                }
+                self->send(track::INPUT, name, fields);
+            }
         };
         events.control = [weak](std::wstring const& name, bridge::JsonObject const& fields) {
             if (auto self = weak.lock()) self->send(track::CONTROL, name, fields);
@@ -243,6 +250,13 @@ void WatchSession::send(uint8_t track, std::wstring const& name, bridge::JsonObj
     }
 }
 
+std::wstring WatchSession::inputSummary() {
+    std::lock_guard<std::mutex> held(inputsLock);
+    std::wstring out;
+    for (auto const& [kind, count] : inputKinds) out += (out.empty() ? L"" : L", ") + std::to_wstring(count) + L" " + kind;
+    return out;
+}
+
 void WatchSession::control(std::wstring const& name, bridge::JsonObject const& fields) {
     if (name == L"divert" && player) player->mute(!bridge::flag(fields, L"on"));
     send(track::CONTROL, name, fields);
@@ -254,7 +268,7 @@ void WatchSession::finish(std::optional<std::wstring> why, bool tellApp, bool te
     ended = true;
     bridge::log(L"watch " + shortId() + L": ended" + (why ? L": " + *why : L"") + (byPerson ? L" (closed here)" : tellApp ? L"" : L" (by the app)") + L"; " +
                 std::to_wstring(pictures.load()) + L" pictures, " + std::to_wstring(refused.load()) + L" refused, " + std::to_wstring(asked.load()) +
-                L" key frames asked for");
+                L" key frames asked for" + (player ? L"; sound: " + player->tally() : L"") + (inputs ? L"; input sent: " + inputSummary() : L""));
     std::shared_ptr<Channel> closing;
     {
         std::lock_guard<std::mutex> held(channelLock);

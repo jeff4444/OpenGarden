@@ -64,6 +64,16 @@ bool Player::configure(std::wstring const& codec, int rate, int channels) {
     return codec == L"pcm" || (codec == L"opus" && OpusDecoder::can());
 }
 
+std::wstring Player::tally() {
+    std::lock_guard<std::mutex> held(lock);
+    std::wstring out = std::to_wstring(packets) + L" " + codec + L" packets";
+    if (undecoded) out += L" (" + std::to_wstring(undecoded) + L" not decoded)";
+    out += opened ? L", " + std::to_wstring(framesPlayed * 1000 / std::max(rate, 1)) + L" ms played, ran dry " + std::to_wstring(dry) + L" times"
+                  : std::wstring(L", no output opened");
+    if (muted) out += L", quiet here";
+    return out;
+}
+
 void Player::packet(Bytes const& data, bool config) {
     std::wstring now;
     int count;
@@ -71,6 +81,7 @@ void Player::packet(Bytes const& data, bool config) {
         std::lock_guard<std::mutex> held(lock);
         now = codec;
         count = channels;
+        if (!config) packets++;
     }
     if (now == L"pcm") {
         if (!config) write(reinterpret_cast<int16_t const*>(data.data()), data.size() / (2 * static_cast<size_t>(count)), count);
@@ -94,9 +105,13 @@ void Player::packet(Bytes const& data, bool config) {
             opusFailed = true;
         }
     }
-    if (!opus) return;
     decoded.clear();
-    if (opus->decode(data, decoded)) write(decoded.data(), decoded.size() / static_cast<size_t>(opus->channels()), opus->channels());
+    if (opus && opus->decode(data, decoded)) {
+        write(decoded.data(), decoded.size() / static_cast<size_t>(opus->channels()), opus->channels());
+    } else {
+        std::lock_guard<std::mutex> held(lock);
+        undecoded++;
+    }
 }
 
 void Player::write(int16_t const* samples, size_t frames, int channels) {
@@ -161,6 +176,10 @@ void Player::run() {
             changed.wait_for(held, std::chrono::seconds(1), [this] { return stopping.load() || reopen; });
             continue;
         }
+        {
+            std::lock_guard<std::mutex> held(lock);
+            opened = true;
+        }
         REFERENCE_TIME streamLatency = 0;
         client->GetStreamLatency(&streamLatency);
         outputDelay = streamLatency / 10 + static_cast<int64_t>(bufferFrames) * 1'000'000 / openRate;
@@ -192,6 +211,10 @@ void Player::run() {
                 for (UINT32 i = 0; i < room; i++) {
                     if (priming || filled == 0) {
                         // Ran dry: silence until it has its target again.
+                        if (wasPlaying) {
+                            dry++;
+                            wasPlaying = false;
+                        }
                         priming = true;
                         out[i * 2] = 0;
                         out[i * 2 + 1] = 0;
@@ -202,6 +225,8 @@ void Player::run() {
                         readAt = (readAt + 1) % capacity;
                         filled--;
                     }
+                    wasPlaying = true;
+                    framesPlayed++;
                     bool quiet = muted.load();
                     out[i * 2] = quiet ? 0 : ring[readAt * 2];
                     out[i * 2 + 1] = quiet ? 0 : ring[readAt * 2 + 1];

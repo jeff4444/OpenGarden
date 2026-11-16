@@ -67,6 +67,7 @@ private:
     void askKeyFrame();
     void send(uint8_t track, std::wstring const& name, bridge::JsonObject const& fields);
     std::wstring shortId() const { return setup.id.substr(0, 6); }
+    std::wstring inputSummary();
 
     Setup setup;
     std::shared_ptr<Gpu> gpu;
@@ -91,6 +92,9 @@ private:
     std::atomic<int> asked{0};
     int64_t startedAt = 0;
     int64_t firstPictureAt = 0;
+    std::mutex inputsLock;
+    std::map<std::wstring, int> inputKinds;
+    std::atomic<int> inputs{0};
 };
 
 } // namespace live

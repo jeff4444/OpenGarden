@@ -38,6 +38,9 @@ public:
 
     void stop();
 
+    /** How the sound went, for the notes: packets in, sound out, times it ran dry, the output used. */
+    std::wstring tally();
+
 private:
     void run();
     void write(int16_t const* samples, size_t frames, int channels);
@@ -66,6 +69,14 @@ private:
     Bytes opusHead;
     bool opusFailed = false;
     std::vector<int16_t> decoded;
+
+    // For the notes (under lock).
+    int packets = 0;
+    int undecoded = 0;
+    int64_t framesPlayed = 0;
+    int dry = 0;
+    bool wasPlaying = false;
+    bool opened = false;
 };
 
 } // namespace live
