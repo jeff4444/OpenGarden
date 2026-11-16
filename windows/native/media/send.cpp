@@ -160,33 +160,26 @@ void SendSession::prepare() {
             h = std::max<double>(h, r.bottom - r.top);
         }
     }
-    double pickedW = w, pickedH = h;
-    if (video.HasKey(L"exact") && video.GetNamedValue(L"exact").ValueType() == winrt::Windows::Data::Json::JsonValueType::Object) {
-        auto exact = video.GetNamedObject(L"exact");
-        w = bridge::number(exact, L"width", w);
-        h = bridge::number(exact, L"height", h);
-    } else if (std::max(w, h) > maxSide) {
-        double scale = maxSide / std::max(w, h);
-        w *= scale;
-        h *= scale;
+    auto [madeWidth, madeHeight] = madeSize(w, h);
+    bridge::log(L"session " + id.substr(0, 6) + L": " + std::to_wstring(static_cast<int>(w)) + L"x" + std::to_wstring(static_cast<int>(h)) + L" picked, " +
+                std::to_wstring(madeWidth) + L"x" + std::to_wstring(madeHeight) + L" sent");
+    {
+        std::lock_guard<std::mutex> held(codingLock);
+        sourceWidth = static_cast<int>(w);
+        sourceHeight = static_cast<int>(h);
     }
-    // The encoder takes nothing much smaller (AMD's refuses 64x64): a small window is shown in the
-    // middle of a picture of at least this, on black.
-    constexpr int SMALLEST = 128;
-    int madeWidth = std::max(SMALLEST, static_cast<int>(w) & ~1);
-    int madeHeight = std::max(SMALLEST, static_cast<int>(h) & ~1);
-    bridge::log(L"session " + id.substr(0, 6) + L": " + std::to_wstring(static_cast<int>(pickedW)) + L"x" + std::to_wstring(static_cast<int>(pickedH)) +
-                L" picked, " + std::to_wstring(madeWidth) + L"x" + std::to_wstring(madeHeight) + L" sent");
     int rate = fps, bits = bitrate;
     auto device = gpu;
-    std::thread([self, device, madeWidth, madeHeight, rate, bits] {
+    int made1 = ++encoderMade;
+    std::thread([self, device, madeWidth, madeHeight, rate, bits, made1] {
         winrt::init_apartment(winrt::apartment_type::multi_threaded);
         try {
             int64_t began = nowMicroseconds();
             auto made = device ? device : Gpu::make();
             auto converting = std::make_shared<Converter>(made, madeWidth, madeHeight);
-            auto encoding = std::make_shared<VideoEncoder>(made, madeWidth, madeHeight, rate, bits,
-                                                           [self](VideoEncoder::Unit&& unit) { self->encoded(std::move(unit)); });
+            auto encoding = std::make_shared<VideoEncoder>(made, madeWidth, madeHeight, rate, bits, [self, made1](VideoEncoder::Unit&& unit) {
+                if (made1 == self->encoderMade) self->encoded(std::move(unit));
+            });
             bridge::log(L"encoder " + encoding->name + L" ready in " + std::to_wstring((nowMicroseconds() - began) / 1000) + L" ms");
             bridge::post([self, made, converting, encoding, madeWidth, madeHeight] {
                 self->preparing = false;
@@ -195,8 +188,11 @@ void SendSession::prepare() {
                     return;
                 }
                 self->gpu = made;
-                self->converter = converting;
-                self->encoder = encoding;
+                {
+                    std::lock_guard<std::mutex> held(self->codingLock);
+                    self->converter = converting;
+                    self->encoder = encoding;
+                }
                 self->width = madeWidth;
                 self->height = madeHeight;
                 self->begin();
@@ -215,6 +211,103 @@ void SendSession::prepare() {
             });
         }
     }).detach();
+}
+
+std::pair<int, int> SendSession::madeSize(double w, double h) const {
+    auto video = request.HasKey(L"video") ? request.GetNamedObject(L"video") : bridge::JsonObject();
+    if (video.HasKey(L"exact") && video.GetNamedValue(L"exact").ValueType() == winrt::Windows::Data::Json::JsonValueType::Object) {
+        auto exact = video.GetNamedObject(L"exact");
+        w = bridge::number(exact, L"width", w);
+        h = bridge::number(exact, L"height", h);
+    } else if (std::max(w, h) > maxSide) {
+        double scale = maxSide / std::max(w, h);
+        w *= scale;
+        h *= scale;
+    }
+    // The encoder takes nothing much smaller (AMD's refuses 64x64): a small window is shown in the
+    // middle of a picture of at least this, on black.
+    constexpr int SMALLEST = 128;
+    return {std::max(SMALLEST, static_cast<int>(w) & ~1), std::max(SMALLEST, static_cast<int>(h) & ~1)};
+}
+
+/**
+ * The pictures come at another size now (a window restored, resized, or picked before it was
+ * drawn, which says next to no size): the encoder is made again at the size those make, on a
+ * thread of its own, and the watcher told the new format; the old encoder's last units are
+ * dropped, and the new one starts with a key frame and its setup.
+ */
+void SendSession::resize(int w, int h) {
+    if (ended) {
+        resizing = false;
+        return;
+    }
+    auto [madeWidth, madeHeight] = madeSize(w, h);
+    if (madeWidth == width && madeHeight == height) {
+        std::lock_guard<std::mutex> held(codingLock);
+        sourceWidth = w;
+        sourceHeight = h;
+        resizing = false;
+        return;
+    }
+    bridge::log(L"session " + id.substr(0, 6) + L": the picture is " + std::to_wstring(w) + L"x" + std::to_wstring(h) + L" now, " + std::to_wstring(madeWidth) +
+                L"x" + std::to_wstring(madeHeight) + L" sent");
+    auto self = shared_from_this();
+    auto device = gpu;
+    int rate = fps, bits = bitrate;
+    std::thread([self, device, madeWidth, madeHeight, w, h, rate, bits] {
+        winrt::init_apartment(winrt::apartment_type::multi_threaded);
+        try {
+            int made = ++self->encoderMade;
+            auto converting = std::make_shared<Converter>(device, madeWidth, madeHeight);
+            auto encoding = std::make_shared<VideoEncoder>(device, madeWidth, madeHeight, rate, bits, [self, made](VideoEncoder::Unit&& unit) {
+                if (made == self->encoderMade) self->encoded(std::move(unit));
+            });
+            bridge::post([self, converting, encoding, madeWidth, madeHeight, w, h] {
+                if (self->ended) {
+                    encoding->close();
+                    self->resizing = false;
+                    return;
+                }
+                std::shared_ptr<VideoEncoder> old;
+                {
+                    std::lock_guard<std::mutex> held(self->codingLock);
+                    old = self->encoder;
+                    self->converter = converting;
+                    self->encoder = encoding;
+                    self->sourceWidth = w;
+                    self->sourceHeight = h;
+                }
+                self->width = madeWidth;
+                self->height = madeHeight;
+                {
+                    std::lock_guard<std::mutex> held(self->pictureLock);
+                    self->lastPicture = nullptr; // of the old size
+                }
+                self->sendFormat();
+                self->resizing = false;
+                if (old) std::thread([old] { old->close(); }).detach();
+            });
+        } catch (...) {
+            bridge::log(L"session " + self->id.substr(0, 6) + L": couldn't make the encoder again; the picture stays as it was");
+            bridge::post([self, w, h] {
+                std::lock_guard<std::mutex> held(self->codingLock);
+                self->sourceWidth = w;
+                self->sourceHeight = h;
+                self->resizing = false;
+            });
+        }
+    }).detach();
+}
+
+void SendSession::sendFormat() {
+    bridge::JsonObject format;
+    bridge::putNumber(format, L"width", width);
+    bridge::putNumber(format, L"height", height);
+    bridge::putNumber(format, L"rotation", 0);
+    bridge::putFlag(format, L"mirrored", false);
+    bridge::putText(format, L"codec", L"h264");
+    bridge::putNumber(format, L"fps", fps);
+    control(L"format", format);
 }
 
 void SendSession::arrived(std::shared_ptr<Channel> connected) {
@@ -247,14 +340,7 @@ void SendSession::begin() {
         auto self = shared_from_this();
         bridge::log(L"sending " + std::to_wstring(width) + L"x" + std::to_wstring(height) + L" with " + encoder->name);
         outbox.wantKey = [self] { self->keyFrame(); };
-        bridge::JsonObject format;
-        bridge::putNumber(format, L"width", width);
-        bridge::putNumber(format, L"height", height);
-        bridge::putNumber(format, L"rotation", 0);
-        bridge::putFlag(format, L"mirrored", false);
-        bridge::putText(format, L"codec", L"h264");
-        bridge::putNumber(format, L"fps", fps);
-        control(L"format", format);
+        sendFormat();
         if (wantsSound && !sound) {
             bridge::JsonObject audio;
             bridge::putText(audio, L"codec", L"pcm");
@@ -301,13 +387,28 @@ void SendSession::picture(Picture const& p) {
         lastAt = p.pts;
         return;
     }
-    auto converted = converter->convert(p.texture, p.width, p.height);
+    std::shared_ptr<Converter> converting;
+    std::shared_ptr<VideoEncoder> encoding;
+    bool otherSize;
+    {
+        std::lock_guard<std::mutex> held(codingLock);
+        converting = converter;
+        encoding = encoder;
+        otherSize = sourceWidth > 0 && (std::abs(p.width - sourceWidth) > 2 || std::abs(p.height - sourceHeight) > 2);
+    }
+    if (otherSize && !resizing.exchange(true)) {
+        auto self = shared_from_this();
+        int w = p.width, h = p.height;
+        bridge::post([self, w, h] { self->resize(w, h); });
+    }
+    if (!converting) return;
+    auto converted = converting->convert(p.texture, p.width, p.height);
     {
         std::lock_guard<std::mutex> held(pictureLock);
         lastPicture = converted;
         lastAt = p.pts;
     }
-    if (auto e = encoder) e->encode(converted, p.pts);
+    if (encoding) encoding->encode(converted, p.pts);
 }
 
 void SendSession::encoded(VideoEncoder::Unit&& unit) {
@@ -334,7 +435,11 @@ void SendSession::encoded(VideoEncoder::Unit&& unit) {
  * picture is encoded again if no new one comes soon.
  */
 void SendSession::keyFrame() {
-    auto e = encoder;
+    std::shared_ptr<VideoEncoder> e;
+    {
+        std::lock_guard<std::mutex> held(codingLock);
+        e = encoder;
+    }
     if (!e) return;
     e->keyFrame();
     int64_t asked = nowMicroseconds();
@@ -347,7 +452,12 @@ void SendSession::keyFrame() {
                 if (self->lastAt >= asked || self->paused || self->ended) return;
                 picture = self->lastPicture;
             }
-            if (picture && self->encoder) self->encoder->encode(picture, nowMicroseconds());
+            std::shared_ptr<VideoEncoder> encoding;
+            {
+                std::lock_guard<std::mutex> held(self->codingLock);
+                encoding = self->encoder;
+            }
+            if (picture && encoding) encoding->encode(picture, nowMicroseconds());
         });
     });
 }
@@ -422,8 +532,12 @@ void SendSession::heard(bridge::JsonObject const& message) {
         std::wstring display = bridge::text(message, L"display");
         // The picture starts again, same session: the watcher hears its new format, then a key frame.
         stopCapture();
-        encoder.reset();
-        converter.reset();
+        {
+            std::lock_guard<std::mutex> held(codingLock);
+            encoder.reset();
+            converter.reset();
+            sourceWidth = sourceHeight = 0;
+        }
         sound.reset();
         if (!display.empty()) {
             item = nullptr;
@@ -468,6 +582,7 @@ void SendSession::finish(std::optional<std::wstring> why, bool tellApp, bool tel
     bridge::after(300, [self] {
         self->outbox.close();
         if (self->channel) self->channel->close();
+        std::lock_guard<std::mutex> held(self->codingLock);
         self->encoder.reset();
         all.erase(self->id);
     });
