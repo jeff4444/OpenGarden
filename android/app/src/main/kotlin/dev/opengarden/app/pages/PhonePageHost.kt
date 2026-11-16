@@ -72,6 +72,13 @@ fun rememberPhonePageHost(): PageHost {
                 if (activity == null) then(true) else dev.opengarden.app.camera.AppCamera.ensurePermission(activity, then)
             }
 
+            // The camera window needs the helper: where it was never set up, there is no row for it.
+            override val cameraWindow: (() -> Unit)? = if (dev.opengarden.helper.HelperLink.of(context).isSetUp()) {
+                { context.startActivity(Intent(context, dev.opengarden.app.camera.CameraWindowActivity::class.java)) }
+            } else {
+                null
+            }
+
             override fun image(bytes: ByteArray): ImageBitmap? =
                 runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap() }.getOrNull()
 

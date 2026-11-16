@@ -273,8 +273,25 @@ class LiveService(
             future.completeExceptionally(LiveError(LiveError.Code.NOT_OFFERED, "$selfName can't show ${noun(request.kind, article = true)} from another device."))
             return future
         }
-        ask(Starting(device, request, output, future)) { id -> encode(REQUEST, Asking.serializer(), Asking(id, request)) }
+        // Only codecs this device can play: the source takes the first it can make, and a request
+        // started elsewhere (an invitation) carries the inviter's own list.
+        val fitted = fitted(request)
+        ask(Starting(device, fitted, output, future)) { id -> encode(REQUEST, Asking.serializer(), Asking(id, fitted)) }
         return future
+    }
+
+    /**
+     * [request] with its codec lists cut to what this device decodes, in the same order. A list
+     * none of whose codecs it decodes is left as it was: the source then says what it can't do.
+     */
+    private fun fitted(request: Request): Request {
+        val decodes = runCatching { ownOffer().decodes }.getOrDefault(emptySet())
+        if (decodes.isEmpty()) return request
+        fun cut(codecs: List<Codec>) = codecs.filter { it in decodes }.ifEmpty { codecs }
+        return request.copy(
+            video = request.video?.let { it.copy(codecs = cut(it.codecs)) },
+            audio = request.audio?.let { it.copy(codecs = cut(it.codecs)) },
+        )
     }
 
     /** Why [device] can't be asked anything now, or null if it can. */

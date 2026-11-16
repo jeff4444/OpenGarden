@@ -213,6 +213,8 @@ class LiveServiceTest {
         val phoneHeard = heard(phone)
         val request = Request(Kind.SCREEN, display = Request.MAIN_DISPLAY, control = true)
         val id = mac.live.start(phone.id, request, Output.PREVIEW).await()
+        // What the Mac asks for: its own codecs only, so PCM is cut from the sound.
+        val asked = request.copy(audio = request.audio!!.copy(codecs = listOf(Codec.OPUS)))
         eventually("both ends are connected") { phone.host!!.sending[id] != null && mac.host!!.watching[id] != null }
 
         // The grant: the phone's address on its link to the Mac first, a fresh key, the codecs chosen.
@@ -223,7 +225,7 @@ class LiveServiceTest {
         assertEquals(32, grant.key.base64UrlToBytes().size)
         assertEquals(Codec.H264, grant.video)
         assertEquals(Codec.OPUS, grant.audio)
-        assertEquals(request, phone.host!!.requests[id])
+        assertEquals(asked, phone.host!!.requests[id])
         assertEquals(Output.PREVIEW, mac.host!!.outputs[id])
 
         val watched = mac.live.sessions.single()
@@ -231,7 +233,7 @@ class LiveServiceTest {
         assertEquals(phone.id, watched.peer)
         assertFalse(watched.sending)
         assertEquals(Output.PREVIEW, watched.output)
-        assertEquals(request, watched.request)
+        assertEquals(asked, watched.request)
         val sent = phone.live.sessions.single()
         assertEquals(id, sent.id)
         assertEquals(mac.id, sent.peer)
@@ -437,7 +439,8 @@ class LiveServiceTest {
         val watched = mac.live.sessions.single()
         assertFalse(watched.sending)
         assertEquals(phone.id, watched.peer)
-        assertEquals(sound, watched.request)
+        // The Mac asks back with the codecs it plays: PCM, which it doesn't, is cut.
+        assertEquals(sound.copy(audio = sound.audio!!.copy(codecs = listOf(Codec.OPUS))), watched.request)
         assertEquals(Output.NONE, watched.output)
         assertTrue(phone.live.sessions.single().sending)
 
@@ -445,7 +448,7 @@ class LiveServiceTest {
         val screen = Request(Kind.SCREEN, display = Request.MAIN_DISPLAY)
         phone.live.invite(mac.id, screen).await()
         eventually("a second session, in a window") { mac.live.sessions.size == 2 }
-        assertEquals(Output.WINDOW, mac.live.sessions.single { it.request == screen }.output)
+        assertEquals(Output.WINDOW, mac.live.sessions.single { it.request.kind == Kind.SCREEN }.output)
 
         // What the inviter has switched off is refused in words before anything is asked.
         phone.live.share(Kind.SCREEN, false)
@@ -476,5 +479,19 @@ class LiveServiceTest {
         Thread.sleep(200)
         assertEquals(1, mac.host!!.controls.size)
         assertEquals(1, macHeard.controls.size)
+    }
+
+    @Test
+    fun `a device asks only for the codecs it can play`() {
+        val mac = mac()
+        val phone = phone()
+        join(phone, mac)
+        // A watcher that plays H.264 and PCM only (a PC without the H.265 extension).
+        mac.host!!.now = mac.host.now.copy(decodes = setOf(Codec.H264, Codec.PCM))
+        mac.live.offerChanged()
+        val id = mac.live.start(phone.id, Request(Kind.SCREEN, display = Request.MAIN_DISPLAY)).await()
+        val asked = phone.host!!.requests[id]!!
+        assertEquals(listOf(Codec.H264), asked.video!!.codecs)
+        assertEquals(listOf(Codec.PCM), asked.audio!!.codecs)
     }
 }

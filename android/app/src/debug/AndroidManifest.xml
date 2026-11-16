@@ -41,6 +41,24 @@
             android:excludeFromRecents="true"
             android:taskAffinity=""
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+        <!-- adb shell am start -n dev.opengarden.dev/dev.opengarden.app.camera.CameraWindowProbe -es what open
+             (two dashes before "es"): the camera window with a test file as its camera, and
+             CameraWindowCheck in it. See CameraWindowProbe for the rest. Exported only so adb
+             can reach it. -->
+        <activity
+            android:name="dev.opengarden.app.camera.CameraWindowProbe"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+        <!-- The app the probe opens in the window: it counts and checks the window camera's
+             frames. Exported because the helper (the shell) starts it, on the window's display. -->
+        <activity
+            android:name="dev.opengarden.app.camera.CameraWindowCheck"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:taskAffinity="dev.opengarden.windowcheck"
+            android:theme="@android:style/Theme.Material.NoActionBar" />
         <provider
             android:name="dev.opengarden.helper.TestProvider"
             android:authorities="${applicationId}.test"

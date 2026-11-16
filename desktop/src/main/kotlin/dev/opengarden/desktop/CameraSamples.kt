@@ -31,7 +31,30 @@ import dev.opengarden.core.live.Request
 import dev.opengarden.core.live.Session
 import dev.opengarden.core.live.VideoWant
 import dev.opengarden.core.pages.Category
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import dev.opengarden.ui.CameraDesk
+import dev.opengarden.ui.CameraWindowChoices
+import dev.opengarden.ui.CameraWindowFrame
+import dev.opengarden.ui.CameraWindowPickScreen
+import dev.opengarden.ui.CameraWindowWords
+import dev.opengarden.ui.WindowApp
 import dev.opengarden.ui.DevicePageScreen
 import dev.opengarden.ui.FakeCameraLive
 import dev.opengarden.ui.FakeDevicePages
@@ -157,6 +180,7 @@ internal object CameraSamples {
                 override val here: String get() = "this phone"
                 override fun image(bytes: ByteArray) = desktopHost.image(bytes)
                 override val canPick: Boolean get() = true
+                override val cameraWindow: (() -> Unit)? = {}
             }
         }
         val pages = remember(away) { FakeDevicePages(roles, away = away) }
@@ -196,7 +220,44 @@ internal object CameraSamples {
         }
     }
 
+    /** The phone's camera window, from Pixel 10 Pro: the garden's cameras, and some apps. */
+    private fun windowCameras() = CameraWindowChoices.cameras(listOf(MAC to "Jeff’s MacBook Pro", SIX to "Pixel 6a"), live(Role.PIXEL_10_PRO)::offer)
+
+    private val windowApps = listOf("Meet", "WhatsApp", "Camera", "Instagram", "Zoom", "Teams", "Snapchat", "Signal", "Duo").map { WindowApp(it.lowercase(), it) }
+
+    private fun windowPick(name: String, dark: Boolean = false, note: String? = null) = Sample(name, 390, 844, dark) {
+        val cameras = windowCameras()
+        CameraWindowPickScreen(cameras, cameras.first(), {}, windowApps, {}, {}, note = note)
+    }
+
+    /** A made-up call inside the window, as the drawing has it: a gradient, a small picture of "You", three buttons. */
+    @Composable
+    private fun FakeCall() {
+        Box(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Color(0xFF3B4652), Color(0xFF5C6B73), Color(0xFF2E3338))))) {
+            BasicText("Sam is in the call", Modifier.padding(16.dp), style = TextStyle(color = Color.White.copy(alpha = 0.85f), fontSize = 13.sp))
+            Box(
+                Modifier.align(Alignment.BottomEnd).padding(end = 14.dp, bottom = 96.dp).size(112.dp, 150.dp).clip(RoundedCornerShape(16.dp))
+                    .background(Brush.linearGradient(listOf(Color(0xFF5D6B76), Color(0xFF8E9C9A), Color(0xFFC7B9A6)))),
+            )
+            Row(Modifier.align(Alignment.BottomCenter).padding(bottom = 20.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                listOf(Color.White.copy(alpha = 0.18f), Color.White.copy(alpha = 0.18f), Color(0xFFD93025)).forEach {
+                    Box(Modifier.size(52.dp).clip(CircleShape).background(it))
+                }
+            }
+        }
+    }
+
+    private fun windowFrame(name: String, dark: Boolean = false, status: String? = null) = Sample(name, 390, 844, dark) {
+        val mac = windowCameras().first()
+        CameraWindowFrame(CameraWindowWords.whose(mac), CameraWindowWords.inApp("Meet"), {}, {}, status) { if (status == null) FakeCall() }
+    }
+
     fun mac(): List<Sample> = listOf(
+        // The phone's camera window: choosing a camera, then an app; the app inside, under the bar.
+        windowPick("phone-camera-pick"),
+        windowPick("phone-camera-pick-dark", dark = true, note = "Jeff’s MacBook Pro stopped sending its camera."),
+        windowFrame("phone-camera-window"),
+        windowFrame("phone-camera-window-opening-dark", dark = true, status = CameraWindowWords.opening("Meet")),
         // Pixel 10 Pro's camera on the Mac, as drawn: live, three photos taken today, feeding FaceTime.
         macPage("mac-camera", PRO, withShots(live(Role.MACBOOK), PRO), webcam = webcam(PRO)),
         macPage("mac-camera-dark", PRO, withShots(live(Role.MACBOOK), PRO), dark = true, webcam = webcam(null)),

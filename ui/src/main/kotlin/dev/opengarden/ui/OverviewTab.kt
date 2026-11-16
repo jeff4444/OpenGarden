@@ -246,6 +246,7 @@ fun SharedWithGarden(sharing: Sharing, self: String, kind: DeviceKind? = null, n
         }
         if (live != null && live.hasScreenSwitch()) ScreenSwitches(live, self, phone = kind == DeviceKind.PHONE, first = offered.isEmpty())
         if (live != null && live.hasCameraSwitch()) CameraSwitch(live, self, names, first = offered.isEmpty() && !live.hasScreenSwitch())
+        if (kind == DeviceKind.PHONE) CameraWindowRow(first = offered.isEmpty() && live == null)
     }
     if (asking) {
         ConfirmSheet(
