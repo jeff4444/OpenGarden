@@ -12,6 +12,24 @@
 
 namespace live {
 
+namespace {
+std::atomic<int> opened{0};
+std::atomic<uint64_t> lastUsed{0};
+} // namespace
+
+VideoEncoder::Open::Open() {
+    opened++;
+    lastUsed = GetTickCount64();
+}
+
+VideoEncoder::Open::~Open() {
+    opened--;
+    lastUsed = GetTickCount64();
+}
+
+int encodersOpen() { return opened.load(); }
+uint64_t encoderLastUsed() { return lastUsed.load(); }
+
 void startMediaFoundation() {
     static bool started = SUCCEEDED(MFStartup(MF_VERSION, MFSTARTUP_NOSOCKET));
     if (!started) throw std::runtime_error("Media Foundation didn't start");
