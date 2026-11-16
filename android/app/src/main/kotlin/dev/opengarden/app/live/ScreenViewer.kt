@@ -150,7 +150,10 @@ class ScreenViewer : ComponentActivity() {
         }
 
         modifiers = Modifiers { held++ }
-        input = InputSender({ outgoing.offer(Tracks.INPUT to it.toString()) }, modifiers)
+        input = InputSender({ message ->
+            outgoing.offer(Tracks.INPUT to message.toString())
+            sentKinds.merge(message.optString("t"), 1, Int::plus)
+        }, modifiers)
         build(watch)
         status = "Connecting to ${watch.sourceName}…"
         connect(watch)
@@ -330,8 +333,12 @@ class ScreenViewer : ComponentActivity() {
         runCatching { unregisterReceiver(pipStop) }
     }
 
+    /** How many input messages of each kind went to the computer: logged as counts only, never what was typed. */
+    private val sentKinds = java.util.concurrent.ConcurrentHashMap<String, Int>()
+
     /** Ends this window's session, once. */
     private fun close() {
+        if (sentKinds.isNotEmpty()) android.util.Log.i("OpenGarden", "live: input sent: " + sentKinds.entries.joinToString { "${it.key} ${it.value}" })
         if (watch == null || !over.compareAndSet(false, true)) return
         decoder.stop()
         sound.stop()

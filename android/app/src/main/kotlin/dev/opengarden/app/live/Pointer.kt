@@ -339,6 +339,8 @@ class KeyInput(context: Context, private val input: InputSender) : View(context)
         outAttrs.imeOptions = EditorInfo.IME_FLAG_NO_EXTRACT_UI or EditorInfo.IME_FLAG_NO_FULLSCREEN or EditorInfo.IME_ACTION_NONE
         return object : BaseInputConnection(this, false) {
             override fun commitText(text: CharSequence, newCursorPosition: Int): Boolean {
+                // What was being composed is this text now: it goes once, not again on finishComposingText.
+                composing = null
                 input.text(text.toString())
                 return true
             }
