@@ -334,6 +334,25 @@ class KeyInput(context: Context, private val input: InputSender) : View(context)
 
     override fun onCheckIsTextEditor() = true
 
+    /**
+     * Keys that come as plain key events and not through the keyboard's connection: another app
+     * or a tool typing (an accessibility keyboard, `adb shell input`). A printable one goes as its
+     * text, so case and symbols come out as typed; an editing one as its key. Back is left alone.
+     * A hardware keyboard's keys never get here: the viewer takes them first.
+     */
+    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        val char = event.unicodeChar
+        if (char != 0 && !Character.isISOControl(char) && keyCode != KeyEvent.KEYCODE_SPACE) {
+            input.text(String(Character.toChars(char)))
+            return true
+        }
+        Keys.code(keyCode)?.let {
+            input.press(it, Keys.mods(event))
+            return true
+        }
+        return super.onKeyDown(keyCode, event)
+    }
+
     override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection {
         outAttrs.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
         outAttrs.imeOptions = EditorInfo.IME_FLAG_NO_EXTRACT_UI or EditorInfo.IME_FLAG_NO_FULLSCREEN or EditorInfo.IME_ACTION_NONE
