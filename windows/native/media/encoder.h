@@ -23,7 +23,17 @@ namespace live {
 /** Media Foundation, started once for the process; throws when it can't be. */
 void startMediaFoundation();
 
+/** How many encoders are open now, and when one was last made or let go (GetTickCount64): for keeping the encoder warm while idle. */
+int encodersOpen();
+uint64_t encoderLastUsed();
+
 class VideoEncoder {
+    /** Counted open from the start, so that one that fails to start is counted out again too. */
+    struct Open {
+        Open();
+        ~Open();
+    } counted;
+
 public:
     struct Unit {
         /** SPS and PPS, with start codes, before a key frame; empty otherwise. */

@@ -951,16 +951,27 @@ int wmain(int argc, wchar_t** argv) {
     }).detach();
 
     // A graphics card's encoder can take seconds to start the first time in a process (its driver
-    // loading): one is started and closed now, while nobody waits for it.
+    // loading), and again after it has been left alone a while (AMD's: 2.7 s after a quarter of an
+    // hour): one is started and closed now, while nobody waits for it, and again after five minutes
+    // with none open, never while one is being made or used. Noted when it had gone cold.
     std::thread([] {
         winrt::init_apartment(winrt::apartment_type::multi_threaded);
-        try {
-            int64_t began = live::nowMicroseconds();
-            auto gpu = live::Gpu::make();
-            live::VideoEncoder warm(gpu, 640, 360, 30, 1'000'000, nullptr);
-            warm.close();
-            bridge::log(L"encoder warmed in " + std::to_wstring((live::nowMicroseconds() - began) / 1000) + L" ms");
-        } catch (...) {
+        constexpr uint64_t IDLE_MS = 5 * 60 * 1000;
+        bool first = true;
+        while (true) {
+            if (first || (live::encodersOpen() == 0 && GetTickCount64() - live::encoderLastUsed() > IDLE_MS)) {
+                try {
+                    int64_t began = live::nowMicroseconds();
+                    auto gpu = live::Gpu::make();
+                    live::VideoEncoder warm(gpu, 640, 360, 30, 1'000'000, nullptr);
+                    warm.close();
+                    int64_t took = (live::nowMicroseconds() - began) / 1000;
+                    if (first || took > 1000) bridge::log(std::wstring(first ? L"encoder warmed in " : L"encoder warmed again, it had gone cold: ") + std::to_wstring(took) + L" ms");
+                } catch (...) {
+                }
+                first = false;
+            }
+            Sleep(30'000);
         }
     }).detach();
 
