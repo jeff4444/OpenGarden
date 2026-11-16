@@ -46,7 +46,7 @@ interface CameraMedia {
     /** Hears `camera.readers {count, width?, height?}` as it changes. */
     fun onReaders(heard: (JsonObject) -> Unit)
 
-    /** How it is now: `{count, width?, height?, on, installed}`; null when Media didn't answer. */
+    /** How it is now: `{count, width?, height?, on, installed, current}`; null when Media didn't answer. */
     fun watchCamera(): JsonObject?
 
     /** Installs it (Windows asks the person for an administrator, once) and has Media make it. True when it is there. */
@@ -196,8 +196,12 @@ class WindowsWebcam(
     private fun install() {
         val media = media ?: return
         val state = media.watchCamera()
-        if (state?.get("on")?.jsonPrimitive?.booleanOrNull == true) return
-        note("webcam: installing OpenGarden Camera")
+        // On, and the one this copy of OpenGarden carries: nothing to do. An older one (OpenGarden
+        // was updated) is installed again, with the same one question from Windows.
+        val on = state?.get("on")?.jsonPrimitive?.booleanOrNull == true
+        val current = state?.get("current")?.jsonPrimitive?.booleanOrNull ?: true
+        if (on && current) return
+        note(if (on) "webcam: updating OpenGarden Camera" else "webcam: installing OpenGarden Camera")
         val done = media.installCamera()
         note(if (done) "webcam: OpenGarden Camera is on" else "webcam: OpenGarden Camera wasn't installed")
         if (done) media.watchCamera()?.let(::heard)

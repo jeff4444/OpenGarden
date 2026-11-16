@@ -87,9 +87,11 @@ Meeting::Meeting() {
         frame = CreateEventW(&security, FALSE, FALSE, eventName);
         return true;
     };
-    // In the Global namespace, where the person's Media can find it from their own session; a
-    // program without the right to make global things (a test, run as the person) makes it locally.
-    if (!make(SECTION, FRAME_EVENT)) make(L"Local\\OpenGardenCamera", L"Local\\OpenGardenCameraFrame");
+    // In the Global namespace, where the person's Media can find it from their own session; a test
+    // under a name of its own.
+    auto test = testName();
+    if (!test.empty()) make(test.c_str(), (test + L"Frame").c_str());
+    else make(SECTION, FRAME_EVENT);
     if (descriptor) LocalFree(descriptor);
     if (!section) return;
     bool fresh = GetLastError() != ERROR_ALREADY_EXISTS;

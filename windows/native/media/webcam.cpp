@@ -62,6 +62,25 @@ bool cameraInstalled() {
     return !dll.empty() && GetFileAttributesW(dll.c_str()) != INVALID_FILE_ATTRIBUTES;
 }
 
+/** The name a copy of [dll] is installed under: its own, with the time it was built. */
+std::wstring installedName(std::wstring const& dll) {
+    WIN32_FILE_ATTRIBUTE_DATA about{};
+    if (!GetFileAttributesExW(dll.c_str(), GetFileExInfoStandard, &about)) return L"";
+    wchar_t stamp[32];
+    swprintf_s(stamp, L"%08lx%08lx", about.ftLastWriteTime.dwHighDateTime, about.ftLastWriteTime.dwLowDateTime);
+    return std::wstring(L"opengarden-camera-") + stamp + L".dll";
+}
+
+bool cameraCurrent() {
+    if (!cameraInstalled()) return false;
+    wchar_t self[MAX_PATH];
+    if (!GetModuleFileNameW(nullptr, self, MAX_PATH)) return true;
+    auto carried = std::filesystem::path(self).parent_path() / L"opengarden-camera.dll";
+    if (!std::filesystem::exists(carried)) return true;
+    auto name = installedName(carried.wstring());
+    return name.empty() || std::filesystem::path(registeredDll()).filename().wstring() == name;
+}
+
 int installCamera(std::wstring const& dll) {
     auto folder = cameraFolder();
     if (folder.empty()) return 2;
@@ -69,11 +88,9 @@ int installCamera(std::wstring const& dll) {
     std::filesystem::create_directories(folder, error);
     // Each version under a name of its own: the Frame Server may hold the one before loaded for a
     // while, and would go on using it if the new one took its name.
-    WIN32_FILE_ATTRIBUTE_DATA about{};
-    if (!GetFileAttributesExW(dll.c_str(), GetFileExInfoStandard, &about)) return 3;
-    wchar_t stamp[32];
-    swprintf_s(stamp, L"%08lx%08lx", about.ftLastWriteTime.dwHighDateTime, about.ftLastWriteTime.dwLowDateTime);
-    auto to = folder / (std::wstring(L"opengarden-camera-") + stamp + L".dll");
+    auto name = installedName(dll);
+    if (name.empty()) return 3;
+    auto to = folder / name;
     if (!std::filesystem::exists(to) && !CopyFileW(dll.c_str(), to.c_str(), FALSE)) return 4;
     if (FAILED(callExport(to, "DllRegisterServer"))) return 5;
     // The versions before go: now, or when Windows restarts if one is still loaded.
@@ -142,7 +159,10 @@ bool CameraMeeting::open() {
     ULONGLONG now = GetTickCount64();
     if (triedAt && now - triedAt < 500) return false;
     triedAt = now;
-    for (auto [sectionName, eventName] : {std::pair{camera::SECTION, camera::FRAME_EVENT}, std::pair{L"Local\\OpenGardenCamera", L"Local\\OpenGardenCameraFrame"}}) {
+    auto test = camera::testName();
+    std::wstring testFrame = test + L"Frame";
+    std::pair<wchar_t const*, wchar_t const*> names = test.empty() ? std::pair{camera::SECTION, camera::FRAME_EVENT} : std::pair{test.c_str(), testFrame.c_str()};
+    for (auto [sectionName, eventName] : {names}) {
         section = OpenFileMappingW(FILE_MAP_READ | FILE_MAP_WRITE, FALSE, sectionName);
         if (!section) continue;
         shared = static_cast<camera::Shared*>(MapViewOfFile(section, FILE_MAP_READ | FILE_MAP_WRITE, 0, 0, sizeof(camera::Shared)));

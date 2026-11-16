@@ -18,6 +18,9 @@ namespace live {
 /** Whether OpenGarden Camera is installed: its class registered machine-wide, its DLL where it says. */
 bool cameraInstalled();
 
+/** Whether the installed camera is the one this copy of OpenGarden carries (beside Media); false when it is older, or none. */
+bool cameraCurrent();
+
 /** Installs it (elevated): [dll] copied where a service may read it, and registered. 0 when done. */
 int installCamera(std::wstring const& dll);
 
