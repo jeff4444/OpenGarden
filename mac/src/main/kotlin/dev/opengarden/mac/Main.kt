@@ -92,6 +92,13 @@ object MacHost : Host {
     override fun live(native: Native?, platform: DesktopPlatform): LiveHost =
         MacLive(MacLive.mediaBinary(), File(platform.folder, "media.log"), computerName(platform)).also { live = it }
 
+    /** Media's sharing picker, then the phone is invited; what goes wrong lands in media.log. */
+    override fun showHere(): ((phone: String) -> Unit)? = live?.let { mac -> { phone -> mac.showThisMac(phone) } }
+
+    override fun nameDevices(names: (String) -> String?) {
+        live?.names = names
+    }
+
     /** What this Mac is called, read once ("Jeff's MacBook Pro"). */
     private fun computerName(platform: DesktopPlatform): () -> String {
         val name by lazy { runCatching { platform.describe("", 0).name }.getOrNull()?.takeIf { it.isNotBlank() } ?: "this Mac" }

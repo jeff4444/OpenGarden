@@ -100,6 +100,16 @@ interface Host {
      */
     fun live(native: Native?, platform: DesktopPlatform): dev.opengarden.core.live.LiveHost? = null
 
+    /**
+     * "Show this Mac on a phone", from the menu bar panel: the system's picker on this computer,
+     * then [phone] is invited to watch what was chosen. Null where this computer can't; then the
+     * panel's card is hidden. The garden's live service has been made by the time it is called.
+     */
+    fun showHere(): ((phone: String) -> Unit)? = null
+
+    /** What the garden's devices are called, for the words in live sessions' own windows. */
+    fun nameDevices(names: (String) -> String?) {}
+
     /** Opening at login; null when it can't be chosen (not running as an installed app). */
     fun atLogin(): AtLogin? = null
 

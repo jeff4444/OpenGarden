@@ -139,15 +139,19 @@ fun desktopApp(host: Host, args: Array<String>) {
         // Live sessions: a phone's screen and what it plays, here; this computer's screen on a
         // phone. Made even where the platform has no part in them yet (host.live is null), so this
         // computer tells the garden it offers nothing and isn't asked.
-        // Until live-core's LiveService lands (its bodies are stubs on the contract branch) it is
-        // made only with -Dopengarden.live=on; remove that check once it has.
         val live = remember {
-            if (System.getProperty("opengarden.live") != "on") null
-            else LiveService(member, host.live(native, platform), java.io.File(platform.folder, "live")).also { member.add(it) }
+            LiveService(member, host.live(native, platform), java.io.File(platform.folder, "live")).also {
+                member.add(it)
+                host.nameDevices { id -> member.state.devices.firstOrNull { device -> device.id == id }?.name }
+            }
         }
-        // "Show this Mac on a phone" in the panel: the platform's picker, then the session. The
-        // Mac's part (live-mac) gives it; until then the card stays hidden.
-        val showHere: (() -> Unit)? = null
+        // "Show this Mac on a phone" in the panel: the platform's picker, then the session, to the
+        // first linked phone that can show a computer's screen. Hidden where there's none.
+        val showOn = remember(live) { host.showHere() }
+        val showTo = state.devices
+            .filter { it.kind == DeviceKind.PHONE && it.id in state.linked && live.offer(it.id)?.shows?.contains(dev.opengarden.core.live.Kind.COMPUTER) == true }
+            .minByOrNull { it.name.lowercase() }
+        val showHere: (() -> Unit)? = if (showOn != null && showTo != null) ({ showOn(showTo.id) }) else null
         LaunchedEffect(state.selfId) {
             if (state.selfId.isEmpty() || ownImage == null) return@LaunchedEffect
             val png = java.io.ByteArrayOutputStream().also { javax.imageio.ImageIO.write(ownImage, "png", it) }.toByteArray()
