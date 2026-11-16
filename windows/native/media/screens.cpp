@@ -122,6 +122,7 @@ void pick(std::function<void(GraphicsCaptureItem const&, std::wstring const&)> d
         GraphicsCaptureItem item{nullptr};
         std::wstring why = L"failed";
         HWND window = pickerOwner();
+        if (!window) bridge::log(L"the picker has no window to belong to");
         if (window) {
             try {
                 ShowWindow(window, SW_SHOWNA);
@@ -145,7 +146,10 @@ void pick(std::function<void(GraphicsCaptureItem const&, std::wstring const&)> d
                     TranslateMessage(&message);
                     DispatchMessageW(&message);
                 }
+            } catch (winrt::hresult_error const& e) {
+                bridge::log(L"the picker failed: " + std::wstring(e.message()));
             } catch (...) {
+                bridge::log(L"the picker failed");
             }
             DestroyWindow(window);
         }

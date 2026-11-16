@@ -231,7 +231,8 @@ int wmain(int argc, wchar_t** argv) {
         }
         try {
             SOCKET given = live::Channel::Listener::adopt(bridge::text(ask, L"socket"));
-            if (ask.HasKey(L"socket") && given == INVALID_SOCKET) bridge::log(L"couldn't take the app's socket; listening here");
+            if (ask.HasKey(L"socket") && given == INVALID_SOCKET) bridge::log(L"couldn't take the app's socket (" + std::to_wstring(WSAGetLastError()) + L"); listening here");
+            if (!ask.HasKey(L"socket")) bridge::log(L"no socket from the app; listening here");
             auto sending = std::make_shared<live::SendSession>(id, *session, *key, request, sound, bridge::text(ask, L"choice"),
                                                                bridge::text(ask, L"watcher", L"The phone"), given);
             sending->start();

@@ -113,6 +113,10 @@ private:
     Outbox outbox;
     std::atomic<bool> ended{false};
     std::optional<std::wstring> endedWhy;
+
+    /** How many of each kind of input the watcher sent, for the log when it ends (never what). */
+    std::map<std::wstring, int> inputs;
+    std::mutex inputsLock;
     std::atomic<bool> paused{false};
     int maxSide;
     int fps;

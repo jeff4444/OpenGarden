@@ -83,11 +83,16 @@ void SendSession::start() {
             auto made = self->listener->accept(30000);
             std::shared_ptr<Channel> connected(made.release());
             bridge::post([self, connected] { self->arrived(connected); });
+        } catch (std::exception const& e) {
+            bridge::log(L"session " + self->id.substr(0, 6) + L": no watcher: " + bridge::wide(e.what()));
+            bridge::post([self] { self->finish(self->watcher + L" didn't connect", true); });
         } catch (...) {
             bridge::post([self] { self->finish(self->watcher + L" didn't connect", true); });
         }
     }).detach();
     std::wstring display = bridge::text(request, L"display");
+    bridge::log(L"session " + id.substr(0, 6) + L": port " + std::to_wstring(port()) + L", " +
+                (!display.empty() ? L"display " + display : !choice.empty() ? std::wstring(L"what was picked") : std::wstring(L"the picker")));
     if (!display.empty()) {
         chooseDisplay(display);
     } else if (!choice.empty()) {
@@ -95,6 +100,7 @@ void SendSession::start() {
         else finish(L"What was chosen to show has gone", true);
     } else {
         pick([self](GraphicsCaptureItem const& picked, std::wstring const& why) {
+            bridge::log(L"session " + self->id.substr(0, 6) + L": picker " + (picked ? std::wstring(L"chose") : why));
             if (picked) self->chose(picked);
             else self->finish(why == L"cancelled" ? L"Nothing was chosen to show" : L"Windows didn't let OpenGarden show the screen", true);
         });
@@ -200,6 +206,7 @@ void SendSession::arrived(std::shared_ptr<Channel> connected) {
         return;
     }
     channel = connected;
+    bridge::log(L"session " + id.substr(0, 6) + L": watcher in");
     auto self = shared_from_this();
     std::thread([self, connected] { self->sendLoop(connected); }).detach();
     std::thread([self, connected] { self->receiveLoop(connected); }).detach();
@@ -354,6 +361,10 @@ void SendSession::receiveLoop(std::shared_ptr<Channel> connected) {
             auto message = Channel::json(frame);
             if (!message) continue;
             if (frame.track == track::INPUT) {
+                {
+                    std::lock_guard<std::mutex> held(inputsLock);
+                    inputs[bridge::text(*message, L"t", L"?")]++;
+                }
                 if (injector) injector->handle(*message);
             } else if (frame.track == track::CONTROL) {
                 auto heard = *message;
@@ -410,6 +421,12 @@ void SendSession::finish(std::optional<std::wstring> why, bool tellApp, bool tel
     if (ended) return;
     ended = true;
     endedWhy = why;
+    std::wstring tally;
+    {
+        std::lock_guard<std::mutex> held(inputsLock);
+        for (auto const& [kind, count] : inputs) tally += (tally.empty() ? L"; input " : L", ") + std::to_wstring(count) + L" " + kind;
+    }
+    bridge::log(L"session " + id.substr(0, 6) + L": ended" + (why ? L": " + *why : L"") + (tellApp ? L"" : L" (by the app)") + tally);
     listener->close();
     stopCapture();
     if (tellWatcher) {
