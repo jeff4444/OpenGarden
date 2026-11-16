@@ -154,6 +154,29 @@ sound plays 50 ms behind, on the PC unless *Sound here* is off (an app's too: a 
 200 ms behind, smoother, and holds its picture back to match, which a PC doesn't yet). `opengarden-media.exe --test-decode 3` encodes the screen and decodes it
 again, and says which codecs this PC decodes.
 
+**A window, not the whole screen.** With *Show this PC on a phone* the person may pick one window.
+Its picture follows its size (a window picked minimized, restored, or resized: the encoder is made
+again at the size it comes in, and the phone told), and a press, a touch or a key from the phone
+brings it in front first, as the person's own click would, so that it reaches that window and not
+whatever covered it.
+
+**A phone's camera as the PC's webcam.** *OpenGarden Camera* is a camera other apps on the PC can
+choose (Camera, Teams, Meet in a browser): a device's camera feeds it while an app reads it, at
+exactly the size the app chose (1280x720 or 1920x1080, 30 a second), and stops when the last app
+closes it; with nothing feeding it, apps see a still card. It is a media source Windows' Camera
+Frame Server loads (`opengarden-camera.dll`, `windows/native/camera`), so it has to be installed
+for the whole PC, once: the first time *Use as this PC's camera* is switched on (the Camera tab of
+a device that shares its camera), Windows asks to let OpenGarden make a change, and
+`opengarden-media.exe --install-camera` copies it to `C:\Program Files\OpenGarden Camera` (where a
+service may read it) and registers it in HKLM. An updated OpenGarden carrying a newer camera
+installs it again the same way. Media makes the camera (MFCreateVirtualCamera, for this session
+and this person) whenever it runs, so apps list it while OpenGarden runs. The pictures pass through
+a section of memory the camera makes, which only the signed-in person's programs at medium
+integrity may open. Removing OpenGarden in Settings leaves the camera installed (the installer is
+the person's own and can't touch Program Files): `opengarden-media.exe --uninstall-camera`, run as
+administrator, removes it. `--test-camera <dll>` reads the camera made from the DLL in that one
+process, and `--test-camera-device` reads the installed one as an app would.
+
 **Where it keeps things.** `%LOCALAPPDATA%\OpenGarden`, which Windows never copies to another PC
 (the garden's key is in there, and a copy would be a second this-PC). Thumbnails the shell makes
 pass through `shell-thumbnails` in it for a moment, and are deleted as soon as they are read.

@@ -53,6 +53,8 @@ if ($Do -ne "upload") {
     & .\gradlew.bat -q :windows:createDistributable :windows:packageExe
     if ($LASTEXITCODE -ne 0) { throw "The Windows app didn't build." }
     if (-not (Test-Path "$app\OpenGarden\app\resources\opengarden-native.exe")) { throw "The native layer is missing from the app." }
+    if (-not (Test-Path "$app\OpenGarden\app\resources\opengarden-media.exe")) { throw "OpenGarden Media is missing from the app." }
+    if (-not (Test-Path "$app\OpenGarden\app\resources\opengarden-camera.dll")) { throw "OpenGarden Camera is missing from the app." }
     $exe = Get-ChildItem $made -Filter "*.exe" | Select-Object -First 1
     if (-not $exe) { throw "jpackage made no installer." }
 
