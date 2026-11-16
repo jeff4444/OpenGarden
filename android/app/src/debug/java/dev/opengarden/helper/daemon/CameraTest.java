@@ -58,6 +58,10 @@ import java.util.TreeMap;
  *     two thirds, and saying what the camera made of each
  *   ... CameraTest switchtest <id> <other-id> <width> <height> <fps> <seconds> <out-path> [exact]
  *     as record, switching to the other camera half way, on the same Surface
+ *   ... CameraTest orient [seconds]
+ *     the accelerometer and the way round it takes the phone to be held, twice a second; then,
+ *     for each camera and way round, the exact plans for 1280x720 and 1920x1080: the stream,
+ *     how far it turns, the part of it kept and where the output's corners come from
  *   ... CameraTest latency <id> <width> <height> <fps> <seconds> [exact] [range=15-30]
  *           [template=record|preview] [stab=off|on|preview] [nr=off|fast|hq] [base=default|sensor|mono|realtime]
  *           [codec=h264|h265] [csv=/data/local/tmp/...] [adapt=0:auto,5:60,15:auto]
@@ -100,8 +104,11 @@ public final class CameraTest {
                     latency(context, args[1], w, h, fps, Integer.parseInt(args[5]), Arrays.copyOfRange(args, 6, args.length));
                     break;
                 }
+                case "orient":
+                    orient(context, args.length > 1 ? Integer.parseInt(args[1]) : 5);
+                    break;
                 default:
-                    System.out.println("list | record | zoomtest | switchtest | latency");
+                    System.out.println("list | record | zoomtest | switchtest | latency | orient");
             }
         } catch (CameraCapture.Failure f) {
             System.out.println("failed (" + f.why + "): " + f.getMessage());
@@ -309,6 +316,8 @@ public final class CameraTest {
         String adapt = "0:auto";
         // Exact only: the camera's stream this size instead of the one CameraCapture would choose.
         String stream = null;
+        // How to take the phone as held, "seconds:degrees,..." (0, 90, 180, 270, or auto for its accelerometer).
+        String orient = null;
         for (String o : opts) {
             String v = o.contains("=") ? o.substring(o.indexOf('=') + 1) : "";
             if (o.equals("exact")) exact = true;
@@ -330,6 +339,7 @@ public final class CameraTest {
                         : v.equals("realtime") ? OutputConfiguration.TIMESTAMP_BASE_REALTIME : OutputConfiguration.TIMESTAMP_BASE_DEFAULT;
             } else if (o.startsWith("adapt=")) adapt = v;
             else if (o.startsWith("stream=")) stream = v;
+            else if (o.startsWith("orient=")) orient = v.contains(":") ? v : "0:" + v;
             else if (o.startsWith("codec=")) codec = v;
             else if (o.startsWith("csv=")) {
                 if (!v.startsWith("/data/local/tmp/")) throw new IllegalArgumentException("write under /data/local/tmp");
@@ -338,7 +348,32 @@ public final class CameraTest {
         }
 
         CameraCapture capture = new CameraCapture(context, why -> System.out.println("ended: " + why));
+        // Timed steps: {ms, 0 for the rate (1 60, 0 30, -1 the light) or 1 for the turn (degrees, -1 the accelerometer), value}.
+        List<long[]> steps = new ArrayList<>();
+        for (String step : adapt.split(",")) {
+            String[] p = step.split(":");
+            steps.add(new long[] {(long) (Double.parseDouble(p[0]) * 1000), 0, p[1].equals("60") ? 1 : p[1].equals("30") ? 0 : -1});
+        }
+        if (orient != null) {
+            for (String step : orient.split(",")) {
+                String[] p = step.split(":");
+                steps.add(new long[] {(long) (Double.parseDouble(p[0]) * 1000), 1, p[1].equals("auto") ? -1 : Integer.parseInt(p[1])});
+            }
+        }
+        steps.sort((a, b) -> Long.compare(a[0], b[0]));
+        for (long[] step : steps) {
+            if (step[0] != 0) continue;
+            if (step[1] == 0) capture.forcePace = pace(step[2]);
+            else capture.forceTurn((int) step[2]);
+        }
         CameraCapture.Plan plan = capture.plan(id, w, h, fps, exact);
+        if (exact) {
+            TurnSensor t = capture.turns();
+            float[] a = t != null ? t.last() : null;
+            System.out.printf(Locale.ROOT, "accelerometer %s (angle %.0f), the phone taken as held at %d%n",
+                    a == null ? "unread" : String.format(Locale.ROOT, "x %.1f y %.1f z %.1f", a[0], a[1], a[2]),
+                    t != null ? t.angle() : Double.NaN, capture.turn());
+        }
         CameraCharacteristics cc = CameraInfo.manager(context).getCameraCharacteristics(plan.device);
         if (stream != null) {
             if (!exact) throw new IllegalArgumentException("stream= is for exact plans");
@@ -382,12 +417,6 @@ public final class CameraTest {
             if (fn != null) b.set(CaptureRequest.NOISE_REDUCTION_MODE, fn);
         };
         if (base >= 0) capture.timestampBase = base;
-        List<long[]> adaptAt = new ArrayList<>();
-        for (String step : adapt.split(",")) {
-            String[] p = step.split(":");
-            adaptAt.add(new long[] {(long) (Double.parseDouble(p[0]) * 1000), p[1].equals("60") ? 1 : p[1].equals("30") ? 0 : -1});
-        }
-        if (adaptAt.get(0)[0] == 0) capture.forcePace = pace(adaptAt.get(0)[1]);
 
         // The encoder a live session makes (CameraSession.newEncoder).
         VideoEncoder.Want want = new VideoEncoder.Want(Collections.singletonList(codec), Math.max(plan.width, plan.height), plan.fps, 0, 0, 0);
@@ -407,29 +436,95 @@ public final class CameraTest {
         capture.start(plan, input);
         if (exact) {
             CameraFrames f = framesOf(capture);
-            if (f != null) f.probe = (ts, began, swap, swapped) -> draws.add(new long[] {ts, began, swapped, swap});
+            if (f != null) f.probe = (ts, began, swap, swapped, turn) -> draws.add(new long[] {ts, began, swapped, swap, turn});
         }
+        int encoderWidth = encoder.width(), encoderHeight = encoder.height();
+        List<long[]> turnsAt = new ArrayList<>();
         long began = System.currentTimeMillis();
-        for (long[] step : adaptAt) {
+        for (long[] step : steps) {
             if (step[0] == 0) continue;
             long wait = began + step[0] - System.currentTimeMillis();
             if (wait > 0) Thread.sleep(wait);
-            capture.forcePace = pace(step[1]);
-            System.out.printf(Locale.ROOT, "at %.1f s: rate %s%n", step[0] / 1000.0, step[1] == 1 ? "60 asked" : step[1] == 0 ? "30 asked" : "left to the light");
+            if (step[1] == 0) {
+                capture.forcePace = pace(step[2]);
+                System.out.printf(Locale.ROOT, "at %.1f s: rate %s%n", step[0] / 1000.0, step[2] == 1 ? "60 asked" : step[2] == 0 ? "30 asked" : "left to the light");
+            } else {
+                int restreamsBefore = capture.restreams;
+                long at = System.nanoTime();
+                capture.forceTurn((int) step[2]);
+                turnsAt.add(new long[] {at, step[2], restreamsBefore});
+                System.out.printf(Locale.ROOT, "at %.1f s: the phone taken as held at %s%n", step[0] / 1000.0, step[2] < 0 ? "its accelerometer's" : step[2]);
+            }
         }
         long rest = began + seconds * 1000L - System.currentTimeMillis();
         if (rest > 0) Thread.sleep(rest);
         String logged = encoder.stats();
         int switches = capture.paceSwitches, sessions = capture.sessionsMade;
         CameraFrames frames = exact ? framesOf(capture) : null;
-        int skipped = frames != null ? frames.skipped : 0;
+        int skipped = frames != null ? frames.skipped : 0, stale = frames != null ? frames.stale : 0;
+        CameraCapture.Plan last = capture.current();
+        System.out.println("the plan at the end: " + last + "; live.format " + (last != null ? last.toJson() : null));
+        System.out.printf(Locale.ROOT, "encoder %dx%d at the start, %dx%d at the end (made once, never restarted); streams set up anew for a turn %d, the last %d ms%n",
+                encoderWidth, encoderHeight, encoder.width(), encoder.height(), capture.restreams, capture.lastRestreamMs);
+        if (frames != null) describe(frames);
         capture.stop();
         encoder.release();
         long offsetEnd = bootMinusMono();
         System.out.println("VideoEncoder's own log: " + logged);
         System.out.printf(Locale.ROOT, "BOOTTIME - MONOTONIC at the end %.3f ms%n", offsetEnd / 1e6);
-        System.out.printf(Locale.ROOT, "capture sessions made %d; rate switches %d; GL pictures let go %d%n", sessions, switches, skipped);
+        System.out.printf(Locale.ROOT, "capture sessions made %d; rate switches %d; GL pictures let go %d, and %d of an old stream%n", sessions, switches, skipped, stale);
+        turns(turnsAt, copy(draws), copy(outs));
         analyse(realtime, offset, exact, copy(results), copy(draws), copy(outs), csv);
+    }
+
+    /** The accelerometer's way round, then each camera's exact plans for each way round. */
+    static void orient(Context context, int seconds) throws Exception {
+        android.os.HandlerThread thread = new android.os.HandlerThread("turns");
+        thread.start();
+        android.os.Handler handler = new android.os.Handler(thread.getLooper());
+        TurnSensor[] holder = new TurnSensor[1];
+        TurnSensor t = TurnSensor.start(context, handler, () -> System.out.println("  turned: " + holder[0].turn()));
+        holder[0] = t;
+        if (t == null) {
+            System.out.println("no accelerometer the shell can read");
+        } else {
+            System.out.println("first reading " + (t.awaitFirst(1000) ? "came" : "didn't come within 1 s"));
+            for (int k = 0; k < seconds * 2; k++) {
+                float[] a = t.last();
+                System.out.printf(Locale.ROOT, "accelerometer x %.2f y %.2f z %.2f m/s2; angle %.1f (NaN: flat or moving); held at %d%n",
+                        a != null ? a[0] : Float.NaN, a != null ? a[1] : Float.NaN, a != null ? a[2] : Float.NaN, t.angle(), t.turn());
+                Thread.sleep(500);
+            }
+            t.stop();
+        }
+        thread.quitSafely();
+        CameraCapture capture = new CameraCapture(context, null);
+        int sensorTurn = t != null ? t.turn() : 0;
+        for (CameraInfo c : CameraCapture.cameras(context)) {
+            boolean front = c.facing.equals("front");
+            CameraCharacteristics cc = CameraInfo.manager(context).getCameraCharacteristics(c.device);
+            android.hardware.camera2.params.StreamConfigurationMap map = cc.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP);
+            StringBuilder sizes = new StringBuilder();
+            for (android.util.Size z : map.getOutputSizes(android.graphics.SurfaceTexture.class)) {
+                sizes.append(' ').append(z.getWidth()).append('x').append(z.getHeight()).append('@')
+                        .append(CameraCapture.maxFps(map, android.graphics.SurfaceTexture.class, z));
+            }
+            System.out.println(c.facing + " camera " + c.id + " SurfaceTexture sizes:" + sizes);
+            for (int turn : new int[] {0, 90, 180, 270}) {
+                for (int[] size : new int[][] {{1280, 720}, {1920, 1080}}) {
+                    CameraCapture.Plan p = capture.plan(c.id, size[0], size[1], 30, true, turn);
+                    int total = Upright.total(c.orientation, front, turn);
+                    double[] r = Upright.rect(p.streamWidth, p.streamHeight, total, p.width, p.height);
+                    // Where the output's top left and top right come from, as fractions of the stream (top left 0,0).
+                    float[] tl = p.streamPoint(0, 0, turn), tr = p.streamPoint(1, 0, turn);
+                    System.out.printf(Locale.ROOT, "%s camera %s, held at %3d%s: %dx%d from %dx%d%s, turned %3d; kept x %.0f y %.0f, %.0f x %.0f (%.3f:1 upright); output top left from (%.2f, %.2f), top right from (%.2f, %.2f)%n",
+                            c.facing, c.id, turn, turn == sensorTurn ? " (as now)" : "", p.width, p.height, p.streamWidth, p.streamHeight,
+                            p.fastRange != null ? " (60 in good light)" : "", total, r[0], r[1], r[2], r[3],
+                            total % 180 != 0 ? r[3] / r[2] : r[2] / r[3], tl[0], tl[1], tr[0], tr[1]);
+                }
+            }
+        }
+        capture.stop();
     }
 
     /** [p] (exact) with the camera streaming [sw] x [sh], as CameraCapture.plan would make it. */
@@ -439,12 +534,45 @@ public final class CameraTest {
         Range<Integer>[] ranges = cc.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES);
         int sizeMax = CameraCapture.maxFps(map, android.graphics.SurfaceTexture.class, size);
         Range<Integer> range = CameraCapture.fpsRange(ranges, fps, sizeMax);
-        boolean turned = p.info.orientation % 180 != 0;
-        float uw = turned ? sh : sw, uh = turned ? sw : sh;
-        float keepW = Math.min(uw, uh * p.width / p.height);
-        float keepH = keepW * p.height / p.width;
-        return new CameraCapture.Plan(p.info, p.width, p.height, sw, sh, range, CameraCapture.fastRange(ranges, range, sizeMax),
-                true, keepW / uw, keepH / uh, cc);
+        return new CameraCapture.Plan(p.info, p.width, p.height, sw, sh, range,
+                CameraCapture.fastRange(ranges, range, sizeMax, (long) sw * sh), true, p.turn, fps, cc);
+    }
+
+    /**
+     * Each forced turn: how many pictures were still drawn the old way after it, how soon the
+     * first came the new way, and, where the stream was set up anew, the gap in the pictures
+     * drawn and in the encoder's own pictures around it.
+     */
+    private static void turns(List<long[]> turnsAt, List<long[]> draws, List<long[]> outs) {
+        for (long[] t : turnsAt) {
+            long at = t[0];
+            int want = (int) t[1];
+            int oldWay = 0;
+            long firstNew = -1;
+            long prevSwap = -1, worstDrawGap = 0, gapAt = -1;
+            for (long[] d : draws) {
+                // d: timestamp, began, swapped, swap, turn
+                if (d[1] >= at && d[1] < at + 3_000_000_000L) {
+                    if (want >= 0 && d[4] != want && firstNew < 0) oldWay++;
+                    if (firstNew < 0 && (want < 0 || d[4] == want)) firstNew = d[2];
+                }
+                if (d[1] >= at && d[1] < at + 3_000_000_000L && prevSwap > 0 && d[2] - prevSwap > worstDrawGap) {
+                    worstDrawGap = d[2] - prevSwap;
+                    gapAt = prevSwap;
+                }
+                if (d[1] < at + 3_000_000_000L) prevSwap = d[2];
+            }
+            // The encoder's pictures in the 3 s after the turn: its longest gap between the camera's own (pts).
+            long prevPts = -1, worstPts = 0;
+            for (long[] o : outs) {
+                if (o[1] < at - 100_000_000L || o[1] > at + 3_000_000_000L) continue;
+                if (prevPts > 0) worstPts = Math.max(worstPts, o[0] - prevPts);
+                prevPts = o[0];
+            }
+            System.out.printf(Locale.ROOT, "turn to %s: pictures still drawn the old way after it %d; the first the new way %.1f ms after it; within 3 s, the longest gap between pictures drawn %.1f ms (%.2f s after the turn), between the encoder's pictures %.1f ms%n",
+                    want < 0 ? "the accelerometer's" : String.valueOf(want), oldWay, firstNew > 0 ? (firstNew - at) / 1e6 : Double.NaN,
+                    worstDrawGap / 1e6, gapAt > 0 ? (gapAt - at) / 1e9 : Double.NaN, worstPts / 1e3);
+        }
     }
 
     private static Boolean pace(long state) {

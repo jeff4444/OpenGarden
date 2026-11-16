@@ -146,8 +146,9 @@ public final class CameraCapture {
         public final int fps;
         /**
          * Degrees clockwise the watcher turns the picture to show it upright, with the phone in its
-         * natural (portrait) orientation; 0 when exact. The phone being held another way round
-         * isn't followed yet: that needs the phone's own orientation, for later.
+         * natural (portrait) orientation; 0 when exact, whose picture is upright however the phone
+         * is held (CameraFrames follows it). Not exact, the phone held another way round isn't
+         * followed yet.
          */
         public final int rotation;
         /** After turning, the watcher shows it mirrored left to right (a front camera, as a mirror); false when exact. */
@@ -161,8 +162,10 @@ public final class CameraCapture {
         final Range<Integer> range;
         final int sensorRotation;
         final boolean front;
-        /** Exact: the share of the upright stream kept, across and down. */
-        final float cropX, cropY;
+        /** Exact: how the phone was held when the stream was chosen for it (PhoneTurn); 0 when not exact. */
+        final int turn;
+        /** The rate asked for, before the stream's own limit. */
+        final int askedFps;
         final int activeWidth, activeHeight;
         final int afRegions, aeRegions;
         final boolean afAuto;
@@ -176,7 +179,7 @@ public final class CameraCapture {
         final int maxAnalog;
 
         Plan(CameraInfo info, int width, int height, int streamWidth, int streamHeight, Range<Integer> range,
-             Range<Integer> fastRange, boolean exact, float cropX, float cropY, CameraCharacteristics cc) {
+             Range<Integer> fastRange, boolean exact, int turn, int askedFps, CameraCharacteristics cc) {
             this.camera = info.id;
             this.info = info;
             this.device = info.device;
@@ -191,8 +194,8 @@ public final class CameraCapture {
             this.sensorRotation = info.orientation;
             this.rotation = exact ? 0 : info.orientation;
             this.mirrored = !exact && front;
-            this.cropX = cropX;
-            this.cropY = cropY;
+            this.turn = exact ? turn : 0;
+            this.askedFps = askedFps;
             Rect active = cc.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE);
             this.activeWidth = active != null ? active.width() : streamWidth;
             this.activeHeight = active != null ? active.height() : streamHeight;
@@ -231,27 +234,23 @@ public final class CameraCapture {
 
         /**
          * A point of the picture as the watcher shows it (turned upright, mirrored as said, top
-         * left 0,0), as a point of the camera's own stream (the sensor's way round).
+         * left 0,0), as a point of the camera's own stream (the sensor's way round); exact, with
+         * the phone held at [held] (CameraFrames' turn).
          */
-        float[] streamPoint(float u, float v) {
+        float[] streamPoint(float u, float v, int held) {
             if (exact) {
-                u = 0.5f + (u - 0.5f) * cropX;
-                v = 0.5f + (v - 0.5f) * cropY;
-            } else if (mirrored) {
-                u = 1 - u;
+                int total = Upright.total(sensorRotation, front, held);
+                double[] k = Upright.keep(streamWidth, streamHeight, total, width, height);
+                return Upright.streamPoint(u, v, k[0], k[1], total);
             }
-            switch (sensorRotation) {
-                case 90: return new float[] {v, 1 - u};
-                case 180: return new float[] {1 - u, 1 - v};
-                case 270: return new float[] {1 - v, u};
-                default: return new float[] {u, v};
-            }
+            if (mirrored) u = 1 - u;
+            return Upright.streamPoint(u, v, 1, 1, sensorRotation);
         }
 
         @Override public String toString() {
             return camera + " " + width + "x" + height + "@" + fps + " (camera " + streamWidth + "x" + streamHeight
                     + " " + range + (fastRange != null ? (adapts() ? ", " : ", can ") + fastRange + " in good light" : "")
-                    + ", rotation " + rotation + (mirrored ? ", mirrored" : "") + (exact ? ", exact" : "") + ")";
+                    + ", rotation " + rotation + (mirrored ? ", mirrored" : "") + (exact ? ", exact, for the phone held at " + turn : "") + ")";
         }
     }
 
@@ -310,6 +309,17 @@ public final class CameraCapture {
     volatile Boolean forcePace;
     /** For the debug harness: switches between the rates so far, and capture sessions made. */
     volatile int paceSwitches, sessionsMade;
+    /** For the debug harness: streams set up anew for a turn of the phone, and the last one's time without pictures (ms). */
+    volatile int restreams;
+    volatile long lastRestreamMs = -1;
+
+    /** The phone's accelerometer, read while an exact plan wants it (see {@link #turn}); null until then, or where it can't be. */
+    private volatile TurnSensor turns;
+    private final Object turnsLock = new Object();
+    /** For the debug harness: the phone taken as held at this (0, 90, 180, 270), or -1 for its accelerometer's. */
+    private volatile int forcedTurn = -1;
+    /** Each turn of the phone's own: a restream waits for the turn to hold (camera thread). */
+    private int turnToken;
 
     /**
      * @param context  {@link ShellContext#get()}
@@ -334,9 +344,15 @@ public final class CameraCapture {
      * What capturing [id] at about [width] x [height] (either way round) and [fps] will produce.
      * Not exact: the camera's own size nearest it, 16:9 and 4:3 alike as asked, at most 1920 on
      * the long side unless asked for more, in the sensor's orientation; make the encoder that size.
-     * Exact: [width] x [height] itself (rounded down to even), upright and unmirrored.
+     * Exact: [width] x [height] itself (rounded down to even), upright and unmirrored, from a
+     * stream chosen for the way the phone is held now (its accelerometer: see {@link #turn}).
      */
     public Plan plan(String id, int width, int height, int fps, boolean exact) throws Failure {
+        return plan(id, width, height, fps, exact, exact ? heldNow() : 0);
+    }
+
+    /** As {@link #plan(String, int, int, int, boolean)}, for the phone held at [turn] (exact). */
+    Plan plan(String id, int width, int height, int fps, boolean exact, int turn) throws Failure {
         CameraInfo info = CameraInfo.find(context, id);
         CameraCharacteristics cc = characteristics(info.device);
         StreamConfigurationMap map = cc.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP);
@@ -353,24 +369,20 @@ public final class CameraCapture {
             int sizeMax = maxFps(map, MediaCodec.class, stream);
             Range<Integer> range = fpsRange(ranges, fps, sizeMax);
             return new Plan(info, stream.getWidth(), stream.getHeight(), stream.getWidth(), stream.getHeight(), range,
-                    fastRange(ranges, range, sizeMax),
-                    false, 1, 1, cc);
+                    fastRange(ranges, range, sizeMax, (long) stream.getWidth() * stream.getHeight()),
+                    false, 0, fps, cc);
         }
         width &= ~1;
         height &= ~1;
         if (width < 2 || height < 2) throw new IllegalArgumentException("size " + width + "x" + height);
         Size[] sizes = map.getOutputSizes(SurfaceTexture.class);
-        Size stream = exactSize(map, sizes, width, height, fps, info.orientation);
+        int total = Upright.total(info.orientation, info.facing.equals("front"), turn);
+        Size stream = exactSize(map, sizes, width, height, fps, total % 180 != 0);
         if (stream == null) throw new Failure(Failure.Why.FAILED, "The " + info.name.toLowerCase() + " can't stream video.");
-        boolean turned = info.orientation % 180 != 0;
-        float uw = turned ? stream.getHeight() : stream.getWidth();
-        float uh = turned ? stream.getWidth() : stream.getHeight();
-        float keepW = Math.min(uw, uh * width / height);
-        float keepH = keepW * height / width;
         int sizeMax = maxFps(map, SurfaceTexture.class, stream);
         Range<Integer> range = fpsRange(ranges, fps, sizeMax);
-        return new Plan(info, width, height, stream.getWidth(), stream.getHeight(), range, fastRange(ranges, range, sizeMax),
-                true, keepW / uw, keepH / uh, cc);
+        return new Plan(info, width, height, stream.getWidth(), stream.getHeight(), range,
+                fastRange(ranges, range, sizeMax, (long) stream.getWidth() * stream.getHeight()), true, turn, fps, cc);
     }
 
     /** {@link #plan}, then {@link #start(Plan, Surface)}: for a Surface already of the plan's size. */
@@ -385,7 +397,7 @@ public final class CameraCapture {
      */
     public Plan start(Plan plan, Surface output) throws Failure {
         if (output == null) throw new IllegalArgumentException("no Surface");
-        return begin(plan, output);
+        return begin(plan, output, false);
     }
 
     /**
@@ -396,7 +408,7 @@ public final class CameraCapture {
     public Plan switchTo(Plan plan, Surface output) throws Failure {
         Surface same = onThread(() -> this.output);
         if (output == null && same == null) throw new IllegalStateException("not started");
-        return begin(plan, output != null ? output : same);
+        return begin(plan, output != null ? output : same, false);
     }
 
     /** Zooms to [ratio], within the camera's range; returns the ratio asked of it. */
@@ -438,7 +450,7 @@ public final class CameraCapture {
         handler.post(() -> {
             if (builder == null || plan == null) return;
             Plan p = plan;
-            float[] s = p.streamPoint(clamp01(x), clamp01(y));
+            float[] s = p.streamPoint(clamp01(x), clamp01(y), frames != null ? frames.turn() : p.turn);
             MeteringRectangle[] region = {region(p, s[0], s[1])};
             if (p.aeRegions > 0) builder.set(CaptureRequest.CONTROL_AE_REGIONS, region);
             if (p.afRegions <= 0 || !p.afAuto) {
@@ -487,10 +499,107 @@ public final class CameraCapture {
         return plan;
     }
 
+    /**
+     * How the phone is held now, degrees clockwise from its natural portrait (PhoneTurn: 0, 90,
+     * 180, 270), as its accelerometer says (0 where it can't); the debug harness may set it.
+     * An exact picture follows it: CameraFrames turns the picture at once, and once a new way
+     * round has held a second, the camera's stream changes to the one best for it, where that
+     * differs (see {@link #restream}).
+     */
+    int turn() {
+        int f = forcedTurn;
+        if (f >= 0) return f;
+        TurnSensor t = turns;
+        return t != null ? t.turn() : 0;
+    }
+
+    /** For the debug harness: the phone's accelerometer, or null. */
+    TurnSensor turns() {
+        return turns;
+    }
+
+    /** For the debug harness: take the phone as held at [degrees] (-1: as its accelerometer says), at once. */
+    void forceTurn(int degrees) {
+        forcedTurn = degrees < 0 ? -1 : ((degrees % 360) + 360) % 360;
+        handler.post(this::turned);
+    }
+
+    /** The way round now, the accelerometer started (and a first reading awaited, briefly) if it wasn't. */
+    private int heldNow() {
+        TurnSensor started = null;
+        synchronized (turnsLock) {
+            if (turns == null && !stopped) {
+                started = TurnSensor.start(context, handler, this::turned);
+                turns = started;
+            }
+        }
+        // Outside the lock, so stop() needn't wait for it.
+        if (started != null) started.awaitFirst(400);
+        return turn();
+    }
+
+    /** On the camera's thread: the phone was turned (or a turn forced). */
+    private void turned() {
+        Plan q = plan;
+        CameraFrames f = frames;
+        if (q == null || !q.exact || f == null) return;
+        int held = turn();
+        if (f.turn() == held) return;
+        f.turn(held);
+        Log.i("camera " + q.camera + ": the phone held at " + held + " degrees, the picture turned to stay upright");
+        int token = ++turnToken;
+        handler.postDelayed(() -> restream(token, held), 1000);
+    }
+
+    /**
+     * On the camera's thread, a second after a turn: if the phone is still held that way and
+     * another stream suits it better (see {@link #exactSize}), the camera streams that from now
+     * on, into the same CameraFrames and encoder, its output's size unchanged. The camera stays
+     * open; its session is set up anew, and the encoder repeats the last picture meanwhile.
+     */
+    private void restream(int token, int held) {
+        if (token != turnToken || stopped || turn() != held) return;
+        Plan q = plan;
+        Surface out = output;
+        if (q == null || !q.exact || out == null) return;
+        Plan next;
+        try {
+            next = plan(q.camera, q.width, q.height, q.askedFps, true, held);
+        } catch (Failure e) {
+            return;
+        }
+        if (next.streamWidth == q.streamWidth && next.streamHeight == q.streamHeight) return;
+        if (next.fps != q.fps) {
+            Log.i("camera " + q.camera + ": keeps its " + q.streamWidth + "x" + q.streamHeight + " stream, the better one streams at another rate");
+            return;
+        }
+        Thread t = new Thread(() -> {
+            long t0 = System.nanoTime();
+            try {
+                synchronized (starting) {
+                    // Unless another start, switch or turn came first: it has its own stream.
+                    if (plan != q || stopped || turn() != held) return;
+                    begin(next, out, true);
+                }
+                restreams++;
+                lastRestreamMs = (System.nanoTime() - t0) / 1_000_000;
+                Log.i("camera " + q.camera + ": streams " + next.streamWidth + "x" + next.streamHeight + " for the phone held at "
+                        + held + " (" + lastRestreamMs + " ms)");
+            } catch (Failure e) {
+                if (!stopped && listener != null) listener.ended(e.getMessage());
+            }
+        }, "camera-turn");
+        t.start();
+    }
+
     /** Stops and closes everything. Quick, and safe to call twice. */
     public void stop() {
         if (!stopping.compareAndSet(false, true)) return;
         stopped = true;
+        synchronized (turnsLock) {
+            TurnSensor t = turns;
+            if (t != null) t.stop();
+        }
         CompletableFuture<?> p = pending;
         if (p != null) p.completeExceptionally(new Failure(Failure.Why.FAILED, "The camera was stopped."));
         CountDownLatch done = new CountDownLatch(1);
@@ -512,7 +621,8 @@ public final class CameraCapture {
 
     // ---- Starting.
 
-    private Plan begin(Plan next, Surface out) throws Failure {
+    /** [keepZoom]: the same camera keeps its zoom (a restream for a turn of the phone). */
+    private Plan begin(Plan next, Surface out, boolean keepZoom) throws Failure {
         synchronized (starting) {
             if (stopped) throw new Failure(Failure.Why.FAILED, "The camera was stopped.");
             try {
@@ -522,7 +632,7 @@ public final class CameraCapture {
                     if (session == null || device == null || plan == null || out != output) return false;
                     if (!device.getId().equals(next.device) || plan.exact != next.exact) return false;
                     if (plan.streamWidth != next.streamWidth || plan.streamHeight != next.streamHeight) return false;
-                    repeat(next, device, session, target);
+                    repeat(next, device, session, target, keepZoom);
                     return true;
                 });
                 if (same) return next;
@@ -547,11 +657,12 @@ public final class CameraCapture {
                     output = out;
                     if (!next.exact) return out;
                     if (frames == null) frames = new CameraFrames(out);
+                    frames.turn(turn());
                     return frames.input(next.streamWidth, next.streamHeight, next.fps);
                 });
                 CameraCaptureSession s = createSession(d, into, next);
                 onThread(() -> {
-                    repeat(next, d, s, into);
+                    repeat(next, d, s, into, keepZoom);
                     return null;
                 });
                 return next;
@@ -573,12 +684,13 @@ public final class CameraCapture {
     }
 
     /** On the camera's thread: [next]'s request, repeating, in place of what was. */
-    private void repeat(Plan next, CameraDevice d, CameraCaptureSession s, Surface into) throws CameraAccessException {
+    private void repeat(Plan next, CameraDevice d, CameraCaptureSession s, Surface into, boolean keepZoom)
+            throws CameraAccessException {
         boolean sameCamera = plan != null && plan.device.equals(next.device);
         session = s;
         target = into;
         plan = next;
-        zoom = next.info.startZoom;
+        if (!keepZoom || !sameCamera) zoom = next.info.startZoom;
         if (!sameCamera || !next.info.torch) torchOn = false;
         focusing = false;
         focusToken++;
@@ -852,30 +964,18 @@ public final class CameraCapture {
     }
 
     /**
-     * For an exact picture: the smallest stream that, turned upright and cropped to the shape
-     * asked, still has as many pixels as asked across (so it is only ever scaled down), at the
-     * rate asked; else the one that comes nearest.
+     * For an exact picture: Upright.choose over the camera's SurfaceTexture sizes, [turned] when
+     * the stream's sides swap to stand upright the way the phone is held.
      */
-    static Size exactSize(StreamConfigurationMap map, Size[] sizes, int width, int height, int fps, int orientation) {
+    static Size exactSize(StreamConfigurationMap map, Size[] sizes, int width, int height, int fps, boolean turned) {
         if (sizes == null) return null;
-        boolean turned = orientation % 180 != 0;
-        Size best = null;
-        double[] bestKey = null;
-        for (Size s : sizes) {
-            int sw = s.getWidth(), sh = s.getHeight();
-            if (Math.max(sw, sh) > 4096 || (sw & 1) != 0 || (sh & 1) != 0) continue;
-            double uw = turned ? sh : sw, uh = turned ? sw : sh;
-            double keep = Math.min(uw, uh * width / height);
-            boolean enough = keep >= width - 1;
-            boolean quick = maxFps(map, SurfaceTexture.class, s) >= Math.min(fps, 30);
-            double area = (double) sw * sh;
-            double[] key = {quick ? 0 : 1, enough ? 0 : 1, enough ? area : -keep};
-            if (best == null || lexLess(key, bestKey)) {
-                best = s;
-                bestKey = key;
-            }
+        int[][] table = new int[sizes.length][];
+        for (int i = 0; i < sizes.length; i++) {
+            int top = maxFps(map, SurfaceTexture.class, sizes[i]);
+            table[i] = new int[] {sizes[i].getWidth(), sizes[i].getHeight(), Math.min(top, 1000)};
         }
-        return best;
+        int i = Upright.choose(table, width, height, fps, turned);
+        return i < 0 ? null : sizes[i];
     }
 
     /**
@@ -902,9 +1002,13 @@ public final class CameraCapture {
         return best;
     }
 
-    /** [60, 60] where the camera has it, the size streams at it and [range] tops out lower; else null. */
-    static Range<Integer> fastRange(Range<Integer>[] ranges, Range<Integer> range, int sizeMax) {
-        if (ranges == null || range.getUpper() >= 60 || sizeMax < 60) return null;
+    /**
+     * [60, 60] where the camera has it, the size streams at it, is no bigger than 1920x1088
+     * ([pixels]) and [range] tops out lower; else null. The 6a declares 60 up to 4032x2268, but
+     * at 2688x1512 its camera gave 48.6 pictures a second, unevenly; at 1920x1080, 59.5.
+     */
+    static Range<Integer> fastRange(Range<Integer>[] ranges, Range<Integer> range, int sizeMax, long pixels) {
+        if (ranges == null || range.getUpper() >= 60 || sizeMax < 60 || pixels > 1920L * 1088) return null;
         for (Range<Integer> r : ranges) if (r.getLower() == 60 && r.getUpper() == 60) return r;
         return null;
     }

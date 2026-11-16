@@ -43,9 +43,15 @@ import java.util.concurrent.TimeUnit;
  *
  * Upright comes from the camera itself: it marks each picture with the turn (and, for a front
  * camera, the mirroring) that shows it upright on the phone held in its natural orientation, and
- * SurfaceTexture's transform matrix carries that. The mirroring is undone here (a webcam's
- * picture is the true view; apps mirror their own preview), and the picture cropped to the
- * Surface's shape. The phone held another way round isn't followed yet (see CameraCapture.Plan).
+ * SurfaceTexture's transform matrix carries that. Here the picture is turned further for the way
+ * the phone is actually held ({@link #turn}, from CameraCapture: a webcam on a stand is usually
+ * on its side), the mirroring is undone (a webcam's picture is the true view; apps mirror their
+ * own preview), and the picture cropped about its middle to the Surface's own size and shape,
+ * which never change (Upright has the sums). A new turn takes effect from the next picture.
+ *
+ * When the camera's stream changes size (CameraCapture.restream), pictures of the old one still
+ * on their way are let go undrawn, so none is cropped as if it were the new one: the encoder
+ * shows the last one drawn meanwhile.
  *
  * Each picture is drawn as soon as it arrives, nothing held back, and keeps the camera's own
  * timestamp (on CLOCK_MONOTONIC: CameraCapture asks for it). CameraTest's latency mode measures it.
@@ -108,18 +114,25 @@ final class CameraFrames {
      */
     private long minGapNs;
     private long lastDrawnNs = Long.MIN_VALUE;
+    /** Pictures taken before this (nanoTime, the camera's clock: see CameraCapture.timestampBase) are the old stream's. */
+    private long newStreamFrom = Long.MIN_VALUE;
+    /** How the phone is held, degrees clockwise from its natural portrait (PhoneTurn). */
+    private volatile int turn;
     private final float[] st = new float[16];
     private final float[] crop = new float[16];
     private volatile boolean released;
 
     // For the debug harness.
-    volatile int drawn, skipped;
+    volatile int drawn, skipped, stale;
     volatile float[] firstMatrix;
     final float[] lastMatrix = new float[16];
 
-    /** For the debug harness: each frame drawn, its timestamp, and when (nanoTime) its draw began, its swap began and returned. */
+    /**
+     * For the debug harness: each frame drawn, its timestamp, when (nanoTime) its draw began, its
+     * swap began and returned, and the turn it was drawn for.
+     */
     interface Probe {
-        void drawn(long timestampNs, long beganNs, long swapNs, long swappedNs);
+        void drawn(long timestampNs, long beganNs, long swapNs, long swappedNs, int turn);
     }
 
     volatile Probe probe;
@@ -156,8 +169,18 @@ final class CameraFrames {
             surfaceTexture.setDefaultBufferSize(width, height);
             minGapNs = fps > 0 ? 750_000_000L / fps : 0;
             lastDrawnNs = Long.MIN_VALUE;
+            newStreamFrom = System.nanoTime();
         });
         return input;
+    }
+
+    /** The phone is held at [degrees] clockwise from its natural portrait (0, 90, 180, 270): from the next picture on. */
+    void turn(int degrees) {
+        turn = ((degrees % 360) + 360) % 360;
+    }
+
+    int turn() {
+        return turn;
     }
 
     /** Stops drawing and lets go of the output Surface. Safe to call twice. */
@@ -245,6 +268,11 @@ final class CameraFrames {
         long began = System.nanoTime();
         surfaceTexture.updateTexImage();
         long timestamp = surfaceTexture.getTimestamp();
+        // Taken before the stream was set up anew: the old size, which the crop no longer fits.
+        if (timestamp < newStreamFrom && timestamp > newStreamFrom - 10_000_000_000L) {
+            stale++;
+            return;
+        }
         if (lastDrawnNs != Long.MIN_VALUE && timestamp - lastDrawnNs < minGapNs && timestamp > lastDrawnNs) {
             skipped++;
             return;
@@ -258,21 +286,8 @@ final class CameraFrames {
         // runs across the picture. Its mirroring shows as a 2x2 determinant positive instead of
         // negative (see mirrored).
         boolean quarter = Math.abs(st[0]) < Math.abs(st[1]);
-        float uprightAspect = quarter ? (float) inHeight / inWidth : (float) inWidth / inHeight;
-        float outAspect = (float) outWidth / outHeight;
-        float kx = 1, ky = 1;
-        if (uprightAspect > outAspect) kx = outAspect / uprightAspect;
-        else ky = uprightAspect / outAspect;
-        boolean mirroredByCamera = mirrored(st);
-        float fx = mirroredByCamera ? -kx : kx;
-        // Column-major: x' = 0.5 + (x - 0.5) * fx, y' = 0.5 + (y - 0.5) * ky.
-        java.util.Arrays.fill(crop, 0);
-        crop[0] = fx;
-        crop[5] = ky;
-        crop[10] = 1;
-        crop[12] = 0.5f - 0.5f * fx;
-        crop[13] = 0.5f - 0.5f * ky;
-        crop[15] = 1;
+        int held = turn;
+        Upright.glCrop(crop, quarter, mirrored(st), held, inWidth, inHeight, outWidth, outHeight);
 
         GLES20.glViewport(0, 0, outWidth, outHeight);
         GLES20.glClearColor(0, 0, 0, 1);
@@ -294,7 +309,7 @@ final class CameraFrames {
         long swap = System.nanoTime();
         if (EGL14.eglSwapBuffers(display, eglSurface)) drawn++;
         Probe p = probe;
-        if (p != null) p.drawn(timestamp, began, swap, System.nanoTime());
+        if (p != null) p.drawn(timestamp, began, swap, System.nanoTime(), held);
     }
 
     /** The camera mirrored the picture: a flip on top of the y flip every SurfaceTexture matrix has. */
