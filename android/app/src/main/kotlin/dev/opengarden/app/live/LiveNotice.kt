@@ -145,9 +145,9 @@ class LiveNotice : Service() {
             return when {
                 !doing.sending -> "Playing $on’s sound" to "Its sound plays on this phone."
                 doing.kind == Kind.APP -> "Playing on $on" to
-                    if (doing.diverted) "$app’s sound is on the Mac. Calls and alarms stay on this phone."
-                    else "$app’s sound plays on the Mac and on this phone."
-                doing.kind == Kind.CAMERA -> "Showing this phone’s camera on $on" to "Stop when you’re done; the camera is in use until then."
+                    if (doing.diverted) "$app’s sound is on $on. Calls and alarms stay on this phone."
+                    else "$app’s sound plays on $on and on this phone."
+                doing.kind == Kind.CAMERA -> "$on is using the camera" to "Stop when you’re done. The screen can stay off."
                 doing.newDisplay -> "Showing apps on $on" to "They run on a separate screen, shown only on $on."
                 doing.projection -> "Showing this phone on $on" to "What’s on this screen is shown on $on. It stops when the phone locks."
                 else -> "Showing this phone on $on" to "What’s on this screen is shown on $on."
