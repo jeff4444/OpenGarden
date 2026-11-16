@@ -448,7 +448,7 @@ object Samples {
         Sample("phone-clipboard-waiting", 390, 844, dark = true) { ClipboardSetupScreen(Step(3, 3), HelperStep.Problem("That code wasn’t accepted. Open “Pair device with pairing code” again and type the new code."), {}, {}, {}, {}) },
         // The app's icon, on a clear ground: mac/bundle.sh makes OpenGarden.icns from this.
         Sample("icon", 512, 512) { AppIcon() },
-    ) + devicePages() + liveScreens()
+    ) + devicePages() + liveScreens() + CameraSamples.mac()
 
     /** The menu bar panel's controls with made-up devices, a song playing on the phone and, if asked, photos on their way. */
     private fun menuQuick(sending: Boolean = false) = MenuQuick(
