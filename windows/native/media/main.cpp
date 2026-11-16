@@ -97,6 +97,28 @@ int testEncode(int seconds, std::wstring const& path) {
     return 1;
 }
 
+/** `--test-sizes`: this PC's encoder set up at sizes a window might have; which it takes. */
+int testSizes() {
+    winrt::init_apartment(winrt::apartment_type::multi_threaded);
+    auto gpu = live::Gpu::make();
+    int taken = 0, tried = 0;
+    for (auto [w, h] : {std::pair{1920, 1200}, std::pair{1366, 892}, std::pair{1364, 890}, std::pair{1000, 750}, std::pair{998, 746}, std::pair{1918, 1078},
+                        std::pair{802, 602}, std::pair{1280, 720}, std::pair{1152, 864}, std::pair{1910, 1074}, std::pair{640, 482}, std::pair{1920, 1072}, std::pair{128, 128}, std::pair{128, 720}, std::pair{1280, 128}, std::pair{2880, 1800}, std::pair{4096, 2160}}) {
+        tried++;
+        try {
+            live::VideoEncoder encoder(gpu, w, h, 60, 8'000'000, nullptr);
+            encoder.close();
+            taken++;
+            print(std::to_string(w) + "x" + std::to_string(h) + ": taken");
+        } catch (winrt::hresult_error const& e) {
+            print(std::to_string(w) + "x" + std::to_string(h) + ": refused (" + bridge::utf8(std::wstring(e.message())) + ")");
+        } catch (std::exception const& e) {
+            print(std::to_string(w) + "x" + std::to_string(h) + ": refused (" + e.what() + ")");
+        }
+    }
+    return taken == tried ? 0 : 1;
+}
+
 /**
  * `--test-decode <seconds>`: the main display encoded as a session would be, and each access unit
  * decoded again at once, as a phone's would be here: what came out counted and timed, and which
@@ -645,6 +667,7 @@ int wmain(int argc, wchar_t** argv) {
         if (arg == L"--uninstall-camera") return live::uninstallCamera();
         if (arg == L"--test-decode-file" && i + 2 < argc)
             return testDecodeFile(argv[i + 1], argv[i + 2], i + 4 < argc ? _wtoi(argv[i + 3]) : 0, i + 4 < argc ? _wtoi(argv[i + 4]) : 0);
+        if (arg == L"--test-sizes") return testSizes();
         if (arg == L"--test-decode") return testDecode(i + 1 < argc ? _wtoi(argv[i + 1]) : 3);
         if (arg == L"--test-encode") return testEncode(i + 1 < argc ? _wtoi(argv[i + 1]) : 3, i + 2 < argc ? argv[i + 2] : L"test.h264");
         if (arg == L"--test-moves" && i + 4 < argc) return testMoves(argv[i + 1], _wtoi(argv[i + 2]), argv[i + 3], argv[i + 4]);

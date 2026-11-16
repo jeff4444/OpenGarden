@@ -139,6 +139,17 @@ void SendSession::prepare() {
     auto size = item.Size();
     auto video = request.HasKey(L"video") ? request.GetNamedObject(L"video") : bridge::JsonObject();
     double w = size.Width, h = size.Height;
+    // What was picked can say a size of next to nothing (a window not yet drawn, say): its place on
+    // the screen then says how big it is.
+    {
+        std::lock_guard<std::mutex> held(areaLock);
+        if (area) {
+            RECT r = area();
+            w = std::max<double>(w, r.right - r.left);
+            h = std::max<double>(h, r.bottom - r.top);
+        }
+    }
+    double pickedW = w, pickedH = h;
     if (video.HasKey(L"exact") && video.GetNamedValue(L"exact").ValueType() == winrt::Windows::Data::Json::JsonValueType::Object) {
         auto exact = video.GetNamedObject(L"exact");
         w = bridge::number(exact, L"width", w);
@@ -148,8 +159,13 @@ void SendSession::prepare() {
         w *= scale;
         h *= scale;
     }
-    int madeWidth = std::max(2, static_cast<int>(w) & ~1);
-    int madeHeight = std::max(2, static_cast<int>(h) & ~1);
+    // The encoder takes nothing much smaller (AMD's refuses 64x64): a small window is shown in the
+    // middle of a picture of at least this, on black.
+    constexpr int SMALLEST = 128;
+    int madeWidth = std::max(SMALLEST, static_cast<int>(w) & ~1);
+    int madeHeight = std::max(SMALLEST, static_cast<int>(h) & ~1);
+    bridge::log(L"session " + id.substr(0, 6) + L": " + std::to_wstring(static_cast<int>(pickedW)) + L"x" + std::to_wstring(static_cast<int>(pickedH)) +
+                L" picked, " + std::to_wstring(madeWidth) + L"x" + std::to_wstring(madeHeight) + L" sent");
     int rate = fps, bits = bitrate;
     auto device = gpu;
     std::thread([self, device, madeWidth, madeHeight, rate, bits] {
