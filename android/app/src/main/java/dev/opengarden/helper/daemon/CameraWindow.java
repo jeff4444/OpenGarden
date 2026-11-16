@@ -36,7 +36,6 @@ import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 
 /**
  * One camera window (the Camera feature's, on this phone): a virtual device of the shell's, whose
@@ -70,7 +69,17 @@ final class CameraWindow {
     final Binder binder = new WindowBinder();
 
     private final Ended onEnded;
-    private final ExecutorService callbacks = Executors.newSingleThreadExecutor(r -> new Thread(r, "camera-window"));
+    /**
+     * The window's thread: Android's calls about its camera and display, and closing. One at a
+     * time, in order; never shut down (Android may still call after the window closed), the thread
+     * simply ends when it has had nothing to do for a few seconds.
+     */
+    private final ExecutorService callbacks = new java.util.concurrent.ThreadPoolExecutor(0, 1, 5, java.util.concurrent.TimeUnit.SECONDS,
+            new java.util.concurrent.LinkedBlockingQueue<>(), r -> {
+                Thread t = new Thread(r, "camera-window");
+                t.setDaemon(true);
+                return t;
+            });
     private final Context context;
 
     private Object device;      // VirtualDeviceManager.VirtualDevice
@@ -98,6 +107,18 @@ final class CameraWindow {
 
     private boolean closed;
 
+    /** The package this helper serves (config.json). */
+    private String ownPackage;
+
+    /** Runs [work] on the window's thread, unless the window has closed and the thread with it. */
+    private void later(Runnable work) {
+        try {
+            callbacks.execute(work);
+        } catch (java.util.concurrent.RejectedExecutionException e) {
+            // Closed already: Android's last word about the display came after.
+        }
+    }
+
     private CameraWindow(Context context, boolean system, Ended onEnded) {
         this.context = context;
         this.system = system;
@@ -112,11 +133,12 @@ final class CameraWindow {
      * builds: external_camera_default_policy is off), a front camera under a policy of the device's
      * own, for its display. [refused] hears why the first was refused.
      */
-    static CameraWindow make(Context context, int association, boolean trySystem, int[][] streams, Ended onEnded,
+    static CameraWindow make(Context context, String ownPackage, int association, boolean trySystem, int[][] streams, Ended onEnded,
                              java.util.function.Consumer<String> refused) throws Exception {
         Object vdm = manager(context);
         if (trySystem) {
             CameraWindow w = new CameraWindow(context, true, onEnded);
+            w.ownPackage = ownPackage;
             try {
                 w.build(vdm, association, true, streams);
                 return w;
@@ -126,6 +148,7 @@ final class CameraWindow {
             }
         }
         CameraWindow w = new CameraWindow(context, false, onEnded);
+        w.ownPackage = ownPackage;
         try {
             w.build(vdm, association, false, streams);
         } catch (Throwable t) {
@@ -318,6 +341,14 @@ final class CameraWindow {
             Log.i("camera window: display " + displayId + " is " + w + "x" + h + " at " + density + " dpi");
             return displayId;
         }
+        if (surface == null) {
+            // The window is out of sight (Home, the screen off): the app on the display stops as
+            // it would with the phone's screen off, and lets the camera go. Its display group is
+            // its own, which never times out, so nothing else would.
+            sleep(true);
+            display.setSurface(null);
+            return displayId;
+        }
         if (w != width || h != height || density != dpi) {
             display.resize(w, h, density);
             width = w;
@@ -328,7 +359,22 @@ final class CameraWindow {
             Log.i("camera window: display " + displayId + " is now " + w + "x" + h + " at " + density + " dpi");
         }
         display.setSurface(surface);
+        if (asleep) sleep(false);
         return displayId;
+    }
+
+    private boolean asleep;
+
+    /** The virtual device's displays off ([off]) or on again. */
+    private void sleep(boolean off) {
+        if (asleep == off) return;
+        try {
+            device.getClass().getMethod(off ? "goToSleep" : "wakeUp").invoke(device);
+            asleep = off;
+            Log.i("camera window: display " + displayId + (off ? " asleep, out of sight" : " awake"));
+        } catch (Throwable t) {
+            Log.i("camera window: the display couldn't " + (off ? "sleep" : "wake") + ": " + describe(t));
+        }
     }
 
     private Object touchscreen(int w, int h) {
@@ -371,7 +417,7 @@ final class CameraWindow {
                     case "onDisplayEmpty":
                         if ((int) a[0] == displayId && seenTop) {
                             Log.i("camera window: the app on the display closed");
-                            callbacks.execute(() -> close(CameraWindowPlan.ENDED_APP_CLOSED, true));
+                            later(() -> close(CameraWindowPlan.ENDED_APP_CLOSED, true));
                         }
                         return null;
                     case "onActivityLaunchBlocked":
@@ -440,8 +486,15 @@ final class CameraWindow {
         }
     }
 
+    /**
+     * Android kills an app whose runtime permission is taken back, so the app that was in the
+     * window goes too: Close ends everything. OpenGarden itself is spared (only the debug build's
+     * camera check runs it in the window): it would be killing the window's own app, and its grant
+     * on a device that is gone is never asked for again.
+     */
     private void revoke() {
         if (!granted || launched == null) return;
+        if (launched.equals(ownPackage)) return;
         granted = false;
         try {
             Object pm = context.getSystemService("permission");
@@ -574,7 +627,6 @@ final class CameraWindow {
             app = null;
             streamSurface = null;
         }
-        callbacks.shutdown();
         Log.i("camera window: closed" + (why != null ? " (" + why + ")" : ""));
         onEnded.ended(this);
     }
@@ -659,7 +711,7 @@ final class CameraWindow {
                         return true;
                     }
                     case CameraWindowPlan.CLOSE:
-                        callbacks.execute(() -> close(null, false));
+                        later(() -> close(null, false));
                         return true;
                     default:
                         return false;

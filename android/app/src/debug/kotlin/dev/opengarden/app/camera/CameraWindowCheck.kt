@@ -53,7 +53,7 @@ import kotlin.math.roundToInt
  * CameraWindowProbe, which starts it there). Logs under CameraWindowCheck: the cameras it sees,
  * then two rounds on its front camera, 1280x720 for 8 s and 1920x1080 for 5 s, counting frames
  * and checking one against the test picture; touches on it, and Back (which closes it, and so
- * the window).
+ * the window), and a text field for the keyboard.
  *
  * Pixels are read only from the camera window's own camera: when this runs on a virtual device
  * (not the phone's own) that lists no back camera. Anywhere else nothing is opened at all.
@@ -75,7 +75,26 @@ class CameraWindowCheck : Activity() {
             gravity = Gravity.CENTER
             setPadding(40, 40, 40, 40)
         }
-        setContentView(text)
+        // A text field, for the keyboard on the window's display.
+        val field = android.widget.EditText(this).apply {
+            hint = "Type here"
+            setTextColor(Color.WHITE)
+            setHintTextColor(Color.LTGRAY)
+            addTextChangedListener(object : android.text.TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+                override fun afterTextChanged(s: android.text.Editable?) {
+                    Log.i(TAG, "typed: ${s?.length ?: 0} characters")
+                }
+            })
+        }
+        setContentView(android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            setBackgroundColor(Color.rgb(16, 77, 42))
+            setPadding(40, 160, 40, 40)
+            addView(field, android.widget.LinearLayout.LayoutParams(-1, -2))
+            addView(text, android.widget.LinearLayout.LayoutParams(-1, 0, 1f))
+        })
         show("Camera check, on device $deviceId, display ${display?.displayId}")
         thread(name = "window-check", isDaemon = true) {
             try {

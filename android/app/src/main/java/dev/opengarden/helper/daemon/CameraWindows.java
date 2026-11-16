@@ -103,7 +103,7 @@ final class CameraWindows {
         try {
             int association = association();
             boolean trySystem = CameraWindowPlan.trySystemWide(asked, systemRefused);
-            window = CameraWindow.make(MainLooper.context(), association, trySystem, streams, this::ended, why -> {
+            window = CameraWindow.make(MainLooper.context(), pkg, association, trySystem, streams, this::ended, why -> {
                 systemRefused = true;
                 Log.i("camera window: Android won't let the camera be every app's (" + why + "); it runs in a window");
             });

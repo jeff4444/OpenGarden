@@ -145,9 +145,9 @@ class CameraWindow private constructor(context: Context) : WebcamTarget {
         val streams = JSONArray(CameraWindowSizes.wire(CameraWindowSizes.streams(camera.camera)).map { JSONArray(it) })
         val message = JSONObject().put("t", "camwin.open").put("nonce", nonce).put("streams", streams)
         askMode?.let { message.put("mode", it) }
-        if (!HelperLink.of(context).cameraWindow(message)) {
-            end("OpenGarden’s helper isn’t running on this phone, so it can’t open an app with another camera.", tellHelper = false)
-            return
+        tellHelper(message) {
+            val still = synchronized(lock) { pending == nonce }
+            if (still) end("OpenGarden’s helper isn’t running on this phone, so it can’t open an app with another camera.", tellHelper = false)
         }
         calls.schedule({
             val late = synchronized(lock) { pending == nonce }
@@ -177,7 +177,7 @@ class CameraWindow private constructor(context: Context) : WebcamTarget {
             runCatching { it.unlinkToDeath(helperGone, 0) }
             call(it, CameraWindowPlan.CLOSE, oneWay = true) {}
         }
-        if (wasPending) HelperLink.of(context).cameraWindow(JSONObject().put("t", "camwin.close"))
+        if (wasPending) tellHelper(JSONObject().put("t", "camwin.close"))
         session?.let(::stopFeed)
         old?.let { releaseLater(it.surface) }
         PhoneLive.of(context).setWebcam(null)
@@ -205,11 +205,16 @@ class CameraWindow private constructor(context: Context) : WebcamTarget {
             set { State(Phase.ENDED, it.mode, it.camera, it.app, it.appName, why = why) }
         }
         win?.let { runCatching { it.unlinkToDeath(helperGone, 0) } }
-        if (tellHelper) HelperLink.of(context).cameraWindow(JSONObject().put("t", "camwin.close"))
+        if (tellHelper) tellHelper(JSONObject().put("t", "camwin.close"))
         session?.let(::stopFeed)
         old?.let { releaseLater(it.surface) }
         PhoneLive.of(context).setWebcam(null)
         Log.i(TAG, "camera window: ended" + (why?.let { " ($it)" } ?: ""))
+    }
+
+    /** A `camwin.*` message to the helper, off the caller's thread (the main thread may not use the network). */
+    private fun tellHelper(message: JSONObject, failed: () -> Unit = {}) {
+        calls.execute { if (!HelperLink.of(context).cameraWindow(message)) failed() }
     }
 
     /** Must hold [lock]. */

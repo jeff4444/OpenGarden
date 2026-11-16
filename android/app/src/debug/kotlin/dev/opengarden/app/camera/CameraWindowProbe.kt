@@ -48,6 +48,7 @@ import java.util.concurrent.CompletableFuture
  *         app's own camera check, as the app in the window) (--es file <name in files/>,
  *         --es app <package> to open another app's launcher instead, --es mode window to skip
  *         trying the system-wide camera)
+ *     ... --es what show      brings the window's screen back (after Home)
  *     ... --es what state     the window's state
  *     ... --es what close     closes it, as its Close does
  *
@@ -76,6 +77,7 @@ class CameraWindowProbe : Activity() {
                     say("opening the window with the test picture (${file.length()} bytes)")
                 }
             }
+            "show" -> startActivity(Intent(this, CameraWindowActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             "close" -> {
                 window.close()
                 say("closed")

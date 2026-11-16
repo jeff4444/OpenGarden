@@ -132,6 +132,15 @@ class CameraWindowActivity : ComponentActivity() {
             onDispose { }
         }
 
+        // While an app runs in the window, this window never takes focus from it: the app's
+        // keyboard follows focus, and a touch here would take it back to this display and close
+        // the keyboard after one key. Touches still come here; Back goes to the app itself.
+        val app = state.phase == CameraWindow.Phase.OPEN && state.mode == CameraWindowMode.WINDOW
+        DisposableEffect(app) {
+            if (app) window.addFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE) else window.clearFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)
+            onDispose { }
+        }
+
         if (!inWindow) {
             val helper by HelperLink.of(this).state.collectAsState()
             val missing = if (helper is HelperState.Running) null else "This needs OpenGarden’s helper, which isn’t running on this phone now."
