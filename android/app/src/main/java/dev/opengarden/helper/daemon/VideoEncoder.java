@@ -192,6 +192,7 @@ final class VideoEncoder {
     private final Want want;
     private final Output out;
     private final MediaCodec mc;
+    private final String name;
     private final int alignment;
     private final Object lock = new Object();
 
@@ -227,7 +228,8 @@ final class VideoEncoder {
         } catch (Throwable ignored) {
         }
         alignment = align;
-        Log.i("video encoder " + mc.getName() + " for " + codec + ", sizes in steps of " + alignment);
+        name = mc.getName();
+        Log.i("video encoder " + name + " for " + codec + ", sizes in steps of " + alignment);
     }
 
     String codec() {
@@ -235,7 +237,7 @@ final class VideoEncoder {
     }
 
     String name() {
-        return mc.getName();
+        return name;
     }
 
     int width() {

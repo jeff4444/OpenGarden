@@ -39,6 +39,11 @@ public final class Tool {
             System.exit(0);
             return;
         }
+        if (cmd.equals("encode")) {
+            LiveTest.encode(args);
+            System.exit(0);
+            return;
+        }
         ShellClipboard cb = new ShellClipboard();
         if (cmd.equals("set") && args.length > 1) {
             System.out.println(cb.set(ClipData.newPlainText("tool", args[1])) ? "ok" : "failed");

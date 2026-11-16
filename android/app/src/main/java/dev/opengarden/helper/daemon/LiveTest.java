@@ -147,6 +147,76 @@ final class LiveTest {
     }
 
     /**
+     * `Tool encode SECONDS WIDTH HEIGHT FPS [CODEC]`: the shared VideoEncoder alone, fed a moving
+     * picture drawn into its Surface at FPS (as the camera feeds it), to measure what it can do
+     * whatever the screen shows. Writes live-test/encode.CODEC.
+     */
+    static void encode(String[] args) throws Exception {
+        if (!me.kavishdevar.librepods.BuildConfig.DEBUG) {
+            System.out.println("encode: debug builds only");
+            return;
+        }
+        double seconds = Double.parseDouble(args[1]);
+        int w = Integer.parseInt(args[2]), h = Integer.parseInt(args[3]), fps = Integer.parseInt(args[4]);
+        String codec = args.length > 5 ? args[5] : "h265";
+        File out = new File(DIR, "live-test");
+        out.mkdirs();
+        OutputStream file = new FileOutputStream(new File(out, "encode-" + w + "x" + h + "." + codec));
+        long[] count = new long[2]; // frames out, key frames
+        List<Long> delays = Collections.synchronizedList(new ArrayList<>());
+        VideoEncoder.Want want = new VideoEncoder.Want(java.util.Arrays.asList(codec), Math.max(w, h), fps, 0, 0, 0);
+        VideoEncoder enc = new VideoEncoder(codec, want, new VideoEncoder.Output() {
+            @Override
+            public void packet(int flags, long ptsUs, ByteBuffer data) {
+                byte[] b = new byte[data.remaining()];
+                data.get(b);
+                try {
+                    file.write(b);
+                } catch (IOException ignored) {
+                }
+                if ((flags & VideoEncoder.FLAG_CONFIG) != 0) return;
+                count[0]++;
+                if ((flags & VideoEncoder.FLAG_KEY) != 0) count[1]++;
+                delays.add(System.nanoTime() / 1000 - ptsUs);
+            }
+
+            @Override
+            public void failed(String why) {
+                System.out.println("encoder failed: " + why);
+            }
+        });
+        android.view.Surface in = enc.start(w, h);
+        android.graphics.Paint paint = new android.graphics.Paint();
+        long t0 = System.nanoTime(), period = 1_000_000_000L / fps;
+        long drawn = 0;
+        while (System.nanoTime() - t0 < seconds * 1e9) {
+            android.graphics.Canvas c = in.lockHardwareCanvas();
+            float f = (float) ((drawn % fps) / (double) fps);
+            c.drawColor(android.graphics.Color.rgb((int) (255 * f), 64, 160));
+            paint.setColor(android.graphics.Color.WHITE);
+            c.drawRect(f * w, 0, f * w + w / 10f, h, paint);
+            // No text: this process has no fonts loaded. The frame number as sixteen blocks instead.
+            for (int bit = 0; bit < 16; bit++) {
+                if ((drawn >> bit & 1) != 0) c.drawRect(bit * w / 16f, h / 2f, (bit + 1) * w / 16f - 2, h / 2f + w / 16f, paint);
+            }
+            in.unlockCanvasAndPost(c);
+            drawn++;
+            sleepUntil(t0 + drawn * period);
+        }
+        Thread.sleep(300);
+        enc.release();
+        file.close();
+        List<Long> d = new ArrayList<>(delays);
+        Collections.sort(d);
+        double span = (System.nanoTime() - t0) / 1e9 - 0.3;
+        System.out.println(String.format(java.util.Locale.US,
+                "%s %dx%d: drew %d, encoded %d (%d key), %.1f fps; drawn to encoded: median %.1f ms, 95%% %.1f, max %.1f",
+                enc.name(), enc.width(), enc.height(), drawn, count[0], count[1], count[0] / span,
+                d.isEmpty() ? 0 : d.get(d.size() / 2) / 1000.0, d.isEmpty() ? 0 : d.get((int) (d.size() * 0.95)) / 1000.0,
+                d.isEmpty() ? 0 : d.get(d.size() - 1) / 1000.0));
+    }
+
+    /**
      * Starts a LiveHub in this process, answering on a loopback port as the helper answers the
      * app (a SecureChannel, channel 1 for live.* and 7 for input), and returns the app's end.
      */
