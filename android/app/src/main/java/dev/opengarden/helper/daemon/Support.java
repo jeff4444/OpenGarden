@@ -101,10 +101,15 @@ final class Config {
     }
 }
 
-/** Screen state, via the hidden IPowerManager. */
+/**
+ * The phone's own screen state, via the hidden IPowerManager. The main display is asked by its
+ * id where Android can say (14 and later): a separate display of a live session has its own power
+ * group, and the phone counts as "interactive" while any group is awake.
+ */
 final class Power {
     private Object service;
     private Method isInteractive;
+    private Method isDisplayInteractive;
 
     Power() {
         try {
@@ -112,12 +117,24 @@ final class Power {
             IBinder b = (IBinder) sm.getMethod("getService", String.class).invoke(null, "power");
             service = Class.forName("android.os.IPowerManager$Stub").getMethod("asInterface", IBinder.class).invoke(null, b);
             isInteractive = service.getClass().getMethod("isInteractive");
+            try {
+                isDisplayInteractive = service.getClass().getMethod("isDisplayInteractive", int.class);
+            } catch (NoSuchMethodException ignored) {
+                // before Android 14: one group
+            }
         } catch (Throwable t) {
             Log.e("power service unavailable; assuming screen is always on", t);
         }
     }
 
     boolean interactive() {
+        if (isDisplayInteractive != null) {
+            try {
+                return (Boolean) isDisplayInteractive.invoke(service, 0);
+            } catch (Throwable t) {
+                // fall back to the phone as a whole
+            }
+        }
         if (isInteractive == null) return true;
         try {
             return (Boolean) isInteractive.invoke(service);
