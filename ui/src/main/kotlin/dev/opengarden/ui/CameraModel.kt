@@ -265,8 +265,9 @@ object CameraWords {
     fun webcamLine(on: Boolean, inUse: Boolean, user: String?, name: String): String = when {
         on && user != null -> "In use by $user"
         on && inUse -> "In use"
-        on -> "Choose $name in FaceTime or Zoom"
-        else -> "For FaceTime, Zoom and other apps"
+        // The same words on a Mac and a PC: FaceTime is only the Mac's.
+        on -> "Choose $name in Meet, Zoom or Teams"
+        else -> "For Meet, Zoom and other apps"
     }
 
     /** Above the menu bar card's state: "Pixel 10 Pro as this Mac’s camera". */
