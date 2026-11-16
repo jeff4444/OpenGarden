@@ -412,6 +412,31 @@ final class AudioMirror {
 
     // ------------------------------------------------------------------ which app
 
+    private static boolean mediaReady;
+
+    /**
+     * The media sessions, as the shell sees them. Android hands the media services to an app
+     * process as it starts (ActivityThread sets MediaFrameworkInitializer's service manager); this
+     * process never had that, so it is done here once, the same way.
+     */
+    static synchronized MediaSessionManager mediaSessions() throws Exception {
+        if (!mediaReady) {
+            Class<?> services = Class.forName("android.media.MediaServiceManager");
+            // The platform's own (MediaSessionManager's) and the media module's.
+            for (String name : new String[]{"android.media.MediaFrameworkPlatformInitializer", "android.media.MediaFrameworkInitializer"}) {
+                try {
+                    Class<?> init = Class.forName(name);
+                    Object current = init.getMethod("getMediaServiceManager").invoke(null);
+                    if (current == null) init.getMethod("setMediaServiceManager", services).invoke(null, services.getConstructor().newInstance());
+                } catch (ReflectiveOperationException ignored) {
+                    // not on this version
+                }
+            }
+            mediaReady = true;
+        }
+        return MainLooper.context().getSystemService(MediaSessionManager.class);
+    }
+
     /** The uid of [pkg] for the phone's own user, or -1. */
     static int uidOf(String pkg) {
         try {
@@ -427,8 +452,7 @@ final class AudioMirror {
      */
     static String playingNow() {
         try {
-            Context c = MainLooper.context();
-            MediaSessionManager sessions = c.getSystemService(MediaSessionManager.class);
+            MediaSessionManager sessions = mediaSessions();
             if (sessions != null) {
                 List<MediaController> list = sessions.getActiveSessions(null);
                 for (MediaController mc : list) {

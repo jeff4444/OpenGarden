@@ -62,6 +62,7 @@ import dev.opengarden.core.SecureChannel;
 final class LiveTest {
     private static final String DIR = "/data/local/tmp/opengarden";
     private static final int SLOT = 7;
+    private static MicInjector mic;
 
     private LiveTest() {
     }
@@ -106,24 +107,38 @@ final class LiveTest {
         t.start();
         long t0 = System.nanoTime();
         send(channel, new JSONObject().put("t", "live.offer"));
-        send(channel, start);
-        System.out.println("started at 0.0 s: " + args[2]);
 
         List<String[]> actions = new ArrayList<>();
+        boolean later = false;
         for (int i = 3; i < args.length; i++) {
             if (args[i].equals("nosave")) continue;
             int at = args[i].lastIndexOf('@');
-            actions.add(new String[]{at > 0 ? args[i].substring(0, at) : args[i], at > 0 ? args[i].substring(at + 1) : "0"});
+            String[] a = {at > 0 ? args[i].substring(0, at) : args[i], at > 0 ? args[i].substring(at + 1) : "0"};
+            later |= a[0].equals("start"); // start@T: the session starts then, not at once
+            actions.add(a);
+        }
+        if (!later) {
+            send(channel, start);
+            System.out.println("started at 0.0 s: " + args[2]);
         }
         actions.sort((a, b) -> Double.compare(Double.parseDouble(a[1]), Double.parseDouble(b[1])));
         for (String[] a : actions) {
             long due = t0 + (long) (Double.parseDouble(a[1]) * 1e9);
             sleepUntil(due);
-            act(channel, a[0]);
+            try {
+                if (a[0].equals("start")) send(channel, start);
+                else act(channel, a[0]);
+            } catch (Exception e) {
+                System.out.println("the action failed: " + e);
+            }
             System.out.println(String.format(java.util.Locale.US, "%.1f s: %s", (System.nanoTime() - t0) / 1e9, a[0]));
         }
         sleepUntil(t0 + (long) (seconds * 1e9));
-        send(channel, new JSONObject().put("t", "live.stop").put("slot", SLOT));
+        try {
+            send(channel, new JSONObject().put("t", "live.stop").put("slot", SLOT));
+        } catch (IOException e) {
+            System.out.println("the helper had already hung up (another connection replaced this one?)");
+        }
         long until = System.nanoTime() + 3_000_000_000L;
         while (!reader.ended && System.nanoTime() < until) Thread.sleep(20);
         socket.close();
@@ -150,10 +165,10 @@ final class LiveTest {
                     while (true) {
                         SecureChannel.Frame f = ch.receive();
                         if (f.getChannel() == Main.CH_INPUT) {
-                            hub.input(f.getBody());
+                            hub.input(session, f.getBody());
                         } else if (f.getChannel() == Main.CH_JSON) {
                             JSONObject m = new JSONObject(new String(f.getBody(), StandardCharsets.UTF_8));
-                            if (m.optString("t").startsWith("live.")) hub.handle(m);
+                            if (m.optString("t").startsWith("live.")) hub.handle(session, m);
                         }
                     }
                 } catch (Exception e) {
@@ -225,6 +240,21 @@ final class LiveTest {
             case "msg": // any live.* message for the slot, e.g. msg:{"t":"live.camera.zoom","ratio":2}
                 send(channel, new JSONObject(arg).put("slot", SLOT));
                 break;
+            case "mic": // mic:on / mic:off: the microphone mix (MicInjector) in place beside the session's
+                if (arg.equals("on")) {
+                    if (mic == null) {
+                        mic = new MicInjector(on -> System.out.println("mic wanted " + on));
+                        System.out.println("microphone mix " + (mic.start(16_000) ? "in place" : "refused"));
+                    }
+                } else if (mic != null) {
+                    mic.stop();
+                    mic = null;
+                }
+                break;
+            case "mplay": // mplay:PACKAGE or mpause:PACKAGE, through that app's own media session
+            case "mpause":
+                media(arg, name.equals("mplay"));
+                break;
             case "bitrate":
                 send(channel, new JSONObject().put("t", "live.bitrate").put("slot", SLOT).put("bps", Integer.parseInt(arg)));
                 break;
@@ -266,6 +296,18 @@ final class LiveTest {
         }, "tone");
         t.setDaemon(true);
         t.start();
+    }
+
+    /** Plays or pauses [pkg]'s media session (the shell may: MEDIA_CONTENT_CONTROL). Says only whether it found one. */
+    private static void media(String pkg, boolean play) throws Exception {
+        android.media.session.MediaSessionManager m = AudioMirror.mediaSessions();
+        for (android.media.session.MediaController c : m.getActiveSessions(null)) {
+            if (!c.getPackageName().equals(pkg)) continue;
+            if (play) c.getTransportControls().play();
+            else c.getTransportControls().pause();
+            return;
+        }
+        System.out.println("no media session for that app");
     }
 
     private static void send(SecureChannel channel, JSONObject m) throws IOException {

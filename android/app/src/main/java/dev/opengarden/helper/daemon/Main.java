@@ -989,7 +989,7 @@ public final class Main {
                     continue;
                 }
                 if (f.getChannel() == CH_INPUT) {
-                    live.input(f.getBody());
+                    live.input(s, f.getBody());
                     continue;
                 }
                 if (f.getChannel() != CH_JSON) continue;
@@ -1034,7 +1034,7 @@ public final class Main {
                         }
                         break;
                     default:
-                        if (m.optString("t").startsWith("live.")) live.handle(m);
+                        if (m.optString("t").startsWith("live.")) live.handle(s, m);
                         break;
                 }
             }

@@ -215,8 +215,16 @@ final class LiveHub {
         }
     }
 
-    /** A `live.*` message from the app. Returns at once. */
-    void handle(JSONObject m) {
+    /** Whether [from] is the app's connection now (a replaced one's messages and input are dropped). */
+    private boolean current(Main.Session from) {
+        synchronized (lock) {
+            return session == from && from != null;
+        }
+    }
+
+    /** A `live.*` message from the app's connection [from]. Returns at once. */
+    void handle(Main.Session from, JSONObject m) {
+        if (!current(from)) return;
         String t = m.optString("t");
         if (t.equals("live.offer")) {
             work.execute(this::sendOffer);
@@ -226,7 +234,7 @@ final class LiveHub {
         if (id < 1 || id > 255) return;
         switch (t) {
             case "live.start":
-                work.execute(() -> start(id, m));
+                work.execute(() -> start(id, m, from));
                 break;
             case "live.stop":
                 work.execute(() -> {
@@ -276,8 +284,8 @@ final class LiveHub {
     }
 
     /** Channel 7: slot, then one input JSON object. On the reading thread. */
-    void input(byte[] body) {
-        if (body.length < 3) return;
+    void input(Main.Session from, byte[] body) {
+        if (body.length < 3 || !current(from)) return;
         Slot s = slot(body[0] & 0xFF);
         if (s == null || s.input == null || s.ended) return;
         try {
@@ -289,14 +297,14 @@ final class LiveHub {
 
     /** Ends every session, and waits for them to have let go (displays, policies, the panel). */
     void stopAll(String why) {
-        List<Slot> all;
-        synchronized (lock) {
-            all = new ArrayList<>(slots.values());
-        }
-        if (all.isEmpty()) return;
-        Log.i("live: " + why + "; ending " + all.size() + " session(s)");
         java.util.concurrent.CountDownLatch done = new java.util.concurrent.CountDownLatch(1);
+        // On the live thread, after any start already under way, so that one is ended too.
         work.execute(() -> {
+            List<Slot> all;
+            synchronized (lock) {
+                all = new ArrayList<>(slots.values());
+            }
+            if (!all.isEmpty()) Log.i("live: " + why + "; ending " + all.size() + " session(s)");
             for (Slot s : all) end(s, why);
             done.countDown();
         });
@@ -321,10 +329,11 @@ final class LiveHub {
         if (s.other != null) s.other.keyFrame();
     }
 
-    private void start(int id, JSONObject m) {
+    private void start(int id, JSONObject m, Main.Session from) {
         LiveOut o;
         Slot old;
         synchronized (lock) {
+            if (session != from) return; // asked on a connection that has since been replaced
             o = out;
             old = slots.get(id);
         }

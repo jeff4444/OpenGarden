@@ -441,7 +441,7 @@ final class ScreenSession {
             target = new Target(now.id, now.width, now.height, rotation);
             listener.format(encoder.width(), encoder.height(), rotation, encoder.codec(), encoder.fps());
             encoder.requestKeyFrame();
-            Log.i("slot " + slot + ": the separate screen turned to " + rotation + " degrees");
+            Log.i("slot " + slot + ": the separate screen changed; its picture turns " + rotation + " degrees");
             return;
         }
         Log.i("slot " + slot + ": the screen changed to " + now + "; the picture is made again");

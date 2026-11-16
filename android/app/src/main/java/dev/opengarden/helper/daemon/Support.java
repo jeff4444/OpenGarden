@@ -332,19 +332,4 @@ final class Shell {
             if (p != null) p.destroy();
         }
     }
-
-    /** The tool's output (at most 64 KiB), or "" if it couldn't run. */
-    static String output(String... command) {
-        Process p = null;
-        try {
-            p = new ProcessBuilder(command).redirectErrorStream(true).start();
-            byte[] out = Io.readAll(p.getInputStream());
-            p.waitFor(10, TimeUnit.SECONDS);
-            return new String(out, 0, Math.min(out.length, 64 * 1024), StandardCharsets.UTF_8);
-        } catch (Throwable t) {
-            return "";
-        } finally {
-            if (p != null) p.destroy();
-        }
-    }
 }
