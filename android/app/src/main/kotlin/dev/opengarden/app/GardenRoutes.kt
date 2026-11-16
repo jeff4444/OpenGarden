@@ -77,6 +77,7 @@ import dev.opengarden.ui.GardenView
 import dev.opengarden.ui.Lines
 import dev.opengarden.app.pages.rememberPhonePageHost
 import dev.opengarden.ui.LocalDevicePages
+import dev.opengarden.ui.LocalLive
 import dev.opengarden.ui.LocalPageHost
 import dev.opengarden.ui.LocalSharing
 import dev.opengarden.ui.rememberPageNavigation
@@ -136,6 +137,7 @@ fun GardenSurface(content: @Composable () -> Unit) {
     CompositionLocalProvider(
         LocalDevicePages provides app.garden.services.pages,
         LocalSharing provides app.garden.services.sharing,
+        LocalLive provides app.garden.live,
         LocalPageHost provides rememberPhonePageHost(),
     ) {
         GardenLook(font = inter, dark = dark, pictures = PhonePictures, content = content)

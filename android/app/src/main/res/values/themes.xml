@@ -11,6 +11,14 @@
          <item name="android:navigationBarColor">@android:color/transparent</item>
     </style>
 
+    <!-- A computer's screen on the phone (dev.opengarden.app.live.ScreenViewer): dark, edge to edge. -->
+    <style name="Theme.OpenGarden.Viewer" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@android:color/black</item>
+        <item name="android:windowLayoutInDisplayCutoutMode">always</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+    </style>
+
     <!-- Theme for the transparent dialog me.kavishdevar.librepods.presentation.activity -->
     <style name="Theme.TransparentDialog" parent="Theme.AppCompat.Dialog">
         <item name="android:windowIsTranslucent">true</item>
