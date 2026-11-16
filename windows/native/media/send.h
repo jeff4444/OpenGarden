@@ -60,8 +60,9 @@ public:
     /** Every session sent now, by id. Main thread. */
     static std::map<std::wstring, std::shared_ptr<SendSession>> all;
 
-    /** Throws when it can't listen. */
-    SendSession(std::wstring id, Id const& session, Bytes const& key, bridge::JsonObject const& request, bool sound, std::wstring choice, std::wstring watcher);
+    /** Listens on [given] (the app's socket, handed over) or else on a port of its own. Throws when it can't listen. */
+    SendSession(std::wstring id, Id const& session, Bytes const& key, bridge::JsonObject const& request, bool sound, std::wstring choice, std::wstring watcher,
+                SOCKET given = INVALID_SOCKET);
     ~SendSession();
 
     int port() const { return listener->port(); }

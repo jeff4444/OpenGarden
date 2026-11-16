@@ -205,8 +205,35 @@ std::unique_ptr<Channel> Channel::connect(std::vector<std::wstring> const& hosts
     return begin(std::move(socket), Role::WATCHER, key, mine, *theirs);
 }
 
-Channel::Listener::Listener(Id const& session, Bytes const& key) : listening(INVALID_SOCKET), session(session), key(key) {
+SOCKET Channel::Listener::adopt(std::wstring const& handed) {
+    if (handed.empty()) return INVALID_SOCKET;
     startNetwork();
+    auto bytes = base64url(handed);
+    if (!bytes || bytes->size() != sizeof(WSAPROTOCOL_INFOW)) return INVALID_SOCKET;
+    WSAPROTOCOL_INFOW info{};
+    std::memcpy(&info, bytes->data(), sizeof(info));
+    SOCKET socket = WSASocketW(FROM_PROTOCOL_INFO, FROM_PROTOCOL_INFO, FROM_PROTOCOL_INFO, &info, 0, WSA_FLAG_OVERLAPPED);
+    if (socket == INVALID_SOCKET) return INVALID_SOCKET;
+    // It has to be listening already, or it is no use.
+    BOOL listens = FALSE;
+    int length = sizeof(listens);
+    if (getsockopt(socket, SOL_SOCKET, SO_ACCEPTCONN, reinterpret_cast<char*>(&listens), &length) != 0 || !listens) {
+        closesocket(socket);
+        return INVALID_SOCKET;
+    }
+    return socket;
+}
+
+Channel::Listener::Listener(Id const& session, Bytes const& key, SOCKET given) : listening(INVALID_SOCKET), session(session), key(key) {
+    startNetwork();
+    if (given != INVALID_SOCKET) {
+        sockaddr_storage bound{};
+        int length = sizeof(bound);
+        getsockname(given, reinterpret_cast<sockaddr*>(&bound), &length);
+        listeningPort = bound.ss_family == AF_INET6 ? ntohs(reinterpret_cast<sockaddr_in6*>(&bound)->sin6_port) : ntohs(reinterpret_cast<sockaddr_in*>(&bound)->sin_port);
+        listening = given;
+        return;
+    }
     // Both IPv6 and IPv4 on one socket where it can, on a port Windows chooses.
     SOCKET socket = ::socket(AF_INET6, SOCK_STREAM, IPPROTO_TCP);
     if (socket != INVALID_SOCKET) {

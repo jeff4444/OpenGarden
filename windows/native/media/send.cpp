@@ -56,7 +56,7 @@ void Outbox::close() {
 }
 
 SendSession::SendSession(std::wstring id, Id const& session, Bytes const& key, bridge::JsonObject const& request, bool sound, std::wstring choice,
-                         std::wstring watcher)
+                         std::wstring watcher, SOCKET given)
     : id(std::move(id)), request(request), wantsSound(sound), choice(std::move(choice)), watcher(std::move(watcher)) {
     auto video = request.HasKey(L"video") ? request.GetNamedObject(L"video") : bridge::JsonObject();
     maxSide = static_cast<int>(bridge::number(video, L"maxSide", 1920));
@@ -70,7 +70,7 @@ SendSession::SendSession(std::wstring id, Id const& session, Bytes const& key, b
         std::lock_guard<std::mutex> held(areaLock);
         return area ? area() : RECT{};
     });
-    listener = std::make_unique<Channel::Listener>(session, key);
+    listener = std::make_unique<Channel::Listener>(session, key, given);
 }
 
 SendSession::~SendSession() { stopCapture(); }

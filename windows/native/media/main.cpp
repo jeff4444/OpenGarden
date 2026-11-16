@@ -193,10 +193,12 @@ int wmain(int argc, wchar_t** argv) {
         answer(o);
     });
 
-    /// Sends this PC's screen: {session, key, request, watcher, choice?}. `choice` is what "pick"
-    /// answered, for a session the person chose before it was asked for; without it, and without a
-    /// display, the picker opens now. Answers the port to give the watcher and the codecs chosen;
-    /// the watcher may connect for 30 seconds.
+    /// Sends this PC's screen: {session, key, request, watcher, choice?, socket?}. `choice` is what
+    /// "pick" answered, for a session the person chose before it was asked for; without it, and
+    /// without a display, the picker opens now. `socket` is one the app listens on and handed to
+    /// this process (so Windows Firewall asks nothing of Media); without it, or when it can't be
+    /// had, Media listens itself. Answers the port to give the watcher and the codecs chosen; the
+    /// watcher may connect for 30 seconds.
     bridge::on(L"send", [](bridge::JsonObject const& ask, bridge::Answer const& answer) {
         std::wstring id = bridge::text(ask, L"session");
         auto session = live::sessionBytes(id);
@@ -228,8 +230,10 @@ int wmain(int argc, wchar_t** argv) {
             sound = wanted.empty() || std::find(wanted.begin(), wanted.end(), L"pcm") != wanted.end();
         }
         try {
+            SOCKET given = live::Channel::Listener::adopt(bridge::text(ask, L"socket"));
+            if (ask.HasKey(L"socket") && given == INVALID_SOCKET) bridge::log(L"couldn't take the app's socket; listening here");
             auto sending = std::make_shared<live::SendSession>(id, *session, *key, request, sound, bridge::text(ask, L"choice"),
-                                                               bridge::text(ask, L"watcher", L"The phone"));
+                                                               bridge::text(ask, L"watcher", L"The phone"), given);
             sending->start();
             bridge::JsonObject o;
             bridge::putNumber(o, L"port", sending->port());

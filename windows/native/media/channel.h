@@ -82,8 +82,20 @@ public:
     /** A source's listening end for one session: one watcher, once, under the session's key. */
     class Listener {
     public:
-        Listener(Id const& session, Bytes const& key);
+        /**
+         * Listens for [session]'s watcher: on [given], a socket the app is already listening on and
+         * handed over (see adopt), or else on a port of its own.
+         */
+        Listener(Id const& session, Bytes const& key, SOCKET given = INVALID_SOCKET);
         ~Listener();
+
+        /**
+         * The listening socket the app made and handed to this process (WSADuplicateSocket's
+         * WSAPROTOCOL_INFOW, base64url): Windows Firewall takes connections to it as the app's, which
+         * the person allowed when they first ran OpenGarden, so a session's port asks nothing more.
+         * INVALID_SOCKET when it can't be had.
+         */
+        static SOCKET adopt(std::wstring const& handed);
         int port() const { return listeningPort; }
 
         /**
