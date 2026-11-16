@@ -49,6 +49,10 @@ import java.util.concurrent.TimeUnit;
  *
  * Each picture is drawn as soon as it arrives, nothing held back, and keeps the camera's own
  * timestamp (on CLOCK_MONOTONIC: CameraCapture asks for it). CameraTest's latency mode measures it.
+ * When the camera runs faster than the pictures go out (60 fps for 30, in good light: see
+ * CameraPace), every other picture is let go undrawn, by its timestamp, so the encoder gets them
+ * evenly spaced; the encoder's own limit to 30 a second goes by an average and would let an
+ * extra one through, or leave a gap, every second or two.
  *
  * Follows scrcpy's OpenGL filter path (server/src/main/java/com/genymobile/scrcpy/opengl/
  * OpenGLRunner.java and AffineOpenGLFilter.java, Apache-2.0, Genymobile): EGL on the output
@@ -97,12 +101,19 @@ final class CameraFrames {
     private FloatBuffer quad, quadTex;
     private int outWidth, outHeight;
     private int inWidth = 1, inHeight = 1;
+    /**
+     * A picture this soon after the last one drawn is let go: three quarters of a frame at the
+     * rate going out (25 ms at 30), so a camera at that rate or slower has all of its pictures
+     * drawn and one at twice the rate every other one, whatever its exact frame time.
+     */
+    private long minGapNs;
+    private long lastDrawnNs = Long.MIN_VALUE;
     private final float[] st = new float[16];
     private final float[] crop = new float[16];
     private volatile boolean released;
 
     // For the debug harness.
-    volatile int drawn;
+    volatile int drawn, skipped;
     volatile float[] firstMatrix;
     final float[] lastMatrix = new float[16];
 
@@ -134,12 +145,17 @@ final class CameraFrames {
         }
     }
 
-    /** The Surface the camera streams into, set to [width] x [height] (a size the camera streams at). */
-    Surface input(int width, int height) {
+    /**
+     * The Surface the camera streams into, set to [width] x [height] (a size the camera streams
+     * at), for pictures going out at [fps] a second.
+     */
+    Surface input(int width, int height, int fps) {
         run(() -> {
             inWidth = width;
             inHeight = height;
             surfaceTexture.setDefaultBufferSize(width, height);
+            minGapNs = fps > 0 ? 750_000_000L / fps : 0;
+            lastDrawnNs = Long.MIN_VALUE;
         });
         return input;
     }
@@ -228,6 +244,12 @@ final class CameraFrames {
         if (released || surfaceTexture == null) return;
         long began = System.nanoTime();
         surfaceTexture.updateTexImage();
+        long timestamp = surfaceTexture.getTimestamp();
+        if (lastDrawnNs != Long.MIN_VALUE && timestamp - lastDrawnNs < minGapNs && timestamp > lastDrawnNs) {
+            skipped++;
+            return;
+        }
+        lastDrawnNs = timestamp;
         surfaceTexture.getTransformMatrix(st);
         if (firstMatrix == null) firstMatrix = st.clone();
         System.arraycopy(st, 0, lastMatrix, 0, 16);
@@ -268,7 +290,6 @@ final class CameraFrames {
         GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4);
         GLES20.glDisableVertexAttribArray(aPos);
         GLES20.glDisableVertexAttribArray(aTex);
-        long timestamp = surfaceTexture.getTimestamp();
         EGLExt.eglPresentationTimeANDROID(display, eglSurface, timestamp);
         long swap = System.nanoTime();
         if (EGL14.eglSwapBuffers(display, eglSurface)) drawn++;
