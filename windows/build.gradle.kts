@@ -37,12 +37,15 @@ dependencies {
 val buildNative = tasks.register<Exec>("buildNative") {
     onlyIf { System.getProperty("os.name").startsWith("Windows") }
     inputs.dir("native/src")
+    inputs.dir("native/media")
     inputs.file("native/build.cmd")
     outputs.file(layout.buildDirectory.file("native/opengarden-native.exe"))
+    // OpenGarden Media: live sessions' pictures and sound, beside the native layer.
+    outputs.file(layout.buildDirectory.file("native/opengarden-media.exe"))
     commandLine("cmd", "/c", file("native/build.cmd").absolutePath)
 }
 
-// In the packaged app the native layer sits among the app's resources, where the app looks for it.
+// In the packaged app the native layer and Media sit among the app's resources, where the app looks for them.
 val nativeResources = tasks.register<Sync>("nativeResources") {
     from(buildNative)
     into(layout.buildDirectory.dir("native-resources/windows"))

@@ -127,6 +127,22 @@ Nothing needs a permission, and nothing is gathered ahead of a request.
   at once (`ReadDirectoryChangesW`, through Java's watch service), and a folder that changed is
   told at most once a second.
 
+**Its screen on a phone.** OpenGarden Media for Windows (`opengarden-media.exe`, beside the native
+layer; `windows/native/media`) sends the PC's screen in a live session (the `computer` kind, see
+[PROTOCOL.md](PROTOCOL.md)), asked for from the phone (the PC's page, *Show its screen*) or from
+the PC (*Show this PC on a phone*, which opens Windows' own capture picker for the screen or a
+window). Windows.Graphics.Capture takes the picture (Windows draws a yellow border round what it
+captures; nothing asks permission); the graphics card's video processor makes it NV12 at the
+session's size, and Media Foundation's hardware H.264 encoder encodes it (low latency, no
+B-frames, Annex-B, the SPS and PPS before every key frame). The sound is WASAPI loopback of the
+default output, 20 ms PCM packets. The phone may use the PC by touch, mouse and keys through
+`SendInput`, except a program running as administrator, which Windows keeps input from. Media
+starts with the app, so that the encoder (AMD's takes 3 s to start the first time in a process)
+is warm before anyone asks. The session's port is listened on by the app itself and handed to
+Media (`WSADuplicateSocket`): Windows Firewall takes the phone's connection as OpenGarden's, which
+was allowed when it first ran, and asks nothing for Media. `opengarden-media.exe --self-test
+docs/live-vectors.json` checks the session's connection against the protocol's vectors.
+
 **Where it keeps things.** `%LOCALAPPDATA%\OpenGarden`, which Windows never copies to another PC
 (the garden's key is in there, and a copy would be a second this-PC). Thumbnails the shell makes
 pass through `shell-thumbnails` in it for a moment, and are deleted as soon as they are read.
