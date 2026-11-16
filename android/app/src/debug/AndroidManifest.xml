@@ -41,6 +41,16 @@
             android:excludeFromRecents="true"
             android:taskAffinity=""
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+        <!-- adb shell am start -n dev.opengarden.dev/dev.opengarden.app.camera.VirtualCameraProbe -es what list
+             (two dashes before "es"): the cameras this app sees, and the helper's virtual camera
+             opened as an ordinary app would (VirtualCameraTest). See VirtualCameraProbe for the
+             rest. Exported only so adb can reach it. -->
+        <activity
+            android:name="dev.opengarden.app.camera.VirtualCameraProbe"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
         <provider
             android:name="dev.opengarden.helper.TestProvider"
             android:authorities="${applicationId}.test"
