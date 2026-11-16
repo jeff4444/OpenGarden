@@ -528,9 +528,15 @@ codec, fps}` before the first picture and whenever it changes (setup and a key f
 `audio {codec, rate, channels}`; `ended {why}`, then it closes. **Watcher to source**: `hello
 {role, app}`; `keyframe` (send one now); `bitrate {bps}` (at most); `switch {display?, camera?,
 exact?, maxSide?, fps?}` (restart the picture with these, same session); `divert {on}` (sound on
-the watcher only, or on both); `stop`. Names beginning `camera.` are the Camera feature's
-(`camera.zoom {ratio}`, `camera.torch {on}`, `camera.focus {x, y}`, `camera.photo {full, flash,
-format}`; a photo comes back as an ordinary device-pages transfer).
+the watcher only, or on both); `pause {on}` (a source may stop sending pictures, keeping the
+session, until `pause {on: false}`, which brings a key frame); `stop`. With `exact`, the picture
+comes upright and unmirrored at exactly that size, `rotation` 0.
+
+Names beginning `camera.` are the Camera feature's, both ways. Watcher to source:
+`camera.zoom {ratio}`, `camera.torch {on}`, `camera.focus {x, y}`, `camera.photo {id, full,
+flash, format, to: downloads|gallery}`. Source to watcher: `camera.taken {id, transfer?,
+error?}` (the photo itself comes as an ordinary device-pages transfer), `camera.state {zoom,
+torch}` whenever they change.
 
 **Input**, watcher to source. Positions are fractions, 0 to 1, of the picture as last described
 by `format`, top left 0,0:
