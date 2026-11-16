@@ -112,7 +112,7 @@ internal fun SidePanel(model: DevicePageModel, nav: PageNavigation, onSend: () -
                 ScreenActions(model)
             }
         }
-        if (model.tabs.size > 1) TabList(model, nav)
+        if (model.tabs.size > 1 || hasCameraTab(model)) TabList(model, nav)
         Box(Modifier.weight(1f))
         TransferTray(model)
     }
@@ -195,7 +195,7 @@ private fun Actions(model: DevicePageModel, onSend: () -> Unit, onRing: () -> Un
 internal fun TabList(model: DevicePageModel, nav: PageNavigation) {
     Column(Modifier.semantics { contentDescription = "On ${model.name}" }, verticalArrangement = Arrangement.spacedBy(2.dp)) {
         for (tab in model.tabs) {
-            val chosen = nav.tab == tab
+            val chosen = nav.tab == tab && !nav.camera
             val count = when (tab) {
                 Category.MESSAGES -> model.unread?.takeIf { it > 0 }
                 Category.NOTIFICATIONS -> model.noteCount?.takeIf { it > 0 }
@@ -217,6 +217,7 @@ internal fun TabList(model: DevicePageModel, nav: PageNavigation) {
                     if (count != null) CountBadge(count, strong = tab == Category.MESSAGES)
                 }
             }
+            if (tab == cameraAfter(model.tabs)) CameraTabRow(model, nav)
         }
     }
 }
@@ -225,7 +226,10 @@ internal fun TabList(model: DevicePageModel, nav: PageNavigation) {
 @Composable
 internal fun TabChips(model: DevicePageModel, nav: PageNavigation, modifier: Modifier = Modifier) {
     Row(modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        for (tab in model.tabs) ChoiceChip(PageWords.tab(tab), nav.tab == tab, { nav.open(tab) }, height = 36.dp, big = true)
+        for (tab in model.tabs) {
+            ChoiceChip(PageWords.tab(tab), nav.tab == tab && !nav.camera, { nav.open(tab) }, height = 36.dp, big = true)
+            if (tab == cameraAfter(model.tabs)) CameraChip(model, nav)
+        }
     }
 }
 
@@ -361,6 +365,6 @@ internal fun FoldedHead(model: DevicePageModel, nav: PageNavigation, onSend: () 
             }
         }
         ScreenCard(model)
-        if (model.tabs.size > 1) TabChips(model, nav)
+        if (model.tabs.size > 1 || hasCameraTab(model)) TabChips(model, nav)
     }
 }

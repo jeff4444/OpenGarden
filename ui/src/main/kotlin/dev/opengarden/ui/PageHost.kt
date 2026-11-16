@@ -60,6 +60,13 @@ interface PageHost {
      */
     @Composable
     fun dropTarget(hover: (Int?) -> Unit, drop: (List<File>) -> Unit): Modifier = Modifier
+
+    /**
+     * Before this device's Camera switch goes on: whatever the system needs first. A phone without
+     * its helper asks for the camera permission (Android's own question); [then] hears whether
+     * the camera can be shared now. Elsewhere nothing is needed.
+     */
+    fun cameraTurningOn(then: (Boolean) -> Unit) = then(true)
 }
 
 /** Where a page reaches its [PageHost]. Null where the app gives none: pictures then stay as placeholders. */

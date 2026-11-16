@@ -32,6 +32,15 @@
             android:excludeFromRecents="true"
             android:taskAffinity=""
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+        <!-- adb shell am start -n dev.opengarden.dev/dev.opengarden.app.camera.CameraProbe -es what start
+             -es session ... -es key ... (two dashes before "es"): the app's own camera to a test
+             watcher, no helper and no Mac. See CameraProbe for the rest. Exported only so adb can reach it. -->
+        <activity
+            android:name="dev.opengarden.app.camera.CameraProbe"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
         <provider
             android:name="dev.opengarden.helper.TestProvider"
             android:authorities="${applicationId}.test"

@@ -45,9 +45,13 @@ object MacHost : Host {
         System.setProperty("apple.awt.enableTemplateImages", "true")
     }
 
-    override fun startNative(): Native? = Native.start()
+    /** The app's native layer (the clipboard's, hand-off's), and this Mac's own: kept for OpenGarden Camera. */
+    @Volatile private var native: Native? = null
+    @Volatile private var platform: DesktopPlatform? = null
 
-    override fun platform(native: Native?): DesktopPlatform = MacPlatform(native)
+    override fun startNative(): Native? = Native.start().also { native = it }
+
+    override fun platform(native: Native?): DesktopPlatform = MacPlatform(native).also { platform = it }
 
     /** This Mac's sources for its device page, once made. */
     @Volatile var pages: MacPages? = null
@@ -106,6 +110,15 @@ object MacHost : Host {
     }
 
     override fun atLogin(): AtLogin? = MacAtLogin.takeIf { it.app != null }
+
+    /** OpenGarden Camera, fed by another device's camera while an app reads it (MacWebcam). */
+    override fun webcam(live: dev.opengarden.core.live.Live): dev.opengarden.ui.Webcam? {
+        val folder = platform?.folder ?: return null
+        val log = File(folder, "webcam.log")
+        return MacWebcam(live, native, File(folder, "webcam.txt"), MacWebcam.program(), note = { what ->
+            runCatching { log.appendText("${java.time.LocalTime.now().withNano(0)} $what\n") }
+        })
+    }
 
     override fun windowShown(shown: Boolean) = AppKit.dockIcon(shown)
 

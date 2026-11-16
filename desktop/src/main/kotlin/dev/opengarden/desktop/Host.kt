@@ -110,6 +110,13 @@ interface Host {
     /** What the garden's devices are called, for the words in live sessions' own windows. */
     fun nameDevices(names: (String) -> String?) {}
 
+    /**
+     * This computer's own camera for other apps, fed by another device's camera (OpenGarden
+     * Camera on a Mac), whose sessions it starts through [live]; null where it has none, and the
+     * Camera tab's "Use as this Mac's camera" switch hides.
+     */
+    fun webcam(live: dev.opengarden.core.live.Live): dev.opengarden.ui.Webcam? = null
+
     /** Opening at login; null when it can't be chosen (not running as an installed app). */
     fun atLogin(): AtLogin? = null
 

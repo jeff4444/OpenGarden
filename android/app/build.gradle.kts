@@ -209,6 +209,8 @@ dependencies {
     implementation(libs.conscrypt.android)
     // Fallback if the adb library still reaches for the platform Conscrypt on some build.
     implementation(libs.hiddenapibypass)
+    // Unit tests of the app's own choices that don't need Android (the Camera feature's).
+    testImplementation(kotlin("test-junit"))
 }
 
 aboutLibraries {

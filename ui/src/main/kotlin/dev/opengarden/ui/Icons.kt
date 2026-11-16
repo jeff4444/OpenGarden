@@ -150,6 +150,15 @@ object Icons {
         box(2.5f, 4f, 15f, 10f, 1.5f)
         line("M7 17h6M10 14v3")
     }
+
+    // The Camera feature: its tab, the torch, and turning the picture.
+    val Camera = icon(18f, 1.6f) {
+        box(2.5f, 5f, 13f, 9.5f, 2f)
+        line("M6.5 5l1.2-1.8h2.6L11.5 5")
+        ring(9f, 9.7f, 2.6f)
+    }
+    val Torch = icon(18f, 1.7f) { line("M6 2.5h6l-1.5 4v8a1.5 1.5 0 0 1-3 0v-8zM9 9.5v1.5") }
+    val Rotate = icon(18f, 1.7f) { line("M14.5 9a5.5 5.5 0 1 1-1.6-3.9M13.5 2.5v3h-3") }
     private class Drawing(val builder: ImageVector.Builder, val stroke: Float) {
         private val ink = SolidColor(Color.Black)
 
