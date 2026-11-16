@@ -55,7 +55,8 @@ class SoundWatch(val watch: Watch, private val ended: (String?) -> Unit, private
                                     why = message.optString("why").takeIf { it.isNotBlank() }
                                     break
                                 }
-                                "hello", "format" -> {}
+                                "hello" -> {}
+                                // Anything else, the picture's format included, is the screens' to hear too.
                                 else -> controlled(message.toString())
                             }
                         }

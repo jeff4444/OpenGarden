@@ -279,6 +279,8 @@ class ScreenViewer : ComponentActivity() {
                     status = "Waiting for the first picture…"
                     rate(surfaceView.holder.surface)
                 }
+                // The screens show the picture's real size and rate (the Camera tab) from it too.
+                watch?.let { live.controlled(it.session, message.toString()) }
             }
             "audio" -> LiveJson.codec(message.optString("codec"))?.let {
                 sound.format(it, message.optInt("rate", 48_000), message.optInt("channels", 2))
