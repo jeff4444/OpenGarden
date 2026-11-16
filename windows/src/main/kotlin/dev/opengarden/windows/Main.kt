@@ -28,6 +28,7 @@ import com.sun.jna.Pointer
 import com.sun.jna.platform.win32.Advapi32Util
 import com.sun.jna.platform.win32.WinReg
 import com.sun.jna.ptr.IntByReference
+import dev.opengarden.core.live.LiveHost
 import dev.opengarden.core.pages.DeviceServices
 import dev.opengarden.core.pages.Sources
 import dev.opengarden.desktop.AtLogin
@@ -87,6 +88,34 @@ object WindowsHost : Host {
     override fun serving(services: DeviceServices) {
         pages?.serving(services.changes)
         pages?.downloads?.let { services.downloads = it }
+    }
+
+    /** This PC's part in live sessions, once made: the screens use it for "Show this PC on a phone". */
+    @Volatile var live: WindowsLive? = null
+
+    /** Where the garden's own files are, once known: OpenGarden Camera's choice and notes go there. */
+    @Volatile private var folder: File? = null
+
+    /** Its screen to a phone, sent by OpenGarden Media for Windows, started now so its encoder is warm. */
+    override fun live(native: Native?, platform: DesktopPlatform): LiveHost =
+        WindowsLive(WindowsLive.mediaBinary(), File(platform.folder, "media.log")) { (platform as? WindowsPlatform)?.name ?: "this PC" }
+            .also { live = it; folder = platform.folder }
+
+    /** OpenGarden Camera, fed by another device's camera while an app on this PC reads it (WindowsWebcam). */
+    override fun webcam(live: dev.opengarden.core.live.Live): dev.opengarden.ui.Webcam? {
+        // Only a copy of OpenGarden that carries OpenGarden Camera has one to offer; otherwise the switch is hidden.
+        val pc = this.live?.takeIf { it.carriesCamera } ?: return null
+        val folder = folder ?: return null
+        val log = File(folder, "webcam.log")
+        return WindowsWebcam(live, pc, File(folder, "webcam.txt"), note = { what ->
+            runCatching { log.appendText("${java.time.LocalTime.now().withNano(0)} $what\n") }
+        })
+    }
+
+    override fun showHere(): ((phone: String) -> Unit)? = live?.let { pc -> { phone -> pc.showThisPC(phone) } }
+
+    override fun nameDevices(names: (String) -> String?) {
+        live?.names = names
     }
 
     override fun atLogin(): AtLogin? = WindowsAtLogin.takeIf { it.app != null }

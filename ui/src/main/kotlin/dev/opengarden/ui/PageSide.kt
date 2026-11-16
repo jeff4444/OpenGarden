@@ -91,7 +91,7 @@ internal fun PagePicture(model: DevicePageModel, height: Dp) {
 
 /**
  * The side panel on a computer: the device, its state and facts, what is playing, the main
- * actions, the tabs as a list, and the transfers at its foot.
+ * actions (and a phone's screen), the tabs as a list, and the transfers at its foot.
  */
 @Composable
 internal fun SidePanel(model: DevicePageModel, nav: PageNavigation, onSend: () -> Unit, onRing: () -> Unit, modifier: Modifier = Modifier) {
@@ -109,9 +109,10 @@ internal fun SidePanel(model: DevicePageModel, nav: PageNavigation, onSend: () -
                 Facts(model)
                 Playing(model)
                 Actions(model, onSend, onRing)
+                ScreenActions(model)
             }
         }
-        if (model.tabs.size > 1) TabList(model, nav)
+        if (model.tabs.size > 1 || hasCameraTab(model)) TabList(model, nav)
         Box(Modifier.weight(1f))
         TransferTray(model)
     }
@@ -174,8 +175,14 @@ private fun Actions(model: DevicePageModel, onSend: () -> Unit, onRing: () -> Un
             if (ring) SmallButton("Ring", onRing, Modifier.weight(1f), icon = Icons.Ring, enabled = !away, padding = 6.dp)
         }
         if (away) {
+            // Its screen buttons, below, wait for it too: one sentence says so for all of them.
+            val screen = LocalLive.current?.let { LiveChoices.screen(it, model.id, here = false) } != null
             Say(
-                if (ring) "It can ring when it’s back. Files you send wait for it." else "Files you send wait for it.",
+                when {
+                    ring && screen -> "It can ring and show its screen when it’s back. Files you send wait for it."
+                    ring -> "It can ring when it’s back. Files you send wait for it."
+                    else -> "Files you send wait for it."
+                },
                 look.type.tiny,
                 color = look.colors.quiet,
             )
@@ -188,7 +195,7 @@ private fun Actions(model: DevicePageModel, onSend: () -> Unit, onRing: () -> Un
 internal fun TabList(model: DevicePageModel, nav: PageNavigation) {
     Column(Modifier.semantics { contentDescription = "On ${model.name}" }, verticalArrangement = Arrangement.spacedBy(2.dp)) {
         for (tab in model.tabs) {
-            val chosen = nav.tab == tab
+            val chosen = nav.tab == tab && !nav.camera
             val count = when (tab) {
                 Category.MESSAGES -> model.unread?.takeIf { it > 0 }
                 Category.NOTIFICATIONS -> model.noteCount?.takeIf { it > 0 }
@@ -210,6 +217,7 @@ internal fun TabList(model: DevicePageModel, nav: PageNavigation) {
                     if (count != null) CountBadge(count, strong = tab == Category.MESSAGES)
                 }
             }
+            if (tab == cameraAfter(model.tabs)) CameraTabRow(model, nav)
         }
     }
 }
@@ -218,7 +226,10 @@ internal fun TabList(model: DevicePageModel, nav: PageNavigation) {
 @Composable
 internal fun TabChips(model: DevicePageModel, nav: PageNavigation, modifier: Modifier = Modifier) {
     Row(modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        for (tab in model.tabs) ChoiceChip(PageWords.tab(tab), nav.tab == tab, { nav.open(tab) }, height = 36.dp, big = true)
+        for (tab in model.tabs) {
+            ChoiceChip(PageWords.tab(tab), nav.tab == tab && !nav.camera, { nav.open(tab) }, height = 36.dp, big = true)
+            if (tab == cameraAfter(model.tabs)) CameraChip(model, nav)
+        }
     }
 }
 
@@ -332,7 +343,7 @@ private fun TrayRow(mark: (@Composable () -> Unit)?, title: String, line: String
     }
 }
 
-/** A narrow window's side panel, folded into a header above the tab: the device, its actions and its tabs. */
+/** A narrow window's side panel, folded into a header above the tab: the device, its actions, a phone's screen and its tabs. */
 @Composable
 internal fun FoldedHead(model: DevicePageModel, nav: PageNavigation, onSend: () -> Unit, onRing: () -> Unit, modifier: Modifier = Modifier) {
     Column(modifier, verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -353,6 +364,7 @@ internal fun FoldedHead(model: DevicePageModel, nav: PageNavigation, onSend: () 
                 if (model.rings) SmallButton("Ring", onRing, icon = Icons.Ring, enabled = model.device.here)
             }
         }
-        if (model.tabs.size > 1) TabChips(model, nav)
+        ScreenCard(model)
+        if (model.tabs.size > 1 || hasCameraTab(model)) TabChips(model, nav)
     }
 }

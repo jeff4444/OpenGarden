@@ -190,6 +190,9 @@ dependencies {
     implementation(libs.androidx.room3.runtime)
     ksp(libs.androidx.room3.compiler)
     implementation(libs.kotlinx.serialization.cbor)
+    // Live sessions write core's Request and its wants as the helper reads them. Already in the
+    // app through core; named here so the app can use it too.
+    implementation(libs.kotlinx.serialization.json)
     // Roadmap #17: runs the virtual head tracker with the shell's access to /dev/uhid.
     implementation(libs.protobuf.kotlin)
 //    compileOnly(files("../../../framework-classes.jar"))
@@ -206,6 +209,8 @@ dependencies {
     implementation(libs.conscrypt.android)
     // Fallback if the adb library still reaches for the platform Conscrypt on some build.
     implementation(libs.hiddenapibypass)
+    // Unit tests of the app's own choices that don't need Android (the Camera feature's).
+    testImplementation(kotlin("test-junit"))
 }
 
 aboutLibraries {

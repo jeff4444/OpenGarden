@@ -31,3 +31,9 @@ val LocalDevicePages = staticCompositionLocalOf<DevicePages?> { null }
 
 /** This device's own sharing switches, for its own page. */
 val LocalSharing = staticCompositionLocalOf<Sharing?> { null }
+
+/**
+ * Live sessions (a phone's screen on a Mac, an app's sound, a computer's screen on a phone), and
+ * this device's Screen switch. Null where the app has none (a snapshot, a build without them).
+ */
+val LocalLive = staticCompositionLocalOf<dev.opengarden.core.live.Live?> { null }

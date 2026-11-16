@@ -1,0 +1,53 @@
+// The phone using this PC: the session's input track (docs/PROTOCOL.md, "Input") posted as if from
+// the PC's own mouse and keyboard, by SendInput. Positions are fractions of what is sent: a
+// display, or a window wherever it is now. Keys go by scancode, so the PC's own keyboard layout
+// decides what a key types; typed text goes as Unicode, whatever the layout. Windows silently
+// keeps input from reaching a program running as administrator (UIPI): the phone can see it, not
+// use it.
+
+#pragma once
+
+#include "../src/bridge.h"
+
+#include <functional>
+#include <mutex>
+#include <set>
+
+namespace live {
+
+/**
+ * The input track's name (a W3C KeyboardEvent code) for a key of this PC's keyboard, from its
+ * scancode, or for a media key its virtual key; empty for a key it has no name for.
+ */
+std::wstring keyCode(unsigned scan, bool extended, unsigned short virtualKey);
+
+class Injector {
+public:
+    /** Where what the phone sees is, in the virtual desktop's pixels, now. */
+    explicit Injector(std::function<RECT()> area, std::function<void()> forward = nullptr) : area(std::move(area)), forward(std::move(forward)) {}
+
+    void handle(bridge::JsonObject const& message);
+
+private:
+    void mouse(bridge::JsonObject const& message);
+    void touch(bridge::JsonObject const& message);
+    void scroll(bridge::JsonObject const& message);
+    void key(bridge::JsonObject const& message);
+    void text(std::wstring const& text);
+    void nav(std::wstring const& key);
+    bool moveTo(bridge::JsonObject const& message);
+    void button(std::wstring const& which, bool down);
+    void press(unsigned short scan, bool extended, bool down);
+    void chord(std::initializer_list<unsigned short> virtualKeys);
+
+    std::function<RECT()> area;
+    /** Brings a shared window in front before a press, a touch or a key reaches it; null for a display. */
+    std::function<void()> forward;
+    std::mutex lock;
+    double scrollX = 0;
+    double scrollY = 0;
+    /** Modifiers pressed here for a key that said them, to let go with it. */
+    std::set<std::wstring> pressedForKey;
+};
+
+} // namespace live

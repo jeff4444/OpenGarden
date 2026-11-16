@@ -28,6 +28,7 @@ import dev.opengarden.desktop.desktopApp
 import dev.opengarden.desktop.drawMark
 import dev.opengarden.core.pages.DeviceServices
 import dev.opengarden.core.pages.Sources
+import dev.opengarden.core.live.LiveHost
 import dev.opengarden.mac.pages.MacPages
 import dev.opengarden.mac.pages.NativeLayer
 import java.awt.image.BufferedImage
@@ -44,9 +45,13 @@ object MacHost : Host {
         System.setProperty("apple.awt.enableTemplateImages", "true")
     }
 
-    override fun startNative(): Native? = Native.start()
+    /** The app's native layer (the clipboard's, hand-off's), and this Mac's own: kept for OpenGarden Camera. */
+    @Volatile private var native: Native? = null
+    @Volatile private var platform: DesktopPlatform? = null
 
-    override fun platform(native: Native?): DesktopPlatform = MacPlatform(native)
+    override fun startNative(): Native? = Native.start().also { native = it }
+
+    override fun platform(native: Native?): DesktopPlatform = MacPlatform(native).also { platform = it }
 
     /** This Mac's sources for its device page, once made. */
     @Volatile var pages: MacPages? = null
@@ -83,6 +88,21 @@ object MacHost : Host {
         pages?.changes = services.changes
     }
 
+    /** This Mac's part in live sessions, once made: the screens use it for "Show this Mac on a phone". */
+    @Volatile var live: MacLive? = null
+        private set
+
+    /** A phone's screen in a window here, this Mac's screen on a phone: OpenGarden Media does both. */
+    override fun live(native: Native?, platform: DesktopPlatform): LiveHost =
+        MacLive(MacLive.mediaBinary(), File(platform.folder, "media.log"), computerName(platform)).also { live = it }
+
+    /** Media's sharing picker, then the phone is invited; what goes wrong lands in media.log. */
+    override fun showHere(): ((phone: String) -> Unit)? = live?.let { mac -> { phone -> mac.showThisMac(phone) } }
+
+    override fun nameDevices(names: (String) -> String?) {
+        live?.names = names
+    }
+
     /** What this Mac is called, read once ("Jeff's MacBook Pro"). */
     private fun computerName(platform: DesktopPlatform): () -> String {
         val name by lazy { runCatching { platform.describe("", 0).name }.getOrNull()?.takeIf { it.isNotBlank() } ?: "this Mac" }
@@ -90,6 +110,20 @@ object MacHost : Host {
     }
 
     override fun atLogin(): AtLogin? = MacAtLogin.takeIf { it.app != null }
+
+    /** OpenGarden Camera, fed by another device's camera while an app reads it (MacWebcam). */
+    override fun webcam(live: dev.opengarden.core.live.Live): dev.opengarden.ui.Webcam? {
+        // Only an app that carries OpenGarden Camera has one to offer: mac/sign.sh leaves it out
+        // without the Developer ID profiles macOS needs to load it, and then the switch is hidden.
+        val program = MacWebcam.program() ?: return null
+        val contents = program.parentFile?.parentFile ?: return null
+        if (!File(contents, "Library/SystemExtensions/dev.opengarden.mac.camera.systemextension").isDirectory) return null
+        val folder = platform?.folder ?: return null
+        val log = File(folder, "webcam.log")
+        return MacWebcam(live, native, File(folder, "webcam.txt"), MacWebcam.program(), note = { what ->
+            runCatching { log.appendText("${java.time.LocalTime.now().withNano(0)} $what\n") }
+        })
+    }
 
     override fun windowShown(shown: Boolean) = AppKit.dockIcon(shown)
 

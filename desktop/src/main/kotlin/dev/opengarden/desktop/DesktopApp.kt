@@ -49,6 +49,7 @@ import dev.opengarden.core.HandoffLog
 import dev.opengarden.core.Member
 import dev.opengarden.core.PictureShare
 import dev.opengarden.core.Qr
+import dev.opengarden.core.live.LiveService
 import dev.opengarden.ui.ConfirmSheet
 import dev.opengarden.ui.LocalLook
 import dev.opengarden.ui.PictureOf
@@ -135,6 +136,24 @@ fun desktopApp(host: Host, args: Array<String>) {
                 .also { member.add(it) }
                 .also { host.serving(it) }
         }
+        // Live sessions: a phone's screen and what it plays, here; this computer's screen on a
+        // phone. Made even where the platform has no part in them yet (host.live is null), so this
+        // computer tells the garden it offers nothing and isn't asked.
+        val live = remember {
+            LiveService(member, host.live(native, platform), java.io.File(platform.folder, "live")).also {
+                member.add(it)
+                host.nameDevices { id -> member.state.devices.firstOrNull { device -> device.id == id }?.name }
+            }
+        }
+        val webcam = remember(live) { host.webcam(live) }
+        // "Show this Mac on a phone" in the panel: each linked phone that can show a computer's
+        // screen, by name, for the person to choose; then the platform's picker and the session.
+        // Hidden where there's none.
+        val showOn = remember(live) { host.showHere() }
+        val showPhones = state.devices
+            .filter { it.kind == DeviceKind.PHONE && it.id in state.linked && live.offer(it.id)?.shows?.contains(dev.opengarden.core.live.Kind.COMPUTER) == true }
+            .sortedBy { it.name.lowercase() }
+            .map { MenuPhone(it.id, it.name) }
         LaunchedEffect(state.selfId) {
             if (state.selfId.isEmpty() || ownImage == null) return@LaunchedEffect
             val png = java.io.ByteArrayOutputStream().also { javax.imageio.ImageIO.write(ownImage, "png", it) }.toByteArray()
@@ -190,6 +209,8 @@ fun desktopApp(host: Host, args: Array<String>) {
         val onBring: (Boolean) -> Unit = { here -> if (here) handoff?.bringHere() else handoff?.letGo() }
         val quit = {
             thread {
+                // Sessions end first, while the links can still tell the other ends.
+                runCatching { live?.close() }
                 runCatching { member.close() }
                 // Their goodbyes: the native layers undo what must not outlast the app.
                 runCatching { native?.close() }
@@ -289,8 +310,10 @@ fun desktopApp(host: Host, args: Array<String>) {
                             window.requestFocus()
                         }
                     },
+                    live = live,
                 )
                 DesktopLook(dark = dark, ownPicture = ownPicture, ownModel = platform.model, shared = shared, desktop = desktop) {
+                  androidx.compose.runtime.CompositionLocalProvider(dev.opengarden.ui.LocalLive provides live, dev.opengarden.ui.LocalWebcam provides webcam) {
                     MenuPanel(
                         state = state,
                         airPods = airPodsView,
@@ -303,7 +326,15 @@ fun desktopApp(host: Host, args: Array<String>) {
                         },
                         onQuit = quit,
                         quick = quick,
+                        showOn = showPhones,
+                        onShowHere = showOn?.let { show ->
+                            { phone ->
+                                panelAt = null
+                                show(phone)
+                            }
+                        },
                     )
+                  }
                 }
             }
         }
@@ -346,6 +377,8 @@ fun desktopApp(host: Host, args: Array<String>) {
                   androidx.compose.runtime.CompositionLocalProvider(
                       dev.opengarden.ui.LocalDevicePages provides services.pages,
                       dev.opengarden.ui.LocalSharing provides services.sharing,
+                      dev.opengarden.ui.LocalLive provides live,
+                      dev.opengarden.ui.LocalWebcam provides webcam,
                       dev.opengarden.ui.LocalPageHost provides remember { DesktopPageHost(desktop) },
                   ) {
                     when (state.inGarden) {

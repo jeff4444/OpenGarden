@@ -45,6 +45,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import dev.opengarden.core.DeviceKind
 import dev.opengarden.core.pages.Abilities
 import dev.opengarden.core.pages.Category
 import dev.opengarden.core.pages.MediaAction
@@ -152,7 +153,7 @@ private fun MediaButtons(model: DevicePageModel, playing: Boolean) {
     }
 }
 
-/** A phone looking at another device: what is playing, and Ring. */
+/** A phone looking at another device: what is playing, its screen, and Ring. */
 @Composable
 private fun PhoneOverview(model: DevicePageModel) {
     val playing = model.overview?.playing?.takeIf { model.device.here }
@@ -166,6 +167,7 @@ private fun PhoneOverview(model: DevicePageModel) {
             }
         }
     }
+    ScreenCard(model)
     if (model.rings) RingRow(model)
 }
 
@@ -204,21 +206,24 @@ private val shareable = listOf(Category.FILES, Category.PHOTOS, Category.CONTACT
 @Composable
 internal fun OwnSections(model: DevicePageModel, compact: Boolean) {
     val sharing = LocalSharing.current ?: return
-    SharedWithGarden(sharing, Wording.device(model.device.kind))
+    SharedWithGarden(sharing, Wording.device(model.device.kind), model.device.kind, model.device.others.associate { it.id to it.name })
     WhoLooked(sharing, model.device.others.associate { it.id to it.name })
 }
 
 /**
- * A switch for each category this device can offer. Switching Messages on asks first, plainly,
- * because the other devices can then read and send them.
+ * A switch for each category this device can offer, and the Screen switch where it has live
+ * sessions ([LocalLive]). Switching Messages on asks first, plainly, because the other devices
+ * can then read and send them. [kind] is this device's: a phone also has the switch that lets
+ * its computers open its apps on a screen of their own.
  */
 @Composable
-fun SharedWithGarden(sharing: Sharing, self: String) {
+fun SharedWithGarden(sharing: Sharing, self: String, kind: DeviceKind? = null, names: Map<String, String> = emptyMap()) {
     // The switches aren't observable; this counts changes so the screen draws them again.
     var changes by remember { mutableIntStateOf(0) }
     var asking by remember { mutableStateOf(false) }
     val offered = shareable.filter { it in sharing.offerable }
-    if (offered.isEmpty()) return
+    val live = LocalLive.current?.takeIf { it.hasScreenSwitch() || it.hasCameraSwitch() }
+    if (offered.isEmpty() && live == null) return
     Section("Shared with your garden") {
         @Suppress("UNUSED_EXPRESSION") changes
         offered.forEachIndexed { index, category ->
@@ -239,6 +244,9 @@ fun SharedWithGarden(sharing: Sharing, self: String) {
                 })
             }
         }
+        if (live != null && live.hasScreenSwitch()) ScreenSwitches(live, self, phone = kind == DeviceKind.PHONE, first = offered.isEmpty())
+        if (live != null && live.hasCameraSwitch()) CameraSwitch(live, self, names, first = offered.isEmpty() && !live.hasScreenSwitch())
+        if (kind == DeviceKind.PHONE) CameraWindowRow(first = offered.isEmpty() && live == null)
     }
     if (asking) {
         ConfirmSheet(

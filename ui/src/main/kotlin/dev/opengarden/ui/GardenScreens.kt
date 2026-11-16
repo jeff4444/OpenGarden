@@ -224,7 +224,7 @@ fun DevicePageScreen(
             // This device's own page: what it shares with the garden, and who has looked.
             val sharing = LocalSharing.current
             if (page?.own == true && sharing != null) {
-                SharedWithGarden(sharing, Wording.device(page.kind))
+                SharedWithGarden(sharing, Wording.device(page.kind), page.kind, page.others.associate { it.id to it.name })
                 WhoLooked(sharing, page.others.associate { it.id to it.name })
             }
             if (view.remove != null) {

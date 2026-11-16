@@ -309,19 +309,3 @@ std::wstring wide(std::string const& text) {
 }
 
 } // namespace bridge
-
-int wmain() {
-    winrt::init_apartment(winrt::apartment_type::multi_threaded);
-    bridge::on(L"hello", [](bridge::JsonObject const&, bridge::Answer const& answer) {
-        bridge::JsonObject o;
-        bridge::putNumber(o, L"version", 1);
-        bridge::putNumber(o, L"pid", GetCurrentProcessId());
-        answer(o);
-    });
-    registerSystem();
-    registerClipboard();
-    registerDiscovery();
-    registerEarbuds();
-    registerPages();
-    return bridge::run();
-}

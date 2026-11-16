@@ -77,8 +77,6 @@ final class MicInjector {
             MediaRecorder.AudioSource.VOICE_PERFORMANCE,
     };
 
-    private static Handler handler;
-
     private final Listener listener;
     private final ArrayBlockingQueue<byte[]> queue = new ArrayBlockingQueue<>(QUEUE_BLOCKS);
     private AudioManager audio;
@@ -103,23 +101,9 @@ final class MicInjector {
         this.listener = listener;
     }
 
-    /**
-     * One thread for audio's callbacks, made the process's main looper: Android's audio classes
-     * look for one, and this process never had any.
-     */
-    private static synchronized Handler handler() throws InterruptedException {
-        if (handler != null) return handler;
-        CountDownLatch up = new CountDownLatch(1);
-        Thread t = new Thread(() -> {
-            Looper.prepareMainLooper();
-            handler = new Handler(Looper.myLooper());
-            up.countDown();
-            Looper.loop();
-        }, "mic-looper");
-        t.setDaemon(true);
-        t.start();
-        up.await();
-        return handler;
+    /** Audio's callbacks come on the process's main looper (shared with the live sessions). */
+    private static Handler handler() throws InterruptedException {
+        return MainLooper.get();
     }
 
     /** Puts the mix in place, ready for sound at [rate] Hz. False if Android wouldn't have it. */

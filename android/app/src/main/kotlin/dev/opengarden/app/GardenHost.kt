@@ -33,6 +33,9 @@ import dev.opengarden.core.Member
 import dev.opengarden.app.pages.PhoneSources
 import dev.opengarden.app.pages.ShareCopies
 import dev.opengarden.app.pages.phoneName
+import dev.opengarden.app.camera.AppCamera
+import dev.opengarden.app.live.PhoneLive
+import dev.opengarden.core.live.LiveService
 import dev.opengarden.core.pages.DeviceServices
 import dev.opengarden.core.pages.PageListener
 import dev.opengarden.core.pages.Transfer
@@ -148,6 +151,27 @@ class GardenHost(private val context: Context) {
     /** Files handed to OpenGarden by another app's share sheet, kept until they have gone. */
     internal val shareCopies = ShareCopies(context)
 
+    /**
+     * Live sessions: this phone's part ([PhoneLive]: its helper's screen and sound relayed, a
+     * computer's screen shown here) under the garden's ([LiveService], channel 17).
+     */
+    val liveHost = PhoneLive(context, helper, state)
+
+    /** Live sessions as the screens use them ([dev.opengarden.ui.LocalLive]). */
+    val live = LiveService(member, liveHost, File(context.noBackupFilesDir, "live"))
+
+    /** The Camera feature's own camera, for sessions the helper can't send. */
+    internal val appCamera = AppCamera(context, liveHost, services.pages).also(liveHost::addSender)
+
+    init {
+        // What a session's hello says is at this end.
+        dev.opengarden.core.live.LiveChannel.app = "OpenGarden ${me.kavishdevar.librepods.BuildConfig.VERSION_NAME} Android"
+        liveHost.attach(live)
+        member.add(live)
+        // The helper coming, going or saying what it can do changes what this phone offers.
+        liveHost.start()
+    }
+
     init {
         member.add(services)
         // What is fetched here from other devices lands in the phone's own Download folder.
@@ -162,6 +186,8 @@ class GardenHost(private val context: Context) {
                 // The phone stays awake, and its Wi-Fi quick, while a copy runs; never otherwise.
                 pages.locks.holdWhile(transfers.any { it.state == Transfer.State.RUNNING })
                 shareCopies.settled(transfers)
+                // Open on Mac: a file opens there once it has arrived.
+                liveHost.transfersChanged(transfers)
                 // A file fetched into Download is there, but Files and the gallery only see it once it's indexed.
                 transfers.filter { !it.outgoing && it.state == Transfer.State.DONE && it.local != null && indexed.add(it.id) }
                     .forEach { MediaScannerConnection.scanFile(context, arrayOf(it.local!!.path), null, null) }

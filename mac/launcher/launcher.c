@@ -41,6 +41,9 @@ typedef int (*Launch)(int argc, char **argv,
                       unsigned char javaargs, unsigned char cpwildcard,
                       unsigned char javaw, int ergo);
 
+/** In extension.m: `OpenGarden --camera-extension activate | deactivate | status`. */
+int og_camera_extension(const char *what);
+
 static Launch launch;
 static int count;
 static char **made;
@@ -60,6 +63,9 @@ static int go(void) {
 int main(int argc, char **argv) {
     // The library's second call, on its own thread.
     if (made != NULL) return go();
+
+    // The app asking macOS about its camera extension: only the app's own program may.
+    if (argc == 3 && strcmp(argv[1], "--camera-extension") == 0) return og_camera_extension(argv[2]);
 
     char path[PATH_MAX];
     uint32_t size = sizeof path;
@@ -99,6 +105,8 @@ int main(int argc, char **argv) {
     made[count++] = "-Dapple.awt.application.appearance=system";
     made[count++] = "--enable-native-access=ALL-UNNAMED";
     made[count++] = joined("-Dopengarden.native=", joined(contents, "/MacOS/opengarden-native"));
+    // Skia's library, signed, where mac/sign.sh put it; with none there skiko takes it from its jar.
+    made[count++] = joined("-Dskiko.library.path=", joined(contents, "/app/native"));
     for (int i = 0; i < extras; i++) made[count++] = words[i];
     made[count++] = "-cp";
     made[count++] = joined(contents, "/app/*");

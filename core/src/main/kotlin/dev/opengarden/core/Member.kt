@@ -348,6 +348,19 @@ class Member(private val platform: Platform, private val changed: (State) -> Uni
     /** Sends a feature's message to one member. False if this device isn't linked to it. */
     fun send(to: String, channel: Int, body: ByteArray): Boolean = node?.send(to, channel, body) ?: false
 
+    /**
+     * This device's address on its link to [member], as text ("192.168.1.20"), or null if it isn't
+     * linked. A link-local IPv6 address comes without its zone, which means nothing to the other end.
+     */
+    fun localAddress(member: String): String? {
+        val address = node?.localAddress(member) ?: return null
+        if (address.isAnyLocalAddress) return null
+        return address.hostAddress?.substringBefore('%')
+    }
+
+    /** This device's addresses on local networks, the best first, as the platform knows them. */
+    fun addresses(): List<String> = runCatching { platform.addresses() }.getOrDefault(emptyList())
+
     /** Sends a feature's message to every linked member; returns who it went to. */
     fun sendAll(channel: Int, body: ByteArray): Set<String> = state.linked.filter { send(it, channel, body) }.toSet()
 
