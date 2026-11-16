@@ -47,6 +47,8 @@ import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
+import kotlinx.serialization.json.add
 import java.io.Closeable
 import java.io.File
 import java.net.URI
@@ -96,9 +98,10 @@ class WindowsLive(
 
     private val watcher = Executors.newSingleThreadScheduledExecutor { Thread(it, "live-windows").apply { isDaemon = true } }
 
-    /** What Media last said it can do: whether this Windows can capture, its displays. */
+    /** What Media last said it can do: whether this Windows can capture, its displays, what it decodes. */
     @Volatile private var capture = false
     @Volatile private var mediaDisplays: List<Display> = emptyList()
+    @Volatile private var mediaDecodes: Set<Codec> = emptySet()
 
     val available: Boolean get() = media?.canExecute() == true
 
@@ -112,14 +115,18 @@ class WindowsLive(
     }
 
     override fun offer(): Offer {
-        if (!available || !capture) return Offer()
+        if (!available) return Offer()
+        // A phone's screen or one of its apps in a window here, in what this PC really decodes
+        // (H.264 always; H.265 with Windows' HEVC Video Extensions). Its camera needs a preview
+        // or the webcam, which a PC hasn't yet.
+        val shows = if (mediaDecodes.any { it == Codec.H264 || it == Codec.H265 }) setOf(Kind.SCREEN, Kind.APP) else emptySet()
         return Offer(
-            sends = setOf(Kind.COMPUTER),
-            shows = emptySet(),
-            displays = mediaDisplays,
-            encodes = setOf(Codec.H264, Codec.PCM),
-            decodes = emptySet(),
-            control = true,
+            sends = if (capture) setOf(Kind.COMPUTER) else emptySet(),
+            shows = shows,
+            displays = if (capture) mediaDisplays else emptyList(),
+            encodes = if (capture) setOf(Codec.H264, Codec.PCM) else emptySet(),
+            decodes = mediaDecodes,
+            control = capture,
             separate = false,
         )
     }
@@ -158,11 +165,48 @@ class WindowsLive(
         }
     }
 
-    /** A phone's screen here: not yet on a PC, so its offer shows nothing and this isn't asked. */
+    /**
+     * A phone's screen (or one of its apps) shown here: Media connects to it, decodes its picture
+     * into a window of its own, plays its sound and sends the person's clicks and keys back. Media
+     * answers at once; the window says "Connecting…" until the first picture, and when the session
+     * ends, [heard] hears why.
+     */
     override fun watch(session: String, grant: Grant, source: String, request: Request, output: Output) {
-        thread(name = "live-windows-ended", isDaemon = true) {
-            runCatching { service?.ended(session, "${thisPC()} can't show another device's screen yet") }
+        val name = names(source) ?: "Live"
+        if (!available) {
+            ended(session, "OpenGarden Media is missing from this copy of OpenGarden")
+            return
         }
+        sessions[session] = request.kind
+        // The window is asked for here, so this app lets Media come to the front.
+        if (output == Output.WINDOW) layer.pid()?.let { runCatching { User32.INSTANCE.AllowSetForegroundWindow(it) } }
+        val answer = layer.ask("watch", 10) {
+            put("session", session)
+            putJsonArray("hosts") { grant.hosts.forEach { add(JsonPrimitive(it)) } }
+            put("port", grant.port)
+            put("key", grant.key)
+            put("kind", serial(request.kind))
+            put("output", output.name.lowercase())
+            grant.video?.let { put("video", serial(it)) }
+            grant.audio?.let { put("audio", serial(it)) }
+            put("divert", request.audio?.divert ?: true)
+            put("control", request.control)
+            put("separate", runCatching { service?.offer(source)?.separate }.getOrNull() ?: false)
+            put("title", name)
+            put("request", json.encodeToJsonElement(request))
+        }
+        when {
+            answer == null -> ended(session, "OpenGarden Media didn't answer")
+            answer.text("error") == "missing" -> ended(session, "${thisPC()} can't show it that way yet")
+            answer.text("error") != null -> ended(session, "$name couldn't be shown here")
+        }
+    }
+
+    /** A session that ended here before Media had it: the service hears so, on a thread of its own. */
+    private fun ended(session: String, why: String?) {
+        sessions.remove(session)
+        val service = service ?: return
+        thread(name = "live-windows-ended", isDaemon = true) { runCatching { service.ended(session, why) } }
     }
 
     override fun end(session: String, why: String?) {
@@ -312,6 +356,7 @@ class WindowsLive(
             mediaDisplays = (status["displays"] as? JsonArray).orEmpty().mapNotNull { element ->
                 runCatching { json.decodeFromJsonElement<Display>(element) }.getOrNull()
             }
+            mediaDecodes = (status["decodes"] as? JsonArray).orEmpty().mapNotNull { codec((it as? JsonPrimitive)?.contentOrNull) }.toSet()
             return true
         }
 
@@ -401,6 +446,13 @@ class WindowsLive(
     }
 
     private fun codec(name: String?): Codec? = name?.let { runCatching { json.decodeFromJsonElement<Codec>(JsonPrimitive(it)) }.getOrNull() }
+
+    /** A kind's or a codec's name on the wire ("screen", "h264"). */
+    private fun serial(value: Any): String = when (value) {
+        is Kind -> (json.encodeToJsonElement(value) as JsonPrimitive).content
+        is Codec -> (json.encodeToJsonElement(value) as JsonPrimitive).content
+        else -> value.toString()
+    }
 
     companion object {
         private const val RESTART_AFTER_MS = 5_000L

@@ -28,9 +28,13 @@ bridge::JsonArray displaysJson();
 
 /**
  * Windows' capture picker, over this PC: [done] gets what the person chose, or nothing and why
- * ("cancelled", "failed"). Main thread.
+ * ("cancelled", "failed"). Main thread. Gives back what closes it unanswered: the picker belongs
+ * to Windows, not to this process, and would stay on the screen after the session or Media went.
  */
-void pick(std::function<void(GraphicsCaptureItem const&, std::wstring const& why)> done);
+std::function<void()> pick(std::function<void(GraphicsCaptureItem const&, std::wstring const& why)> done);
+
+/** Closes every picker still open (Media is stopping). */
+void closePickers();
 
 /** What was chosen before a session asked for it, kept ten minutes under the name returned. */
 std::wstring keep(GraphicsCaptureItem const& item);

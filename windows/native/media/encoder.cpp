@@ -12,12 +12,12 @@
 
 namespace live {
 
-namespace {
-
 void startMediaFoundation() {
     static bool started = SUCCEEDED(MFStartup(MF_VERSION, MFSTARTUP_NOSOCKET));
     if (!started) throw std::runtime_error("Media Foundation didn't start");
 }
+
+namespace {
 
 void setValue(ICodecAPI* codec, GUID const& what, VARTYPE type, ULONG value) {
     VARIANT v;
