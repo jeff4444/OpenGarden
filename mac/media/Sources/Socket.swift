@@ -38,7 +38,7 @@ final class Socket {
         var yes: Int32 = 1
         setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &yes, socklen_t(MemoryLayout<Int32>.size))
         setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &yes, socklen_t(MemoryLayout<Int32>.size))
-        var buffer: Int32 = 256 * 1024
+        var buffer: Int32 = 64 * 1024
         setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &buffer, socklen_t(MemoryLayout<Int32>.size))
         // Wake a writer only when little is left unsent, so the sender sees a backlog early.
         var lowWater: Int32 = 32 * 1024
@@ -46,6 +46,13 @@ final class Socket {
     }
 
     deinit { Darwin.close(fd) }
+
+    /// Two ends of one connection inside this process, for the self-test.
+    static func pair() -> (Socket, Socket)? {
+        var fds: [Int32] = [0, 0]
+        guard socketpair(AF_UNIX, SOCK_STREAM, 0, &fds) == 0 else { return nil }
+        return (Socket(fd: fds[0]), Socket(fd: fds[1]))
+    }
 
     /// Connects to the first of `hosts` that answers, each given a share of `timeoutMs`.
     static func connect(hosts: [String], port: Int, timeoutMs: Int) throws -> Socket {

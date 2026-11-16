@@ -74,16 +74,18 @@ enum Displays {
 }
 
 /// Keeps the Mac's screen on while a session shows or sends one, and the process from being
-/// slowed down (App Nap, timer coalescing) while any session runs.
+/// slowed down (App Nap, timer coalescing) while any session runs, sound alone too.
 enum Awake {
     private static var holders = Set<String>()
+    private static var screens = Set<String>()
     private static var assertion: IOPMAssertionID = 0
     private static var activity: NSObjectProtocol?
 
-    /// Main thread.
-    static func hold(_ who: String) {
+    /// Main thread. `screen`: it shows or sends a picture, so the screen stays on.
+    static func hold(_ who: String, screen: Bool) {
         holders.insert(who)
-        if assertion == 0 {
+        if screen { screens.insert(who) }
+        if screen && assertion == 0 {
             IOPMAssertionCreateWithName(kIOPMAssertionTypePreventUserIdleDisplaySleep as CFString, IOPMAssertionLevel(kIOPMAssertionLevelOn),
                                         "OpenGarden is showing a live screen" as CFString, &assertion)
         }
@@ -94,11 +96,12 @@ enum Awake {
 
     static func release(_ who: String) {
         holders.remove(who)
-        guard holders.isEmpty else { return }
-        if assertion != 0 {
+        screens.remove(who)
+        if screens.isEmpty && assertion != 0 {
             IOPMAssertionRelease(assertion)
             assertion = 0
         }
+        guard holders.isEmpty else { return }
         if let activity { ProcessInfo.processInfo.endActivity(activity) }
         activity = nil
     }

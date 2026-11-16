@@ -173,6 +173,12 @@ final class LiveChannel {
         self.receiveKey = SymmetricKey(data: receiveKey)
     }
 
+    /// A channel over a connection whose greetings are done, with these keys: for the self-test,
+    /// which replays core's test vectors through it.
+    static func over(_ socket: Socket, sendKey: Data, receiveKey: Data) -> LiveChannel {
+        LiveChannel(socket: socket, sendKey: sendKey, receiveKey: receiveKey)
+    }
+
     /// The name this end gives in its hello.
     static var app = "OpenGarden Media"
 
@@ -278,27 +284,29 @@ final class LiveChannel {
             self.key = key
         }
 
-        /// Waits for the watcher. Anyone else who connects (another session's id, no key) is
-        /// hung up on, and the wait goes on until `timeoutMs`.
+        /// Waits for the watcher. Someone who greets for another session (or doesn't greet as a
+        /// watcher) is hung up on before this end greets, and the wait goes on until `timeoutMs`;
+        /// one whose hello doesn't open hasn't the key, and the session ends.
         func accept(timeoutMs: Int = 30_000) throws -> LiveChannel {
             let deadline = Date().addingTimeInterval(Double(timeoutMs) / 1000)
             defer { listening.close() }
-            var why = "no watcher came"
             while let socket = listening.accept(until: deadline) {
+                socket.readTimeout(5)
+                guard let heard = try? socket.read(LiveWire.greetingSize), let theirs = LiveWire.readGreeting(heard),
+                      theirs.role == .watcher, theirs.session == session else {
+                    socket.close()
+                    continue
+                }
                 do {
-                    socket.readTimeout(5)
-                    guard let theirs = LiveWire.readGreeting(try socket.read(LiveWire.greetingSize)), theirs.role == .watcher, theirs.session == session else {
-                        throw SocketError("someone not in this session connected")
-                    }
                     let mine = LiveWire.Greeting(role: .source, session: session, nonce: LiveWire.random(16))
                     try socket.write(LiveWire.greeting(mine))
                     return try LiveChannel.begin(socket, role: .source, sessionKey: key, mine: mine, theirs: theirs)
                 } catch {
-                    why = "\(error)"
                     socket.close()
+                    throw error
                 }
             }
-            throw SocketError(why)
+            throw SocketError("no watcher came")
         }
 
         func close() { listening.close() }

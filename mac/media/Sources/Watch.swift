@@ -92,7 +92,9 @@ final class WatchSession: MirrorDelegate {
             }
         }
         WatchSession.all[id] = self
-        Awake.hold(id)
+        // A picture in a window keeps the screen on (the window does that); sound alone, a preview
+        // or a webcam keeps only the process lively.
+        Awake.hold(id, screen: false)
         Thread.detachNewThread { [self] in run(video: video) }
         return nil
     }

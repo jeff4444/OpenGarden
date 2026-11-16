@@ -142,11 +142,9 @@ enum SelfTest {
             source = try? listener.accept(timeoutMs: 10_000)
             accepted.signal()
         }
-        // Someone with the wrong session id, then with the wrong key: hung up on, and the source waits on.
+        // Someone with another session id: hung up on, and the source waits on.
         let wrongSession = (try? LiveChannel.connect(hosts: ["127.0.0.1"], port: port, session: LiveWire.random(16), key: key, timeoutMs: 2_000)) == nil
         check(wrongSession, "a watcher with another session id is hung up on")
-        let wrongKey = (try? LiveChannel.connect(hosts: ["127.0.0.1"], port: port, session: session, key: LiveWire.random(32), timeoutMs: 2_000)) == nil
-        check(wrongKey, "a watcher without the key is refused")
         let watcher = try? LiveChannel.connect(hosts: ["10.255.255.1", "::1"], port: port, session: session, key: key, timeoutMs: 3_000)
         accepted.wait()
         guard let watcher, let source else {
@@ -177,6 +175,19 @@ enum SelfTest {
         }
         source.close()
         check((try? watcher.receive()) == nil, "a closed connection ends receive")
+
+        // Someone with the session's id but not its key: refused, and the session is over.
+        if let other = try? LiveChannel.Listener(session: session, key: key) {
+            var ended = false
+            let done = DispatchSemaphore(value: 0)
+            Thread.detachNewThread {
+                ended = (try? other.accept(timeoutMs: 5_000)) == nil
+                done.signal()
+            }
+            let refused = (try? LiveChannel.connect(hosts: ["127.0.0.1"], port: other.port, session: session, key: LiveWire.random(32), timeoutMs: 2_000)) == nil
+            done.wait()
+            check(refused && ended, "a watcher without the key is refused, and the source stops listening")
+        }
     }
 
     private static func units() {
@@ -351,72 +362,70 @@ enum SelfTest {
 
     // MARK: Core's test vectors
 
-    /// docs/live-vectors.json, written by core's builder. Read as it comes: each part checked if it
-    /// is there, by the names core uses or their snake_case. A file with none of them fails, so the
-    /// two never drift apart unnoticed.
+    /// docs/live-vectors.json, from core (LiveVectorsTest checks the Kotlin end against the same
+    /// file): the greetings, the keys, and the first frames each way, byte for byte.
     private static func vectors(_ path: String) {
         guard FileManager.default.fileExists(atPath: path) else {
-            print("note: no test vectors at \(path) yet")
+            check(false, "vectors: \(path) is there")
             return
         }
-        guard let data = FileManager.default.contents(atPath: path), let root = (try? JSONSerialization.jsonObject(with: data)) as? Message else {
-            check(false, "vectors: \(path) is JSON")
+        guard let data = FileManager.default.contents(atPath: path), let root = (try? JSONSerialization.jsonObject(with: data)) as? Message,
+              let sessionKey = root.string("sessionKey").map(hex), let watcherNonce = root.string("watcherNonce").map(hex),
+              let sourceNonce = root.string("sourceNonce").map(hex), let sessionText = root.string("session") else {
+            check(false, "vectors: \(path) has sessionKey, session, watcherNonce and sourceNonce")
             return
         }
-        func field(_ item: Message, _ names: String...) -> Any? {
-            for name in names {
-                if let value = item[name] { return value }
-                let snake = name.reduce(into: "") { $0 += $1.isUppercase ? "_" + $1.lowercased() : String($1) }
-                if let value = item[snake] { return value }
+        guard let session = LiveWire.sessionBytes(sessionText) else {
+            check(false, "vectors: the session id reads as 16 bytes")
+            return
+        }
+        check(root.string("sessionHex").map(hex) == session, "vectors: the session id is base64url of its 16 bytes")
+        let watcherGreeting = LiveWire.greeting(.init(role: .watcher, session: session, nonce: watcherNonce))
+        let sourceGreeting = LiveWire.greeting(.init(role: .source, session: session, nonce: sourceNonce))
+        check(root.string("watcherGreeting").map(hex) == watcherGreeting, "vectors: the watcher's greeting")
+        check(root.string("sourceGreeting").map(hex) == sourceGreeting, "vectors: the source's greeting")
+        let keys = LiveWire.keys(sessionKey: sessionKey, watcherNonce: watcherNonce, sourceNonce: sourceNonce)
+        check(root.string("salt").map(hex) == watcherNonce + sourceNonce, "vectors: the salt")
+        check(root.string("w2s").map(hex) == keys.w2s, "vectors: the w2s key")
+        check(root.string("s2w").map(hex) == keys.s2w, "vectors: the s2w key")
+
+        for (side, key, greeting) in [("watcher", keys.w2s, watcherGreeting), ("source", keys.s2w, sourceGreeting)] {
+            let frames = (root["\(side)Frames"] as? [Message]) ?? []
+            check(!frames.isEmpty, "vectors: the \(side)'s frames")
+            var stream = greeting
+            for (i, frame) in frames.enumerated() {
+                guard let counter = frame.int("counter"), let payload = frame.string("payload").map(hex), let want = frame.string("wire").map(hex) else { continue }
+                let track = UInt8(frame.int("track") ?? 0)
+                let flags = UInt8(frame.int("flags") ?? 0)
+                let pts = (frame["pts"] as? NSNumber)?.int64Value ?? 0
+                check(frame.string("nonce").map(hex) == LiveWire.nonce(UInt64(counter)), "vectors: the \(side)'s frame \(i) nonce")
+                guard let sealed = try? LiveWire.seal(key: SymmetricKey(data: key), counter: UInt64(counter),
+                                                      plain: LiveWire.plain(track: track, flags: flags, pts: pts, payload: payload)) else { continue }
+                var wire = Data()
+                withUnsafeBytes(of: UInt32(sealed.count).bigEndian) { wire.append(contentsOf: $0) }
+                wire.append(sealed)
+                check(wire == want, "vectors: the \(side)'s frame \(i) (track \(track)), byte for byte")
+                stream.append(want)
             }
-            return nil
+            check(root.string("\(side)Stream").map(hex) == stream, "vectors: the \(side)'s whole stream")
         }
-        func bytes(_ item: Message, _ names: String...) -> Data? {
-            for name in names {
-                guard let text = field(item, name) as? String else { continue }
-                if text.count % 2 == 0, text.allSatisfy(\.isHexDigit) { return hex(text) }
-                if let decoded = Base64URL.decode(text) { return decoded }
+
+        // The source's stream, after its greeting, read by this end's own channel as a watcher would.
+        if let sourceStream = root.string("sourceStream").map(hex), let (near, far) = Socket.pair() {
+            let watcher = LiveChannel.over(near, sendKey: keys.w2s, receiveKey: keys.s2w)
+            try? far.write(sourceStream.dropFirst(LiveWire.greetingSize))
+            let hello = try? watcher.receive()
+            check(hello.flatMap(LiveChannel.json)?.string("t") == "hello" && hello.flatMap(LiveChannel.json)?.string("role") == "source", "vectors: the source's hello reads")
+            let picture = try? watcher.receive()
+            check(picture?.track == LiveWire.Track.video && picture?.flags == LiveWire.Flags.key && picture?.pts == 33_333, "vectors: then its key frame")
+            // And what this end sends first, as a watcher, is what the vectors say a watcher sends.
+            if let first = (root["watcherFrames"] as? [Message])?.first?.string("payload").map(hex) {
+                _ = try? watcher.send(track: LiveWire.Track.control, payload: first)
+                let heard = try? far.read(4 + first.count + LiveWire.headerSize + LiveWire.tagSize)
+                check(heard == (root["watcherFrames"] as? [Message])?.first?.string("wire").map(hex), "vectors: this end seals the watcher's hello the same")
             }
-            return nil
+            near.close()
+            far.close()
         }
-        func list(_ names: String...) -> [Message] {
-            for name in names { if let found = field(root, name) as? [Message] { return found } }
-            if let one = field(root, names[0]) as? Message { return [one] }
-            return []
-        }
-        var checked = 0
-        for (i, item) in list("greetings", "greeting").enumerated() {
-            guard let session = bytes(item, "session", "sessionId"), let nonce = bytes(item, "nonce"), let want = bytes(item, "bytes", "wire", "greeting") else { continue }
-            let roleValue = field(item, "role")
-            let role: LiveWire.Role = (roleValue as? Int) == 2 || (roleValue as? String) == "source" ? .source : .watcher
-            check(LiveWire.greeting(.init(role: role, session: session, nonce: nonce)) == want, "vectors: greeting \(i)")
-            checked += 1
-        }
-        for (i, item) in list("keys", "derive").enumerated() {
-            guard let key = bytes(item, "sessionKey", "key"), let w = bytes(item, "watcherNonce"), let s = bytes(item, "sourceNonce") else { continue }
-            let keys = LiveWire.keys(sessionKey: key, watcherNonce: w, sourceNonce: s)
-            if let want = bytes(item, "w2s") { check(keys.w2s == want, "vectors: keys \(i), w2s"); checked += 1 }
-            if let want = bytes(item, "s2w") { check(keys.s2w == want, "vectors: keys \(i), s2w"); checked += 1 }
-        }
-        for (i, item) in list("frames", "frame").enumerated() {
-            guard let key = bytes(item, "key", "sendKey"), let payload = bytes(item, "payload") ?? (field(item, "json") as? String).map({ Data($0.utf8) }),
-                  let want = bytes(item, "wire", "bytes", "sealed", "frame") else { continue }
-            let counter = UInt64((field(item, "counter", "nonce") as? NSNumber)?.uint64Value ?? 0)
-            let track = UInt8((field(item, "track") as? NSNumber)?.intValue ?? 0)
-            let flags = UInt8((field(item, "flags") as? NSNumber)?.intValue ?? 0)
-            let pts = (field(item, "pts") as? NSNumber)?.int64Value ?? 0
-            guard let sealed = try? LiveWire.seal(key: SymmetricKey(data: key), counter: counter,
-                                                  plain: LiveWire.plain(track: track, flags: flags, pts: pts, payload: payload)) else { continue }
-            var wire = Data()
-            withUnsafeBytes(of: UInt32(sealed.count).bigEndian) { wire.append(contentsOf: $0) }
-            wire.append(sealed)
-            // Whether the vector is the whole frame (with its length) or only the sealed part.
-            check(want == wire || want == sealed, "vectors: frame \(i) (track \(track), counter \(counter))")
-            if let opened = try? LiveWire.open(key: SymmetricKey(data: key), counter: counter, sealed: want == wire ? wire.dropFirst(4) : want) {
-                check(LiveWire.frame(opened)?.payload == payload, "vectors: frame \(i) opens")
-            }
-            checked += 1
-        }
-        check(checked > 0, "vectors: \(checked) checked from \(path) (greetings, keys, frames)")
     }
 }

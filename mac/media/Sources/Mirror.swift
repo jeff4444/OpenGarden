@@ -318,7 +318,7 @@ final class MirrorWindow: NSObject, NSWindowDelegate {
             Awake.release("window")
         } else {
             if NSApp.activationPolicy() != .regular { NSApp.setActivationPolicy(.regular) }
-            Awake.hold("window")
+            Awake.hold("window", screen: true)
         }
     }
 

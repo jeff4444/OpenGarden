@@ -61,8 +61,10 @@ Bridge.on("watch") { ask, answer in
     if let error = session.start() { answer(["error": error]) } else { answer([:]) }
 }
 
-/// Sends this Mac's screen: {session, key, request}. Answers the port to give the watcher and the
-/// codecs chosen; the watcher may connect for 30 seconds.
+/// Sends this Mac's screen: {session, key, request, choice?}. `choice` is what "pick" answered,
+/// for a session the person chose before it was asked for; without it, and without a display,
+/// the picker opens now. Answers the port to give the watcher and the codecs chosen; the watcher
+/// may connect for 30 seconds.
 Bridge.on("send") { ask, answer in
     guard let id = ask.string("session"), let session = LiveWire.sessionBytes(id),
           let key = ask.string("key").flatMap(Base64URL.decode), key.count == 32, let request = ask.object("request") else {
@@ -83,7 +85,7 @@ Bridge.on("send") { ask, answer in
         return
     }
     do {
-        let sending = try SendSession(id: id, session: session, key: key, request: request, video: video, audio: codecs.audio)
+        let sending = try SendSession(id: id, session: session, key: key, request: request, video: video, audio: codecs.audio, choice: ask.string("choice"))
         sending.start()
         var said: Message = ["port": sending.port, "video": video.rawValue]
         if let audio = codecs.audio { said["audio"] = audio }
@@ -103,13 +105,13 @@ Bridge.on("end") { ask, answer in
     answer([:])
 }
 
-/// "Show this Mac on a phone": the person chooses the screen or a window in macOS's picker first;
-/// the session that follows sends it. Answers once they have chosen or cancelled.
+/// "Show this Mac on a phone": the person chooses the screen or a window in macOS's picker first,
+/// and the session that follows sends it. Answers once they have chosen ({choice}, to give "send")
+/// or cancelled.
 Bridge.on("pick") { _, answer in
     Picker.shared.pick { filter, why in
         if let filter {
-            Picker.chosen = (filter, Date())
-            answer(["picked": true])
+            answer(["picked": true, "choice": Picker.keep(filter)])
         } else {
             answer(["error": why ?? "failed"])
         }

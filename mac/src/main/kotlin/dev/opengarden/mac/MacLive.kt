@@ -83,8 +83,12 @@ class MacLive(
     private val previews = ConcurrentHashMap<String, (ByteArray) -> Unit>()
     private val controls = java.util.concurrent.CopyOnWriteArrayList<(String, JsonObject) -> Unit>()
 
-    /** "Show this Mac on a phone" waiting for the phone's request, which arrives as a [send]. */
-    @Volatile private var showing: CompletableFuture<String>? = null
+    /**
+     * "Show this Mac on a phone" waiting for the phone to ask back, by phone: what the person chose
+     * in the picker (Media keeps it under this name) and who waits for the session.
+     */
+    private class Invitation(val choice: String, val result: CompletableFuture<String>, val at: Long = System.currentTimeMillis())
+    private val invitations = ConcurrentHashMap<String, Invitation>()
 
     /** Watches for Screen Recording or Accessibility being switched on or off, to say so in the offer. */
     private val watcher = Executors.newSingleThreadScheduledExecutor { Thread(it, "live-mac").apply { isDaemon = true } }
@@ -135,21 +139,29 @@ class MacLive(
         if (!available) throw LiveError(LiveError.Code.NOT_OFFERED, "OpenGarden Media is missing from this copy of OpenGarden")
         if (request.kind != Kind.COMPUTER) throw LiveError(LiveError.Code.NOT_OFFERED, "${thisMac()} sends only its own screen")
         if (request.display != null && !AppKit.screenRecording()) throw LiveError(LiveError.Code.NEEDS_PERMISSION, screenWords())
-        val answer = layer.ask("send", 10) {
-            put("session", session)
-            put("key", key.base64url())
-            put("request", json.encodeToJsonElement(request))
-            put("watcher", names(watcher) ?: watcher)
-        } ?: throw LiveError(LiveError.Code.FAILED, "OpenGarden Media didn't answer")
-        when (answer.text("error")) {
-            null -> {}
-            "screen-recording" -> throw LiveError(LiveError.Code.NEEDS_PERMISSION, screenWords())
-            "not-offered", "codec" -> throw LiveError(LiveError.Code.NOT_OFFERED, "${thisMac()} can't send a picture that device can show")
-            else -> throw LiveError(LiveError.Code.FAILED, "${thisMac()} couldn't start sending its screen")
+        // The phone asking back after "Show this Mac on a phone": what the person chose is sent.
+        val invitation = if (request.display == null) invitations.remove(watcher)?.takeIf { System.currentTimeMillis() - it.at < INVITED_MS } else null
+        try {
+            val answer = layer.ask("send", 10) {
+                put("session", session)
+                put("key", key.base64url())
+                put("request", json.encodeToJsonElement(request))
+                put("watcher", names(watcher) ?: watcher)
+                invitation?.let { put("choice", it.choice) }
+            } ?: throw LiveError(LiveError.Code.FAILED, "OpenGarden Media didn't answer")
+            when (answer.text("error")) {
+                null -> {}
+                "screen-recording" -> throw LiveError(LiveError.Code.NEEDS_PERMISSION, screenWords())
+                "not-offered", "codec" -> throw LiveError(LiveError.Code.NOT_OFFERED, "${thisMac()} can't send a picture that device can show")
+                else -> throw LiveError(LiveError.Code.FAILED, "${thisMac()} couldn't start sending its screen")
+            }
+            sessions[session] = request.kind
+            invitation?.result?.complete(session)
+            return Sending(answer.int("port") ?: 0, codec(answer.text("video")), codec(answer.text("audio")))
+        } catch (error: LiveError) {
+            invitation?.result?.completeExceptionally(error)
+            throw error
         }
-        sessions[session] = request.kind
-        if (request.display == null) showing?.takeIf { !it.isDone }?.complete(session)
-        return Sending(answer.int("port") ?: 0, codec(answer.text("video")), codec(answer.text("audio")))
     }
 
     private fun screenWords() = "Screen Recording is off on ${thisMac()}. Switch on OpenGarden in System Settings, Privacy & Security, Screen & System Audio Recording, on ${thisMac()}."
@@ -215,61 +227,52 @@ class MacLive(
 
     /**
      * "Show this Mac on a phone", from the menu bar panel: macOS's sharing picker opens on this
-     * Mac, the person chooses the whole screen or a window, and [phone] is asked to watch it.
-     * Completes with the session's id once the phone is watching, or fails with [LiveError]
-     * (nothing chosen, the phone away or without the newer app).
+     * Mac, the person chooses the whole screen or a window, and then [phone] is invited to watch
+     * it ([LiveService.invite]). The phone asks back with an ordinary request, which [send] serves
+     * with what was chosen. Completes with the session's id once the phone has asked; fails with
+     * [LiveError] when nothing was chosen, the phone is away or doesn't show a computer's screen,
+     * or it didn't ask within a minute. Call it from any thread; it doesn't block.
      */
     fun showThisMac(phone: String): CompletableFuture<String> {
         val result = CompletableFuture<String>()
-        if (!available) {
+        val service = service
+        if (!available || service == null) {
             result.completeExceptionally(LiveError(LiveError.Code.NOT_OFFERED, "OpenGarden Media is missing from this copy of OpenGarden"))
             return result
         }
         thread(name = "live-show-mac", isDaemon = true) {
+            // The picker is the person's to answer, so Media may come to the front for it.
             layer.pid()?.let(AppKit::yieldTo)
             val picked = layer.ask("pick", 600)
-            val why = when {
-                picked == null -> "OpenGarden Media didn't answer"
-                picked.text("error") == "cancelled" -> "Nothing was chosen to show"
-                picked.text("error") != null -> "macOS didn't open its sharing picker"
-                else -> null
-            }
-            if (why != null) {
+            val choice = picked?.text("choice")
+            if (choice == null) {
+                val why = when {
+                    picked == null -> "OpenGarden Media didn't answer"
+                    picked.text("error") == "cancelled" -> "Nothing was chosen to show"
+                    else -> "macOS didn't open its sharing picker"
+                }
                 result.completeExceptionally(LiveError(LiveError.Code.FAILED, why))
                 return@thread
             }
-            showing = result
+            val invitation = Invitation(choice, result)
+            invitations[phone] = invitation
             val request = Request(
                 kind = Kind.COMPUTER,
                 display = null,
-                video = VideoWant(maxSide = 1920, fps = 60, codecs = listOf(Codec.H264)),
-                audio = AudioWant(codecs = listOf(Codec.OPUS, Codec.PCM), divert = false),
+                video = VideoWant(),
+                audio = AudioWant(divert = false),
                 control = AppKit.accessibility(),
             )
-            invite(phone, request).whenComplete { id, error ->
-                when {
-                    error != null -> result.completeExceptionally(error.cause as? LiveError ?: error as? LiveError ?: LiveError(LiveError.Code.FAILED, "${names(phone) ?: "The phone"} didn't answer", error))
-                    id is String -> result.complete(id)
+            service.invite(phone, request).whenComplete { _, error ->
+                if (error != null) {
+                    invitations.remove(phone, invitation)
+                    val cause = (error as? java.util.concurrent.CompletionException)?.cause ?: error
+                    result.completeExceptionally(cause as? LiveError ?: LiveError(LiveError.Code.FAILED, "${names(phone) ?: "The phone"} didn't answer", cause))
                 }
             }
-            // The phone's request is a send() that completes it; given up on after a minute.
-            result.orTimeout(60, TimeUnit.SECONDS)
+            result.orTimeout(INVITED_MS, TimeUnit.MILLISECONDS).whenComplete { _, _ -> invitations.remove(phone, invitation) }
         }
         return result
-    }
-
-    /**
-     * Asks [phone] to watch this Mac: the phone's service answers with an ordinary request for
-     * [request], which comes back as [send]. CONTRACT REQUEST (screens-build/requests.md): core's
-     * LiveService has no way yet for a source to ask; until it has `invite(device, request)`, this
-     * finds it by name if a newer core has it, and otherwise says it isn't in this build.
-     */
-    private fun invite(phone: String, request: Request): CompletableFuture<*> {
-        val service = service ?: return CompletableFuture.failedFuture<Any>(LiveError(LiveError.Code.FAILED, "Live sessions haven't started"))
-        val method = service.javaClass.methods.firstOrNull { it.name == "invite" && it.parameterCount == 2 && it.parameterTypes[1] == Request::class.java }
-            ?: return CompletableFuture.failedFuture<Any>(LiveError(LiveError.Code.NOT_OFFERED, "Showing this Mac on a phone isn't in this build of OpenGarden yet"))
-        return runCatching { method.invoke(service, phone, request) as CompletableFuture<*> }
-            .getOrElse { CompletableFuture.failedFuture<Any>(LiveError(LiveError.Code.FAILED, "${names(phone) ?: "The phone"} couldn't be asked", it)) }
     }
 
     /** Asks macOS for Screen Recording or Accessibility: only when the person pressed a button for it. */
@@ -373,6 +376,9 @@ class MacLive(
 
     companion object {
         private const val RESTART_AFTER_MS = 5_000L
+
+        /** How long an invited phone has to ask back. */
+        private const val INVITED_MS = 60_000L
 
         /**
          * Where OpenGarden Media is: -Dopengarden.media, or inside the app beside the native layer

@@ -93,8 +93,16 @@ final class Picker: NSObject, SCContentSharingPickerObserver {
     static let shared = Picker()
     private var waiting: ((SCContentFilter?, String?) -> Void)?
     private var added = false
-    /// A choice made before the session asked for it ("Show this Mac on a phone": chosen, then sent).
-    static var chosen: (filter: SCContentFilter, at: Date)?
+    /// Choices made before the session asked for them ("Show this Mac on a phone": chosen, the
+    /// phone invited, then its request sent), by the name "pick" answered with. Kept ten minutes.
+    static var chosen: [String: (filter: SCContentFilter, at: Date)] = [:]
+
+    static func keep(_ filter: SCContentFilter) -> String {
+        chosen = chosen.filter { Date().timeIntervalSince($0.value.at) < 600 }
+        let name = UUID().uuidString
+        chosen[name] = (filter, Date())
+        return name
+    }
 
     static let ours = ["dev.opengarden.mac", "dev.opengarden.mac.media"]
 
@@ -192,9 +200,13 @@ final class SendSession: NSObject, SCStreamOutput, SCStreamDelegate {
         return (video, audio)
     }
 
-    init(id: String, session: Data, key: Data, request: Message, video: VideoCodec, audio: String?) throws {
+    /// What the person chose in the picker for this session, if they chose first (Picker.keep).
+    private let choice: String?
+
+    init(id: String, session: Data, key: Data, request: Message, video: VideoCodec, audio: String?, choice: String? = nil) throws {
         self.id = id
         self.request = request
+        self.choice = choice
         self.video = video
         self.audio = audio
         let want = request.object("video") ?? [:]
@@ -213,7 +225,7 @@ final class SendSession: NSObject, SCStreamOutput, SCStreamDelegate {
     /// Main thread: waits for the watcher and for what to show, together, then starts.
     func start() {
         SendSession.all[id] = self
-        Awake.hold(id)
+        Awake.hold(id, screen: true)
         Thread.detachNewThread { [self] in
             do {
                 let channel = try listener.accept()
@@ -224,8 +236,7 @@ final class SendSession: NSObject, SCStreamOutput, SCStreamDelegate {
         }
         if let display = request.string("display") {
             chooseDisplay(display)
-        } else if let chosen = Picker.chosen, Date().timeIntervalSince(chosen.at) < 120 {
-            Picker.chosen = nil
+        } else if let choice, let chosen = Picker.chosen.removeValue(forKey: choice) {
             chose(chosen.filter)
         } else {
             Picker.shared.pick { [weak self] filter, why in
