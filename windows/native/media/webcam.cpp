@@ -148,7 +148,8 @@ bool VirtualCamera::start(std::wstring& why) {
 void VirtualCamera::stop() {
     if (!camera) return;
     this->made = false;
-    camera->Remove();
+    // Only let go of it: a camera made for this session goes when nothing holds it. Remove() would
+    // take the device away from every other Media that made the same camera, the app's too.
     camera->Shutdown();
     camera = nullptr;
 }

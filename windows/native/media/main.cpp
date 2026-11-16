@@ -97,6 +97,43 @@ int testEncode(int seconds, std::wstring const& path) {
     return 1;
 }
 
+/** `--test-forward <title>`: the window of that title brought in front from this background program, as for a phone's press; whether it came. */
+int testForward(std::wstring const& title) {
+    HWND window = FindWindowW(nullptr, title.c_str());
+    if (!window) {
+        print("no window of that title");
+        return 2;
+    }
+    HWND before = GetForegroundWindow();
+    live::bringForward(window);
+    Sleep(200);
+    HWND after = GetForegroundWindow();
+    print(std::string("in front before: ") + (before == window ? "it" : "another") + "; after: " + (after == window ? "it" : "another"));
+    return after == window ? 0 : 1;
+}
+
+/** `--test-sizes`: this PC's encoder set up at sizes a window might have; which it takes. */
+int testSizes() {
+    winrt::init_apartment(winrt::apartment_type::multi_threaded);
+    auto gpu = live::Gpu::make();
+    int taken = 0, tried = 0;
+    for (auto [w, h] : {std::pair{1920, 1200}, std::pair{1366, 892}, std::pair{1364, 890}, std::pair{1000, 750}, std::pair{998, 746}, std::pair{1918, 1078},
+                        std::pair{802, 602}, std::pair{1280, 720}, std::pair{1152, 864}, std::pair{1910, 1074}, std::pair{640, 482}, std::pair{1920, 1072}, std::pair{128, 128}, std::pair{128, 720}, std::pair{1280, 128}, std::pair{2880, 1800}, std::pair{4096, 2160}}) {
+        tried++;
+        try {
+            live::VideoEncoder encoder(gpu, w, h, 60, 8'000'000, nullptr);
+            encoder.close();
+            taken++;
+            print(std::to_string(w) + "x" + std::to_string(h) + ": taken");
+        } catch (winrt::hresult_error const& e) {
+            print(std::to_string(w) + "x" + std::to_string(h) + ": refused (" + bridge::utf8(std::wstring(e.message())) + ")");
+        } catch (std::exception const& e) {
+            print(std::to_string(w) + "x" + std::to_string(h) + ": refused (" + e.what() + ")");
+        }
+    }
+    return taken == tried ? 0 : 1;
+}
+
 /**
  * `--test-decode <seconds>`: the main display encoded as a session would be, and each access unit
  * decoded again at once, as a phone's would be here: what came out counted and timed, and which
@@ -506,6 +543,67 @@ int testCameraDevice(int seconds, int width, int height) {
  * `--test-watch <host> <port> <session> <key> <seconds>`: a watcher, as a phone is one, for trying a
  * source on this PC: connects, asks for a key frame, and counts what comes. Sends no input.
  */
+/**
+ * `--test-moves <host> <port> <session> <key>`: a watcher that moves the source's mouse, as a phone
+ * does with absolute positions (fractions of the picture), to a few places on this PC's main
+ * display, and checks where the cursor went. Moves only: nothing is clicked, typed or scrolled. The
+ * cursor goes back where it was.
+ */
+int testMoves(std::wstring const& host, int port, std::wstring const& session, std::wstring const& key) {
+    winrt::init_apartment(winrt::apartment_type::multi_threaded);
+    live::startNetwork();
+    auto id = live::sessionBytes(session);
+    auto secret = live::base64url(key);
+    if (!id || !secret || secret->size() != 32) return 2;
+    POINT was{};
+    GetCursorPos(&was);
+    try {
+        auto channel = live::Channel::connect({host}, port, *id, *secret, 5000);
+        // The source is sending once its format comes: then it takes input.
+        while (true) {
+            live::Frame frame = channel->receive();
+            if (frame.track != live::track::CONTROL) continue;
+            auto message = live::Channel::json(frame);
+            if (message && bridge::text(*message, L"t") == L"format") break;
+        }
+        std::thread drain([channel = channel.get()] {
+            try {
+                while (true) channel->receive();
+            } catch (...) {
+            }
+        });
+        MONITORINFO main{sizeof(main)};
+        GetMonitorInfoW(MonitorFromPoint({0, 0}, MONITOR_DEFAULTTOPRIMARY), &main);
+        RECT r = main.rcMonitor;
+        int worst = 0;
+        for (auto [u, v] : {std::pair{0.25, 0.25}, std::pair{0.75, 0.5}, std::pair{0.5, 0.9}, std::pair{0.0, 0.0}, std::pair{1.0, 1.0}}) {
+            bridge::JsonObject fields;
+            bridge::putText(fields, L"a", L"move");
+            bridge::putNumber(fields, L"x", u);
+            bridge::putNumber(fields, L"y", v);
+            channel->sendJson(live::track::INPUT, L"mouse", fields);
+            Sleep(250);
+            POINT at{};
+            GetCursorPos(&at);
+            long ex = std::lround(r.left + u * (r.right - r.left - 1)), ey = std::lround(r.top + v * (r.bottom - r.top - 1));
+            int off = static_cast<int>(std::max(std::labs(at.x - ex), std::labs(at.y - ey)));
+            worst = std::max(worst, off);
+            print("  (" + std::to_string(u).substr(0, 4) + ", " + std::to_string(v).substr(0, 4) + ") -> cursor " + std::to_string(at.x) + "," +
+                  std::to_string(at.y) + ", expected " + std::to_string(ex) + "," + std::to_string(ey) + (off ? ", " + std::to_string(off) + " px off" : ""));
+        }
+        channel->close();
+        drain.join();
+        SetCursorPos(was.x, was.y);
+        print("display " + std::to_string(r.right - r.left) + "x" + std::to_string(r.bottom - r.top) + " at " + std::to_string(r.left) + "," +
+              std::to_string(r.top) + "; worst " + std::to_string(worst) + " px off");
+        return worst <= 1 ? 0 : 1;
+    } catch (std::exception const& e) {
+        SetCursorPos(was.x, was.y);
+        print(std::string("failed: ") + e.what());
+    }
+    return 1;
+}
+
 int testWatch(std::wstring const& host, int port, std::wstring const& session, std::wstring const& key, int seconds) {
     winrt::init_apartment(winrt::apartment_type::multi_threaded);
     live::startNetwork();
@@ -584,8 +682,11 @@ int wmain(int argc, wchar_t** argv) {
         if (arg == L"--uninstall-camera") return live::uninstallCamera();
         if (arg == L"--test-decode-file" && i + 2 < argc)
             return testDecodeFile(argv[i + 1], argv[i + 2], i + 4 < argc ? _wtoi(argv[i + 3]) : 0, i + 4 < argc ? _wtoi(argv[i + 4]) : 0);
+        if (arg == L"--test-sizes") return testSizes();
+        if (arg == L"--test-forward" && i + 1 < argc) return testForward(argv[i + 1]);
         if (arg == L"--test-decode") return testDecode(i + 1 < argc ? _wtoi(argv[i + 1]) : 3);
         if (arg == L"--test-encode") return testEncode(i + 1 < argc ? _wtoi(argv[i + 1]) : 3, i + 2 < argc ? argv[i + 2] : L"test.h264");
+        if (arg == L"--test-moves" && i + 4 < argc) return testMoves(argv[i + 1], _wtoi(argv[i + 2]), argv[i + 3], argv[i + 4]);
         if (arg == L"--test-watch" && i + 5 < argc) return testWatch(argv[i + 1], _wtoi(argv[i + 2]), argv[i + 3], argv[i + 4], _wtoi(argv[i + 5]));
     }
     winrt::init_apartment(winrt::apartment_type::multi_threaded);

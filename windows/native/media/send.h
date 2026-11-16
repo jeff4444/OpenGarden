@@ -111,6 +111,8 @@ private:
     std::unique_ptr<Loopback> sound;
     std::unique_ptr<Injector> injector;
     std::function<RECT()> area;
+    /** The window shared, when one is (under areaLock): brought in front before the phone presses. */
+    HWND window = nullptr;
     std::mutex areaLock;
     Outbox outbox;
     std::atomic<bool> ended{false};
@@ -126,6 +128,22 @@ private:
     std::optional<int> cap;
     int width = 0;
     int height = 0;
+    /**
+     * The picture's own size the encoder was made for (before it was made smaller). Pictures of
+     * another size (a window restored, resized, or picked before it was drawn) make it again.
+     * Under codingLock, with converter and encoder as pictures use them.
+     */
+    int sourceWidth = 0;
+    int sourceHeight = 0;
+    std::mutex codingLock;
+    std::atomic<bool> resizing{false};
+    /** Which encoder's units go out: one made later outdates those before it. */
+    std::atomic<int> encoderMade{0};
+    /** The size sent for a picture of [w] x [h]: as asked (exact), else at most maxSide, even, at least 128 a side. */
+    std::pair<int, int> madeSize(double w, double h) const;
+    /** Main thread: the encoder made again for pictures of [w] x [h]. */
+    void resize(int w, int h);
+    void sendFormat();
     std::mutex pictureLock;
     winrt::com_ptr<ID3D11Texture2D> lastPicture;
     int64_t lastAt = 0;

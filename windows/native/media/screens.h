@@ -44,6 +44,18 @@ GraphicsCaptureItem take(std::wstring const& choice);
  * Where [item] is on the screen, in the virtual desktop's pixels, now: a window wherever it has
  * moved, or a display. Found once by its name and size, then followed.
  */
-std::function<RECT()> locate(GraphicsCaptureItem const& item);
+struct Located {
+    /** Where it is on the screens now, in the virtual desktop's pixels. */
+    std::function<RECT()> area;
+    /** The window, when what was picked is one; null for a display. */
+    HWND window = nullptr;
+};
+Located locate(GraphicsCaptureItem const& item);
+
+/**
+ * Brings [window] in front of the others, so that what the phone does to it reaches it and not
+ * whatever was covering it. From a program in the background, which Windows otherwise forbids.
+ */
+void bringForward(HWND window);
 
 } // namespace live

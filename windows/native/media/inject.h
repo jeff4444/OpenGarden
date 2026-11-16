@@ -24,7 +24,7 @@ std::wstring keyCode(unsigned scan, bool extended, unsigned short virtualKey);
 class Injector {
 public:
     /** Where what the phone sees is, in the virtual desktop's pixels, now. */
-    explicit Injector(std::function<RECT()> area) : area(std::move(area)) {}
+    explicit Injector(std::function<RECT()> area, std::function<void()> forward = nullptr) : area(std::move(area)), forward(std::move(forward)) {}
 
     void handle(bridge::JsonObject const& message);
 
@@ -41,6 +41,8 @@ private:
     void chord(std::initializer_list<unsigned short> virtualKeys);
 
     std::function<RECT()> area;
+    /** Brings a shared window in front before a press, a touch or a key reaches it; null for a display. */
+    std::function<void()> forward;
     std::mutex lock;
     double scrollX = 0;
     double scrollY = 0;

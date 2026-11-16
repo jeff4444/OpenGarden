@@ -253,7 +253,24 @@ GraphicsCaptureItem take(std::wstring const& choice) {
     return item;
 }
 
-std::function<RECT()> locate(GraphicsCaptureItem const& item) {
+void bringForward(HWND window) {
+    if (!window || !IsWindow(window)) return;
+    HWND front = GetForegroundWindow();
+    if (front == window || GetAncestor(front, GA_ROOTOWNER) == window) return;
+    if (IsIconic(window)) ShowWindow(window, SW_RESTORE);
+    // Windows lets the program the person is using choose what comes forward; joined to its input
+    // for a moment, this one may too. (The thread needs a message queue for that: one is made.)
+    MSG none;
+    PeekMessageW(&none, nullptr, 0, 0, PM_NOREMOVE);
+    DWORD frontThread = front ? GetWindowThreadProcessId(front, nullptr) : 0;
+    DWORD self = GetCurrentThreadId();
+    bool joined = frontThread && frontThread != self && AttachThreadInput(self, frontThread, TRUE);
+    SetForegroundWindow(window);
+    BringWindowToTop(window);
+    if (joined) AttachThreadInput(self, frontThread, FALSE);
+}
+
+Located locate(GraphicsCaptureItem const& item) {
     auto size = item.Size();
     std::wstring name(item.DisplayName());
     // A window of that name and size: followed wherever it moves.
@@ -277,22 +294,23 @@ std::function<RECT()> locate(GraphicsCaptureItem const& item) {
         return TRUE;
     }, reinterpret_cast<LPARAM>(&search));
     if (HWND window = search.found) {
-        return [window] {
-            RECT bounds{};
-            if (FAILED(DwmGetWindowAttribute(window, DWMWA_EXTENDED_FRAME_BOUNDS, &bounds, sizeof(bounds)))) GetWindowRect(window, &bounds);
-            return bounds;
-        };
+        return {[window] {
+                    RECT bounds{};
+                    if (FAILED(DwmGetWindowAttribute(window, DWMWA_EXTENDED_FRAME_BOUNDS, &bounds, sizeof(bounds)))) GetWindowRect(window, &bounds);
+                    return bounds;
+                },
+                window};
     }
     // A display: the one of that size (the main one if several are).
     auto all = displays();
     for (auto const& d : all) {
         if (d.rect.right - d.rect.left == size.Width && d.rect.bottom - d.rect.top == size.Height) {
             RECT rect = d.rect;
-            return [rect] { return rect; };
+            return {[rect] { return rect; }, nullptr};
         }
     }
     RECT rect = all.empty() ? RECT{0, 0, size.Width, size.Height} : all.front().rect;
-    return [rect] { return rect; };
+    return {[rect] { return rect; }, nullptr};
 }
 
 } // namespace live
