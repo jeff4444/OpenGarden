@@ -58,7 +58,9 @@ private="com.apple.security.personal-information.photos-library com.apple.securi
 # shellcheck disable=SC2086
 entitlements com.apple.security.cs.allow-jit com.apple.security.cs.allow-unsigned-executable-memory com.apple.security.cs.disable-library-validation $private > "$work/app.plist"
 # shellcheck disable=SC2086
-entitlements $private > "$work/native.plist"
+entitlements $private com.apple.security.device.camera > "$work/native.plist"
+# OpenGarden Media writes a phone's camera into OpenGarden Camera, a camera device.
+entitlements com.apple.security.device.camera > "$work/media.plist"
 
 camera="$app/Contents/Library/SystemExtensions/dev.opengarden.mac.camera.systemextension"
 if [ -f "$profiles/app.provisionprofile" ] && [ -f "$profiles/camera.provisionprofile" ] && [ -d "$camera" ]; then
@@ -91,7 +93,12 @@ for helper in "$app"/Contents/MacOS/*; do
         *) if file "$helper" | grep -q 'Mach-O'; then sign "$helper"; fi ;;
     esac
 done
-find "$app/Contents" -mindepth 2 -name '*.app' -type d -prune | while read -r inner; do sign --deep "$inner"; done
+find "$app/Contents" -mindepth 2 -name '*.app' -type d -prune | while read -r inner; do
+    case "$(basename "$inner")" in
+        "OpenGarden Media.app") sign --deep --entitlements "$work/media.plist" "$inner" ;;
+        *) sign --deep "$inner" ;;
+    esac
+done
 sign --entitlements "$work/app.plist" "$app"
 codesign --verify --strict --deep "$app"
 echo "Signed with $identity (hardened runtime; camera extension: $withCamera)"

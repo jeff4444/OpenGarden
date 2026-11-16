@@ -11,5 +11,5 @@ if [ -x "$out/opengarden-native" ] && [ -z "$(find Sources -newer "$out/opengard
 fi
 swiftc -O -swift-version 5 \
     -framework AppKit -framework IOBluetooth -framework CoreBluetooth -framework CoreAudio \
-    -framework IOKit -framework Network -framework Photos -framework Contacts -framework QuickLookThumbnailing -lsqlite3 \
+    -framework IOKit -framework Network -framework Photos -framework Contacts -framework QuickLookThumbnailing -framework CoreMediaIO -framework CoreMedia -lsqlite3 \
     Sources/*.swift -o "$out/opengarden-native"

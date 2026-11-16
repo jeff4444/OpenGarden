@@ -27,6 +27,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
     <key>NSHighResolutionCapable</key><true/>
     <key>LSUIElement</key><true/>
     <key>NSScreenCaptureUsageDescription</key><string>OpenGarden shows this Mac's screen on your phone when you ask it to.</string>
+    <key>NSCameraUsageDescription</key><string>OpenGarden puts a phone's camera into OpenGarden Camera, for FaceTime and your other video apps.</string>
     <key>NSLocalNetworkUsageDescription</key><string>OpenGarden shows and sends screens between the devices in your garden, over your own network.</string>
 </dict>
 </plist>
@@ -38,5 +39,5 @@ if [ -x "$binary" ] && [ -z "$(find Sources -newer "$binary" -name '*.swift')" ]
 fi
 swiftc -O -swift-version 5 -module-name OpenGardenMedia -target arm64-apple-macos14.0 \
     -framework AppKit -framework AVFoundation -framework AudioToolbox -framework CoreMedia -framework CoreVideo \
-    -framework VideoToolbox -framework ScreenCaptureKit -framework CryptoKit -framework CoreImage -framework IOKit \
+    -framework VideoToolbox -framework ScreenCaptureKit -framework CryptoKit -framework CoreImage -framework IOKit -framework CoreMediaIO \
     Sources/*.swift -o "$binary"

@@ -30,6 +30,7 @@ import CoreMedia
 import CoreVideo
 import Foundation
 import IOKit.audio
+import VideoToolbox
 import os.log
 
 let log = Logger(subsystem: "dev.opengarden.mac.camera", category: "camera")
@@ -38,6 +39,13 @@ let log = Logger(subsystem: "dev.opengarden.mac.camera", category: "camera")
 /// the one chosen, cropped to fill, so no picture is ever letterboxed.
 let sizes: [(width: Int32, height: Int32)] = [(1280, 720), (1920, 1080)]
 let fps: Int32 = 30
+/// NV12, as cameras give and as OpenGarden Media decodes to.
+let pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
+
+/// How many apps are reading the camera, for OpenGarden to start the phone when the first opens it
+/// and stop it when the last closes. A property of the source stream, read and heard by the app:
+/// a number written as text, as camera extensions' own properties are.
+let readersProperty = CMIOExtensionProperty(rawValue: "4cc_ogrd_glob_0000")
 
 final class ProviderSource: NSObject, CMIOExtensionProviderSource {
     private(set) var provider: CMIOExtensionProvider!
@@ -94,13 +102,13 @@ final class DeviceSource: NSObject, CMIOExtensionDeviceSource {
         var formats: [CMIOExtensionStreamFormat] = []
         for (index, size) in sizes.enumerated() {
             var description: CMFormatDescription?
-            CMVideoFormatDescriptionCreate(allocator: kCFAllocatorDefault, codecType: kCVPixelFormatType_32BGRA, width: size.width, height: size.height, extensions: nil, formatDescriptionOut: &description)
+            CMVideoFormatDescriptionCreate(allocator: kCFAllocatorDefault, codecType: pixelFormat, width: size.width, height: size.height, extensions: nil, formatDescriptionOut: &description)
             guard let description else { continue }
             descriptions[index] = description
             let attributes: NSDictionary = [
                 kCVPixelBufferWidthKey: size.width,
                 kCVPixelBufferHeightKey: size.height,
-                kCVPixelBufferPixelFormatTypeKey: kCVPixelFormatType_32BGRA,
+                kCVPixelBufferPixelFormatTypeKey: pixelFormat,
                 kCVPixelBufferIOSurfacePropertiesKey: [:] as NSDictionary,
             ]
             var pool: CVPixelBufferPool?
@@ -135,6 +143,7 @@ final class DeviceSource: NSObject, CMIOExtensionDeviceSource {
     func startReading() {
         queue.async { [self] in
             readers += 1
+            source.readersChanged(readers)
             guard timer == nil else { return }
             let tick = DispatchSource.makeTimerSource(flags: .strict, queue: queue)
             tick.schedule(deadline: .now(), repeating: 1.0 / Double(fps), leeway: .milliseconds(2))
@@ -147,6 +156,7 @@ final class DeviceSource: NSObject, CMIOExtensionDeviceSource {
     func stopReading() {
         queue.async { [self] in
             readers = max(0, readers - 1)
+            source.readersChanged(readers)
             if readers == 0 {
                 timer?.cancel()
                 timer = nil
@@ -178,13 +188,21 @@ final class DeviceSource: NSObject, CMIOExtensionDeviceSource {
         source.stream.send(sample, discontinuity: [], hostTimeInNanoseconds: now)
     }
 
+    /// The card, drawn in colour and turned into NV12 once per size.
     private func makeCard(_ index: Int) -> CVPixelBuffer? {
         guard let pool = pools[index] else { return nil }
         var buffer: CVPixelBuffer?
         CVPixelBufferPoolCreatePixelBuffer(kCFAllocatorDefault, pool, &buffer)
         guard let buffer else { return nil }
-        Card.draw(into: buffer)
-        return buffer
+        var drawn: CVPixelBuffer?
+        CVPixelBufferCreate(kCFAllocatorDefault, CVPixelBufferGetWidth(buffer), CVPixelBufferGetHeight(buffer), kCVPixelFormatType_32BGRA, nil, &drawn)
+        guard let drawn else { return nil }
+        Card.draw(into: drawn)
+        var transfer: VTPixelTransferSession?
+        VTPixelTransferSessionCreate(allocator: kCFAllocatorDefault, pixelTransferSessionOut: &transfer)
+        guard let transfer else { return nil }
+        defer { VTPixelTransferSessionInvalidate(transfer) }
+        return VTPixelTransferSessionTransferImage(transfer, from: drawn, to: buffer) == noErr ? buffer : nil
     }
 }
 
@@ -194,6 +212,13 @@ final class StreamSource: NSObject, CMIOExtensionStreamSource {
     let device: CMIOExtensionDevice
     let formats: [CMIOExtensionStreamFormat]
     var activeFormatIndex: Int = 0
+    private var readers = 0
+
+    /// Tells OpenGarden how many apps are reading now.
+    func readersChanged(_ count: Int) {
+        readers = count
+        stream.notifyPropertiesChanged([readersProperty: CMIOExtensionPropertyState(value: String(count) as NSString as AnyObject)])
+    }
 
     init(localizedName: String, streamID: UUID, formats: [CMIOExtensionStreamFormat], device: CMIOExtensionDevice) {
         self.device = device
@@ -202,12 +227,13 @@ final class StreamSource: NSObject, CMIOExtensionStreamSource {
         stream = CMIOExtensionStream(localizedName: localizedName, streamID: streamID, direction: .source, clockType: .hostTime, source: self)
     }
 
-    var availableProperties: Set<CMIOExtensionProperty> { [.streamActiveFormatIndex, .streamFrameDuration] }
+    var availableProperties: Set<CMIOExtensionProperty> { [.streamActiveFormatIndex, .streamFrameDuration, readersProperty] }
 
     func streamProperties(forProperties properties: Set<CMIOExtensionProperty>) throws -> CMIOExtensionStreamProperties {
         let found = CMIOExtensionStreamProperties(dictionary: [:])
         if properties.contains(.streamActiveFormatIndex) { found.activeFormatIndex = activeFormatIndex }
         if properties.contains(.streamFrameDuration) { found.frameDuration = CMTime(value: 1, timescale: fps) }
+        if properties.contains(readersProperty) { found.setPropertyState(CMIOExtensionPropertyState(value: String(readers) as NSString as AnyObject), forProperty: readersProperty) }
         return found
     }
 

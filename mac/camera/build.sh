@@ -16,7 +16,7 @@ out="../build/camera/dev.opengarden.mac.camera.systemextension"
 rm -rf "$out"
 mkdir -p "$out/Contents/MacOS"
 xcrun swiftc -O -swift-version 5 -target arm64-apple-macos13.0 \
-    -framework CoreMediaIO -framework CoreMedia -framework CoreVideo -framework CoreGraphics -framework CoreText -framework IOKit \
+    -framework CoreMediaIO -framework CoreMedia -framework CoreVideo -framework CoreGraphics -framework CoreText -framework IOKit -framework VideoToolbox \
     Sources/*.swift -o "$out/Contents/MacOS/dev.opengarden.mac.camera"
 cat > "$out/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
