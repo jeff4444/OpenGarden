@@ -113,6 +113,11 @@ object MacHost : Host {
 
     /** OpenGarden Camera, fed by another device's camera while an app reads it (MacWebcam). */
     override fun webcam(live: dev.opengarden.core.live.Live): dev.opengarden.ui.Webcam? {
+        // Only an app that carries OpenGarden Camera has one to offer: mac/sign.sh leaves it out
+        // without the Developer ID profiles macOS needs to load it, and then the switch is hidden.
+        val program = MacWebcam.program() ?: return null
+        val contents = program.parentFile?.parentFile ?: return null
+        if (!File(contents, "Library/SystemExtensions/dev.opengarden.mac.camera.systemextension").isDirectory) return null
         val folder = platform?.folder ?: return null
         val log = File(folder, "webcam.log")
         return MacWebcam(live, native, File(folder, "webcam.txt"), MacWebcam.program(), note = { what ->
