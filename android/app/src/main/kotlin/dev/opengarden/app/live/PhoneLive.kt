@@ -121,7 +121,7 @@ class PhoneLive(
 
     private val bySlot = ConcurrentHashMap<Int, Relay>()
     private val relays = ConcurrentHashMap<String, Relay>()
-    private val delegated = ConcurrentHashMap<String, Sender>()
+    private val delegated = ConcurrentHashMap<String, Delegated>()
     private val senders = CopyOnWriteArrayList<Sender>()
     private val watches = ConcurrentHashMap<String, Watch>()
     private val sounds = ConcurrentHashMap<String, SoundWatch>()
@@ -221,6 +221,12 @@ class PhoneLive(
         is HelperState.Running -> "The helper on $name is from an older OpenGarden. Open OpenGarden there to start it again."
     }
 
+    /** Whether the helper sends [kind] now; the Camera feature asks for the app's own camera only when it doesn't. */
+    fun helperSends(kind: Kind): Boolean {
+        val from = helper.liveOffer.value
+        return helper.running && from != null && kind in helperKinds(from)
+    }
+
     private fun helperKinds(from: JSONObject): Set<Kind> {
         val kinds = mutableSetOf(Kind.SCREEN, Kind.APP)
         if ((from.optJSONArray("cameras")?.length() ?: 0) > 0) kinds += Kind.CAMERA
@@ -252,13 +258,19 @@ class PhoneLive(
         // The screen the person has just allowed Android to share with this very watcher.
         projection.claim(watcher, request)?.let { return it.start(session, key, request, watcher) }
 
-        val from = helper.liveOffer.value
-        val helperCan = helper.running && from != null && request.kind in helperKinds(from)
-        if (!helperCan) {
+        if (!helperSends(request.kind)) {
             val sender = senders.firstOrNull { request.kind in it.kinds }
             if (sender != null) {
-                val sending = sender.send(session, key, request, watcher)
-                delegated[session] = sender
+                // Known before it starts, so a session the sender ends at once is still found.
+                delegated[session] = Delegated(sender, request, watcher)
+                val sending = try {
+                    sender.send(session, key, request, watcher)
+                } catch (t: Throwable) {
+                    delegated.remove(session)
+                    update()
+                    throw t
+                }
+                update()
                 return sending
             }
             if (request.kind == Kind.SCREEN || request.kind == Kind.APP) throw LiveError(LiveError.Code.NEEDS_PERMISSION, notReady())
@@ -363,9 +375,18 @@ class PhoneLive(
         offerChanged()
     }
 
+    /** A [Sender] ended [session] at its end (the watcher gone, the camera taken): the garden hears it. */
+    fun senderEnded(session: String, why: String?) {
+        if (delegated.remove(session) != null) tellEnded(session, why)
+        update()
+    }
+
+    /** A session another feature's [Sender] sends, for the notification. */
+    private class Delegated(val sender: Sender, val request: Request, val watcher: String)
+
     override fun end(session: String, why: String?) {
         relays[session]?.stop(why, here = false)
-        delegated.remove(session)?.let { sender -> runCatching { sender.end(session, why) } }
+        delegated.remove(session)?.let { runCatching { it.sender.end(session, why) } }
         watches.remove(session)?.let { runCatching { it.onEnd(why) } }
         sounds.remove(session)?.stop()
         projection.end(session, why)
@@ -637,6 +658,10 @@ class PhoneLive(
             now += Doing(relay.session, relay.watcher, deviceName(relay.watcher), relay.request.kind, sending = true, app = app,
                 appName = Playing.label(context, app), diverted = relay.diverted, newDisplay = relay.request.display == Request.NEW_DISPLAY)
         }
+        for ((session, sent) in delegated) {
+            // The app's own camera, without the helper: the notice's service needs Android's camera type.
+            now += Doing(session, sent.watcher, deviceName(sent.watcher), sent.request.kind, sending = true, appCamera = sent.request.kind == Kind.CAMERA)
+        }
         for (session in projection.sessions()) {
             now += Doing(session.first, session.second, deviceName(session.second), Kind.SCREEN, sending = true, projection = true)
         }
@@ -704,6 +729,8 @@ data class Doing(
     val diverted: Boolean = false,
     val newDisplay: Boolean = false,
     val projection: Boolean = false,
+    /** The app captures the camera itself (no helper): its notice's service is a camera one. */
+    val appCamera: Boolean = false,
 )
 
 /** The codecs this phone's hardware has, looked at once. */

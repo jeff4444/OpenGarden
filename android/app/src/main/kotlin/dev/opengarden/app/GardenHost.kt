@@ -33,6 +33,7 @@ import dev.opengarden.core.Member
 import dev.opengarden.app.pages.PhoneSources
 import dev.opengarden.app.pages.ShareCopies
 import dev.opengarden.app.pages.phoneName
+import dev.opengarden.app.camera.AppCamera
 import dev.opengarden.app.live.PhoneLive
 import dev.opengarden.core.live.LiveService
 import dev.opengarden.core.pages.DeviceServices
@@ -158,6 +159,9 @@ class GardenHost(private val context: Context) {
 
     /** Live sessions as the screens use them ([dev.opengarden.ui.LocalLive]). */
     val live = LiveService(member, liveHost, File(context.noBackupFilesDir, "live"))
+
+    /** The Camera feature's own camera, for sessions the helper can't send. */
+    internal val appCamera = AppCamera(context, liveHost, services.pages).also(liveHost::addSender)
 
     init {
         // What a session's hello says is at this end.

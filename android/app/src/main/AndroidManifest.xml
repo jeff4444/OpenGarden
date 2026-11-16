@@ -78,7 +78,9 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
-    <!-- Reads the pairing code on another device's screen. Nothing else. -->
+    <!-- Reads the pairing code on another device's screen, and sends this phone's camera to the
+         garden (the Camera feature) when its helper isn't set up, asked for when the person turns
+         on the Camera switch. -->
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
     <!-- Live sessions (dev.opengarden.app.live): while this phone shows its screen or plays on a
@@ -86,6 +88,8 @@
          background. Screen sharing without the helper is Android's own, asked every time. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <!-- The camera kept going for a watcher once OpenGarden is left, without the helper. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
 <!--    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"-->
 <!--        android:maxSdkVersion="30" />-->
 <!--    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"-->
@@ -317,7 +321,7 @@
         <service
             android:name="dev.opengarden.app.live.LiveNotice"
             android:exported="false"
-            android:foregroundServiceType="connectedDevice|mediaProjection|mediaPlayback" />
+            android:foregroundServiceType="connectedDevice|mediaProjection|mediaPlayback|camera" />
 
         <receiver
             android:name="dev.opengarden.app.live.LiveActions"

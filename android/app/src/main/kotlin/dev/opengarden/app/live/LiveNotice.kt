@@ -60,6 +60,7 @@ class LiveNotice : Service() {
         var types = ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
         if (doing.any { it.projection }) types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
         if (doing.any { !it.sending }) types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+        if (doing.any { it.appCamera }) types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA
         try {
             startForeground(ID, notification(this, doing), types)
         } catch (e: Exception) {
