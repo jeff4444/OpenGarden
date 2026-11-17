@@ -16,19 +16,22 @@
     along with this program.  If not, see <https://www.gnu.org/licenses/>.
 */
 
+import AppKit
 import Foundation
 import UserNotifications
 
 /// OpenGarden's notifications: what another device of the garden is doing with this Mac (showing
 /// its screen, using its camera, sending it files), so the person here always knows.
 ///
-/// This helper sits in OpenGarden.app/Contents/MacOS, so macOS takes the app around it as its
-/// bundle: the notifications are OpenGarden's, with its name and icon, and the person allows
-/// them once, for OpenGarden. macOS takes them only when the helper is signed as the app
-/// (mac/sign.sh gives it the app's identifier) with a Developer ID, and the app isn't in a
-/// temporary folder: an ad hoc build is "not allowed", and says so. Run outside the app
-/// (./gradlew :mac:run) it has no bundle, and UNUserNotificationCenter would end the process;
-/// then every command answers why and does nothing.
+/// They come from OpenGarden Notices, an app of its own (dev.opengarden.mac.notices) called
+/// OpenGarden and with its icon, so they read as OpenGarden's and the person allows them once,
+/// for OpenGarden. Not from the app itself: macOS refuses an app that is both an old kind of
+/// notification client (NSUserNotificationCenter) and the new kind (UNUserNotificationCenter),
+/// and the JVM's menu bar mark (java.awt.TrayIcon) makes OpenGarden the old kind as it starts, so
+/// everything posted in its name was "not allowed". macOS takes them only from a helper signed
+/// with a Developer ID (mac/sign.sh), in an app that isn't in a temporary folder: an ad hoc build
+/// is "not allowed", and says so. Run outside its app it has no bundle, and
+/// UNUserNotificationCenter would end the process; then every command answers why and does nothing.
 ///
 ///   `notice.post {key, title, body?, button?, buttonTitle?, quiet?, silent?, thread?}`  shows
 ///       one, or replaces the one with its key. The first asks the person whether OpenGarden may
@@ -49,7 +52,7 @@ enum Notices {
         return center
     }()
     private static let listener = Listener()
-    private static let noBundle = "notifications need OpenGarden.app; this helper isn't inside it"
+    private static let noBundle = "notifications need OpenGarden Notices.app; this helper isn't inside it"
 
     private static var asking: UNAuthorizationOptions = [.alert, .sound]
     /// The buttons the notifications have, by id ("stop": "Stop"), and the categories made of them.
@@ -175,8 +178,17 @@ enum Notices {
             case UNNotificationDismissActionIdentifier: action = "dismissed"
             default: action = response.actionIdentifier
             }
+            if action == "open" { Notices.yieldToApp() }
             Bridge.say("notice.answered", ["key": response.notification.request.identifier, "action": action])
             done()
         }
+    }
+
+    /// A notification pressed brings this helper to the front, and OpenGarden's panel opens next:
+    /// since macOS 14 an app comes forward only when the one in front lets it, so this lets the
+    /// app that started it (OpenGarden) have the front.
+    static func yieldToApp() {
+        guard #available(macOS 14.0, *), let app = NSRunningApplication(processIdentifier: getppid()) else { return }
+        NSApplication.shared.yieldActivation(to: app)
     }
 }

@@ -110,6 +110,14 @@ VideoToolbox, captures with ScreenCaptureKit, so no picture passes through the J
 trouble there never stalls the clipboard or the pages. `OpenGarden Media --self-test` checks it
 against PROTOCOL.md and docs/live-vectors.json.
 
+The notifications of what other devices do with this Mac come from a third, `mac/notices`:
+OpenGarden Notices, also nested in Contents/Helpers, called OpenGarden and with its icon but
+with a bundle id of its own, `dev.opengarden.mac.notices`. macOS won't take them in the app's own
+name: the JVM's menu bar mark (`java.awt.TrayIcon`) registers the app as an old-style
+notification client, and macOS refuses the new kind for it. `MacNotices` starts Notices with the
+first notification and speaks the same JSON lines; Stop, Show in Finder and a press on a
+notification come back the same way.
+
 `./gradlew :mac:run` runs it; `./gradlew :mac:snapshots` draws every screen to a picture without
 opening a window, to hold up against the design; `mac/bundle.sh install` builds OpenGarden.app
 and puts it in ~/Applications.

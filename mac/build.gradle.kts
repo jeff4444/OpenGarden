@@ -47,16 +47,27 @@ val buildMedia = tasks.register<Exec>("buildMedia") {
 val mediaBinary = layout.buildDirectory.file("media/OpenGarden Media.app/Contents/MacOS/OpenGarden Media").get().asFile.absolutePath
 tasks.matching { it.name == "run" }.configureEach { dependsOn(buildMedia) }
 
+// OpenGarden Notices (Swift), the app inside the app that posts its notifications. Not given to
+// :mac:run: macOS takes them only from the signed app (mac/bundle.sh), and a build's copy under
+// the same bundle id would only muddle which one macOS shows.
+val buildNotices = tasks.register<Exec>("buildNotices") {
+    inputs.dir("notices/Sources")
+    outputs.dir(layout.buildDirectory.dir("notices/OpenGarden Notices.app"))
+    commandLine("sh", "notices/build.sh")
+}
+
 // The device pages' sources are tested against the real native layer, on made-up folders and a
 // made-up Messages database the tests make; never the person's own.
 tasks.test {
     useJUnitPlatform()
-    dependsOn(buildNative, buildMedia)
-    // Run again when Media changes, not only when the tests do.
-    inputs.files(buildMedia)
+    dependsOn(buildNative, buildMedia, buildNotices)
+    // Run again when Media or Notices change, not only when the tests do.
+    inputs.files(buildMedia, buildNotices)
     systemProperty("opengarden.native", layout.buildDirectory.file("native/opengarden-native").get().asFile.absolutePath)
     // Media's self-test, and core's test vectors for the session's connection.
     systemProperty("opengarden.media", mediaBinary)
+    // Notices' program, which the tests run only outside its app: never as the real one.
+    systemProperty("opengarden.notices", layout.buildDirectory.file("notices/OpenGarden Notices.app/Contents/MacOS/OpenGarden Notices").get().asFile.absolutePath)
     systemProperty("opengarden.live.vectors", rootProject.file("docs/live-vectors.json").absolutePath)
 }
 
