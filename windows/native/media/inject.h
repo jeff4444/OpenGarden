@@ -24,8 +24,13 @@ std::wstring keyCode(unsigned scan, bool extended, unsigned short virtualKey);
 
 class Injector {
 public:
-    /** Where what the phone sees is, in the virtual desktop's pixels, now. */
-    explicit Injector(std::function<RECT()> area, std::function<void()> forward = nullptr) : area(std::move(area)), forward(std::move(forward)) {}
+    /** Where what the phone sees is, in the virtual desktop's pixels, now. [cursor] is where the pointer is (GetCursorPos; tests give their own). */
+    explicit Injector(std::function<RECT()> area, std::function<void()> forward = nullptr, std::function<POINT()> cursor = nullptr)
+        : area(std::move(area)), forward(std::move(forward)), cursor(cursor ? std::move(cursor) : [] {
+              POINT at{};
+              GetCursorPos(&at);
+              return at;
+          }) {}
     ~Injector() { releaseAll(); }
 
     void handle(bridge::JsonObject const& message);
@@ -48,11 +53,14 @@ private:
     void text(std::wstring const& text);
     void nav(std::wstring const& key);
     bool moveTo(bridge::JsonObject const& message);
+    void pointAt(double x, double y);
+    void keepInside();
     void button(std::wstring const& which, bool down);
     void press(unsigned short scan, bool extended, bool down);
     void chord(std::initializer_list<unsigned short> virtualKeys);
 
     std::function<RECT()> area;
+    std::function<POINT()> cursor;
     /** Brings a shared window in front before a press, a touch or a key reaches it; null for a display. */
     std::function<void()> forward;
     std::mutex lock;
