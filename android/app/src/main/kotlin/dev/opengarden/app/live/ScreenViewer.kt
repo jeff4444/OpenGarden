@@ -52,6 +52,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
@@ -118,11 +119,20 @@ class ScreenViewer : ComponentActivity() {
 
     // Input and control go out on a thread of their own: the main thread may not touch the network.
     private val outgoing = LinkedBlockingQueue<Pair<Int, String>>()
+    /** Whether this window works the computer, or only shows it (see onCreate). */
+    private var canControl = true
+    /** Why it only shows it, for the bar where the keys would be; null when it works it. */
+    private var watchOnly: String? = null
 
     // What the controls show.
     private var mode by mutableStateOf(PadMode.TRACKPAD)
     private var soundOn by mutableStateOf(true)
     private var inPip by mutableStateOf(false)
+    /** Watching only: the person at the computer was asked to allow it from here. */
+    private var askedToAllow by mutableStateOf(false)
+    /** Watching only, and the computer now lets itself be used: one press starts again with control. */
+    private var nowAllowed by mutableStateOf(false)
+    private var offers: java.io.Closeable? = null
     private var status by mutableStateOf<String?>(null)
     private var held by mutableIntStateOf(0)
     private var fps = 60
@@ -140,6 +150,22 @@ class ScreenViewer : ComponentActivity() {
         watch.onEnd = { reason -> runOnUiThread { end(reason ?: "${watch.sourceName} stopped showing its screen.") } }
         watch.control = { json -> outgoing.offer(Tracks.CONTROL to json) }
         soundOn = watch.request.audio != null
+        // Only what was asked to be worked from here, and the source lets be: a Mac without
+        // Accessibility for OpenGarden can be watched, not worked.
+        val offer = runCatching { live.service?.offer(watch.source) }.getOrNull()
+        canControl = watch.request.control && offer?.control != false
+        watchOnly = if (canControl) null else offer?.needs?.get(watch.request.kind)
+            ?: "Watching only: ${watch.sourceName} doesn't take input from here"
+        if (!canControl) {
+            // Allowed there while watching (after "Ask on …"): offered to start again with control.
+            offers = runCatching {
+                live.service?.listen(object : dev.opengarden.core.live.LiveListener {
+                    override fun offerChanged(device: String, offer: dev.opengarden.core.live.Offer?) {
+                        if (device == watch.source && offer?.control == true) runOnUiThread { nowAllowed = true }
+                    }
+                })
+            }.getOrNull()
+        }
 
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         window.attributes = window.attributes.apply { layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS }
@@ -185,6 +211,7 @@ class ScreenViewer : ComponentActivity() {
         stage.addView(frame, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
 
         pad = TouchPad(this, input) { pictureRect() }
+        pad.isEnabled = canControl
         stage.addView(pad, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
 
         val top = ComposeView(this).apply { setContent { if (!inPip) TopControls(watch) } }
@@ -329,6 +356,7 @@ class ScreenViewer : ComponentActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
+        runCatching { offers?.close() }
         close()
         runCatching { unregisterReceiver(pipStop) }
     }
@@ -419,7 +447,7 @@ class ScreenViewer : ComponentActivity() {
     override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         inPip = isInPictureInPictureMode
-        pad.isEnabled = !isInPictureInPictureMode
+        pad.isEnabled = canControl && !isInPictureInPictureMode
         if (isInPictureInPictureMode) {
             getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(keys.windowToken, 0)
             // A small window needs less: the source may send less, and catch up when it is big again.
@@ -442,11 +470,13 @@ class ScreenViewer : ComponentActivity() {
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            Row(Modifier.background(Color(0x1FFFFFFF), RoundedCornerShape(15.dp)).padding(2.dp)) {
-                Segment("Trackpad", mode == PadMode.TRACKPAD) { choose(PadMode.TRACKPAD) }
-                Segment("Touch", mode == PadMode.TOUCH) { choose(PadMode.TOUCH) }
+            if (canControl) {
+                Row(Modifier.background(Color(0x1FFFFFFF), RoundedCornerShape(15.dp)).padding(2.dp)) {
+                    Segment("Trackpad", mode == PadMode.TRACKPAD) { choose(PadMode.TRACKPAD) }
+                    Segment("Touch", mode == PadMode.TOUCH) { choose(PadMode.TOUCH) }
+                }
+                Plain("Keyboard", "Keyboard") { keyboard() }
             }
-            Plain("Keyboard", "Keyboard") { keyboard() }
             if (watch.request.audio != null) {
                 Plain(if (soundOn) "Sound" else "Sound off", if (soundOn) "Sound on the phone: on" else "Sound on the phone: off") { toggleSound() }
             }
@@ -454,6 +484,26 @@ class ScreenViewer : ComponentActivity() {
                 Modifier.height(30.dp).background(Color.White, RoundedCornerShape(15.dp)).clickable(role = Role.Button) { end(null) }.padding(horizontal = 12.dp),
                 contentAlignment = Alignment.Center,
             ) { Text("Stop", style = label(Color(0xFF111113))) }
+        }
+    }
+
+    /** A white pill, as Stop is drawn: the one thing to press. */
+    @Composable
+    private fun Bright(text: String, onClick: () -> Unit) {
+        Box(
+            Modifier.height(36.dp).background(Color.White, RoundedCornerShape(18.dp)).clickable(role = Role.Button, onClick = onClick).padding(horizontal = 14.dp),
+            contentAlignment = Alignment.Center,
+        ) { Text(text, style = label(Color(0xFF111113)), maxLines = 1) }
+    }
+
+    /** Allowed there now: this watch-only session ends and the same one starts again, used from here. */
+    private fun useIt(watch: Watch) {
+        val service = live.service ?: return
+        val again = watch.request.copy(control = true)
+        end(null)
+        thread(isDaemon = true) {
+            Thread.sleep(400)
+            runCatching { service.start(watch.source, again, dev.opengarden.core.live.Output.WINDOW) }
         }
     }
 
@@ -479,6 +529,36 @@ class ScreenViewer : ComponentActivity() {
 
     @Composable
     private fun KeysRow(pc: Boolean) {
+        watchOnly?.let { why ->
+            // Nothing to type or press: why, where the keys would be, and a way to change it.
+            val watch = this.watch
+            Row(
+                Modifier.height(64.dp).fillMaxWidth().background(Color(0xFF1C1C20)).padding(horizontal = 16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text(
+                    when {
+                        nowAllowed -> "${watch?.sourceName ?: "It"} can be used from here now"
+                        askedToAllow -> "Asked on ${watch?.sourceName ?: "it"}: switch on OpenGarden there"
+                        else -> why
+                    },
+                    Modifier.weight(1f),
+                    style = TextStyle(fontFamily = inter, fontSize = 13.sp, color = Color(0xFFB4B4BE), textAlign = TextAlign.Center),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (watch != null && nowAllowed) {
+                    Bright("Use it") { useIt(watch) }
+                } else if (watch != null && !askedToAllow && watch.sourceKind != DeviceKind.PHONE) {
+                    Bright("Ask on ${watch.sourceName}") {
+                        askedToAllow = true
+                        thread(isDaemon = true) { runCatching { live.service?.askToAllow(watch.source, watch.request.kind)?.get(10, java.util.concurrent.TimeUnit.SECONDS) } }
+                    }
+                }
+            }
+            return
+        }
         @Suppress("UNUSED_VARIABLE") val changed = held // read, so latched keys redraw
         Row(
             Modifier.height(64.dp).background(Color(0xFF1C1C20)).padding(horizontal = 12.dp),

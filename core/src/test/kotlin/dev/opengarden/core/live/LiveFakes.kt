@@ -45,6 +45,8 @@ class FakeHost(@Volatile var now: Offer) : LiveHost {
     val heard = ConcurrentHashMap<String, CopyOnWriteArrayList<LiveChannel.Frame>>()
     val ends = CopyOnWriteArrayList<Pair<String, String?>>()
     val opened = CopyOnWriteArrayList<Triple<String, Double?, String>>()
+    /** What the person here was asked to allow, in turn. */
+    val allowAsked = CopyOnWriteArrayList<Kind>()
     private val listeners = ConcurrentHashMap<String, LiveChannel.Listener>()
 
     /** Thrown by [send] in place of sending. */
@@ -57,6 +59,11 @@ class FakeHost(@Volatile var now: Offer) : LiveHost {
     @Volatile var idle = false
 
     override fun offer() = now
+
+    override fun allow(kind: Kind): Boolean {
+        allowAsked += kind
+        return false
+    }
 
     override fun attach(service: LiveService) {
         this.service = service

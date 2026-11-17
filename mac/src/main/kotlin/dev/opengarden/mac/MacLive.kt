@@ -107,6 +107,31 @@ class MacLive(
         }, 3, 3, TimeUnit.SECONDS)
     }
 
+    /**
+     * What a phone needs to use or show this Mac ([Kind.COMPUTER]), put to the person here:
+     * Accessibility first (for the mouse and keys), then Screen Recording (to show it when the
+     * phone starts it). macOS asks its own question once; after that, System Settings opens at
+     * the list where OpenGarden is switched on. The offer changes by itself once it is (Media
+     * watches), and the phone can then use the Mac.
+     */
+    override fun allow(kind: Kind): Boolean {
+        if (kind != Kind.COMPUTER || !available) return false
+        val what = when {
+            !AppKit.accessibility() -> "accessibility"
+            !AppKit.screenRecording() -> "screen"
+            else -> return true
+        }
+        val askedFile = troubles?.parentFile?.let { File(it, "live-asked.txt") }
+        val asked = runCatching { askedFile?.readLines().orEmpty().toSet() }.getOrDefault(emptySet())
+        if (what !in asked) {
+            runCatching { askedFile?.appendText("$what\n") }
+            if (what == "accessibility") askAccessibility() else askScreenRecording()
+        } else {
+            openSettings(what)
+        }
+        return AppKit.accessibility() && AppKit.screenRecording()
+    }
+
     override fun offer(): Offer {
         if (!available) return Offer()
         val (screen, access) = AppKit.screenRecording() to AppKit.accessibility()

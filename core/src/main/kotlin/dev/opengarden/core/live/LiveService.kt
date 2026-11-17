@@ -121,6 +121,7 @@ class LiveService(
     @Serializable private data class Opener(val id: Long, val url: String, val at: Double? = null)
     @Serializable private data class Done(val id: Long)
     @Serializable private data class Inviting(val id: Long, val request: Request)
+    @Serializable private data class Allowing(val kind: Kind)
 
     init {
         folder.mkdirs()
@@ -163,6 +164,7 @@ class LiveService(
             OPEN -> read(text, Opener.serializer())?.let { opening(from, it) }
             DONE -> read(text, Done.serializer())?.let { done(from, it) }
             INVITE -> read(text, Inviting.serializer())?.let { invited(from, it) }
+            ALLOW -> read(text, Allowing.serializer())?.let { allowAsked(it) }
             // A message from a newer version: nothing to do with it.
             else -> Unit
         }
@@ -450,6 +452,33 @@ class LiveService(
 
     // ---- Inviting another device to watch -----------------------------------------------------------
 
+    override fun askToAllow(device: String, kind: Kind): CompletableFuture<Unit> {
+        val future = CompletableFuture<Unit>()
+        problemAsking(device)?.let {
+            future.completeExceptionally(it)
+            return future
+        }
+        if (send(device, ALLOW, Allowing.serializer(), Allowing(kind))) future.complete(Unit)
+        else future.completeExceptionally(LiveError(LiveError.Code.AWAY, "${name(device)} is away."))
+        return future
+    }
+
+    override fun allowHere(kind: Kind): Boolean {
+        val host = host ?: return false
+        val allowed = runCatching { host.allow(kind) }.getOrDefault(false)
+        offerChanged()
+        return allowed
+    }
+
+    /** Another device of the garden asked for what [message]'s kind needs here: the person here is asked. */
+    private fun allowAsked(message: Allowing) {
+        val host = host ?: return
+        hostTurn.execute {
+            runCatching { host.allow(message.kind) }
+            offerChanged()
+        }
+    }
+
     override fun invite(device: String, request: Request): CompletableFuture<Unit> {
         val future = CompletableFuture<Unit>()
         problemAsking(device)?.let {
@@ -650,6 +679,7 @@ class LiveService(
         private const val OPEN = 6
         private const val DONE = 7
         private const val INVITE = 8
+        private const val ALLOW = 9
 
         private const val ANSWER_MS = 20_000L
         private const val RECONCILE_S = 3L

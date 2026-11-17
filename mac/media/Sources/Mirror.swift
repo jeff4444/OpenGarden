@@ -41,6 +41,10 @@ final class MirrorWindow: NSObject, NSWindowDelegate {
     private var format: PictureFormat?
     private let waiting = NSTextField(labelWithString: "Connecting…")
     private let tabs: NSSegmentedControl?
+    /// The screen shown now: 0 the phone's own, 1 its apps on a screen of their own here.
+    private var tab = 0
+    /// A switch was asked for: the waiting words go with the first picture after its new format.
+    private var switching = false
     private let sound: NSButton?
     private var stopping = false
 
@@ -52,7 +56,7 @@ final class MirrorWindow: NSObject, NSWindowDelegate {
     /// All open, for the activation policy and the menus.
     private(set) static var open: [MirrorWindow] = []
 
-    init(title: String, kind: String, delegate: MirrorDelegate, sound: Bool?, separate: Bool, control: Bool, via: String?) {
+    init(title: String, kind: String, delegate: MirrorDelegate, sound: Bool?, separate: Bool, control: Bool, via: String?, display: String? = nil) {
         self.kind = kind
         self.delegate = delegate
         view = MirrorView(kind: kind, control: control)
@@ -87,7 +91,13 @@ final class MirrorWindow: NSObject, NSWindowDelegate {
         }
 
         let phone = kind == "screen"
-        tabs = phone ? NSSegmentedControl(labels: ["The phone's screen", "Apps on this Mac"], trackingMode: .selectOne, target: nil, action: nil) : nil
+        // The choice between the phone's own screen and its apps on one of their own here, only
+        // where the phone allows the second (its "Let my computers open apps here"): a choice
+        // that can't be made isn't shown.
+        tab = display == "new" ? 1 : 0
+        tabs = phone && (separate || tab == 1)
+            ? NSSegmentedControl(labels: ["The phone's screen", "Apps on this Mac"], trackingMode: .selectOne, target: nil, action: nil)
+            : nil
         super.init()
         window.delegate = self
         self.sound?.target = self
@@ -98,11 +108,11 @@ final class MirrorWindow: NSObject, NSWindowDelegate {
         bar.spacing = 6
         bar.alignment = .centerY
         if let tabs {
-            tabs.selectedSegment = 0
+            tabs.selectedSegment = tab
             tabs.target = self
             tabs.action = #selector(tabChanged(_:))
-            tabs.setEnabled(separate, forSegment: 1)
-            if !separate { tabs.setToolTip("Switch on Apps on the Mac on the phone itself first", forSegment: 1) }
+            tabs.setToolTip("What the phone shows on its own screen", forSegment: 0)
+            tabs.setToolTip("Its apps on a screen of their own here, while the phone stays locked", forSegment: 1)
             tabs.controlSize = .regular
             bar.addArrangedSubview(tabs)
             // In a narrow window the buttons stay and the choice of screen steps aside.
@@ -224,10 +234,21 @@ final class MirrorWindow: NSObject, NSWindowDelegate {
     @objc func recents() { delegate?.input("nav", ["k": "recents"]) }
 
     @objc private func tabChanged(_ sender: NSSegmentedControl) {
+        // The one already shown, pressed again: nothing to switch to.
+        guard sender.selectedSegment != tab else { return }
+        tab = sender.selectedSegment
         // A separate screen made for the Mac, or the phone's own: the same session, switched.
-        delegate?.control("switch", ["display": sender.selectedSegment == 1 ? "new" : "main"])
-        waiting.stringValue = sender.selectedSegment == 1 ? "Starting apps on this Mac…" : "Showing the phone's screen…"
+        delegate?.control("switch", ["display": tab == 1 ? "new" : "main"])
+        waiting.stringValue = tab == 1 ? "Starting apps on this Mac…" : "Showing the phone's screen…"
         waiting.isHidden = false
+        switching = true
+        // However the switch goes, the words don't stay over a picture for good.
+        let asked = tab
+        DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in
+            guard let self, self.tab == asked, self.switching else { return }
+            self.switching = false
+            self.waiting.isHidden = true
+        }
     }
 
     @objc private func soundChanged(_ sender: NSButton) {
@@ -252,6 +273,12 @@ final class MirrorWindow: NSObject, NSWindowDelegate {
         self.format = format
         view.format = format
         if before != nil, format != before { waiting.isHidden = true }
+        // After a switch the source describes its picture again, often the same: the words go
+        // with the first picture that follows.
+        if switching {
+            switching = false
+            output.onNextPicture { [weak self] in self?.waiting.isHidden = true }
+        }
         if before?.upright.width != format.upright.width || before?.upright.height != format.upright.height {
             sizeFor(format, keepArea: before != nil)
         }

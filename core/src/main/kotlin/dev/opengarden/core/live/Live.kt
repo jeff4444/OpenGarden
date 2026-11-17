@@ -315,6 +315,16 @@ interface Live {
     /** Ends a session, either way: the other end hears it. */
     fun stop(session: String)
 
+    /**
+     * Asks [device] to put what [kind] needs there to the person at it, as a page's "Ask on …"
+     * does: its system's own question, or the settings where it is allowed (a Mac's Accessibility,
+     * for a phone to use it). Completes once it was sent; [device]'s offer changes when allowed.
+     */
+    fun askToAllow(device: String, kind: Kind): CompletableFuture<Unit> = CompletableFuture.completedFuture(Unit)
+
+    /** Asks this device's own system for what [kind] needs, for a button here. True if it is allowed now. */
+    fun allowHere(kind: Kind): Boolean = false
+
     val sessions: List<Session>
 
     fun listen(listener: LiveListener): Closeable
@@ -376,6 +386,13 @@ interface LiveHost {
 
     /** Opens [url] here, at [at] seconds where it is a video. */
     fun open(url: String, at: Double?, from: String) {}
+
+    /**
+     * Puts what [kind] needs here to the person at this device: the system's own question, or
+     * its settings at the right place. Asked by a button here or by another device ([Live.askToAllow]).
+     * True if it is allowed now (it may become so later; [offer] says when).
+     */
+    fun allow(kind: Kind): Boolean = false
 
     /** Hands the host the way to say its offer changed, or that a session ended at its end. */
     fun attach(service: LiveService) {}
