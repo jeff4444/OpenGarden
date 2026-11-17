@@ -66,8 +66,9 @@ import dev.opengarden.core.SecureChannel;
  * It listens for clipboard changes and reads and writes the clipboard, which an ordinary app
  * cannot do in the background. It decides nothing and talks to no other device: the app holds the
  * links to the garden, and this serves the app over one local connection (127.0.0.1), which is
- * authenticated and encrypted with core's SecureChannel under a token only the app and this hold.
- * Nothing is ever sent outside that channel. It has no UI and no Android Context.
+ * authenticated and encrypted with core's SecureChannel under a token only the app and this hold
+ * (asked of the app itself, see {@link AppToken}). Nothing is ever sent outside that channel. It
+ * has no UI and no Android Context.
  *
  * On the channel, channel 1 carries one JSON object per frame and channel 2 raw item bytes:
  *
@@ -204,7 +205,7 @@ public final class Main {
     private final File tmp;
     private final File configFile;
     private Config config;
-    private GardenKey key;
+    private AppToken token;
     private ShellClipboard clipboard;
     private Power power;
 
@@ -268,7 +269,7 @@ public final class Main {
         tmp.mkdirs();
         try {
             config = Config.load(configFile);
-            key = new GardenKey(config.token);
+            token = new AppToken(config.pkg, config.authority);
         } catch (Throwable t) {
             // Nothing here can mend it, and restarting every few seconds would only drain the
             // battery: stop for good (exit 0 ends the wrapper loop). The app writes a fresh config
@@ -431,6 +432,7 @@ public final class Main {
         try {
             socket.setTcpNoDelay(true);
             socket.setSoTimeout(3000);
+            GardenKey key = token.key();
             SecureChannel channel = SecureChannel.Companion.open(
                     new BufferedInputStream(socket.getInputStream(), 64 * 1024), socket.getOutputStream(),
                     key, SELF_ID, false);

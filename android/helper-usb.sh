@@ -1,15 +1,15 @@
 #!/bin/sh
 # Starts OpenGarden's helper on a phone through this computer's adb, instead of the app's own
-# setup over Wireless debugging. For developers, for testing: it needs a debug build (run-as) and
-# a phone that adb can see.
+# setup over Wireless debugging. For developers, for testing: it needs a phone that adb can see, and
+# a debug build to mark as set up (run-as).
 #
 #   android/helper-usb.sh [application id] [adb serial]      (default: dev.opengarden.dev)
 #
 # It does what the app's launch script does (WirelessHelper.launchScript; keep the two alike):
-# writes /data/local/tmp/opengarden/config.json with the app's token, package and provider
-# authority, stops any earlier helper, writes the same wrapper loop (run.sh) and starts it. The
-# token is read on the phone and never leaves it. Then it marks the app as set up, so the app
-# connects to the helper, and restarts the app if that mark is new.
+# writes /data/local/tmp/opengarden/config.json with the app's package and provider authority,
+# stops any earlier helper, writes the same wrapper loop (run.sh) and starts it. The helper asks
+# the app for their shared token itself (AppToken), so nothing secret passes here. Then it marks
+# the app as set up, so the app connects to the helper, and restarts the app if that mark is new.
 #
 # The helper started this way stops at the next restart of the phone, and the app can only start
 # it again by itself once it has been paired on the phone. To undo the mark:
@@ -37,17 +37,11 @@ launch_script() {
     cat <<'DEVICE'
 umask 077
 D=/data/local/tmp/opengarden
-TOKEN=$(run-as "$PKG" cat no_backup/helper/token 2>/dev/null)
-case "$TOKEN" in
-    *[!A-Za-z0-9+/=]*) echo NO_TOKEN; exit 1 ;;
-esac
-[ ${#TOKEN} -eq 44 ] || { echo NO_TOKEN; exit 1; }
 mkdir -p $D && chmod 700 $D
 cat > $D/config.json <<OGCFG
-{"token":"$TOKEN","package":"$PKG","authority":"$PKG.clips"}
+{"package":"$PKG","authority":"$PKG.clips"}
 OGCFG
 chmod 600 $D/config.json
-TOKEN=
 # Stop every earlier wrapper and helper, found by exact command line.
 pkill -f '^sh /data/local/tmp/opengarden/run\.sh$' 2>/dev/null
 pkill -f '^opengardend' 2>/dev/null; kill $(cat $D/pid 2>/dev/null) 2>/dev/null
@@ -81,10 +75,6 @@ $LAUNCH" | tr -d '\r' | tail -1) || true
 
 case "$RESULT" in
     STARTED) echo "The helper is running (opengardend)." ;;
-    NO_TOKEN)
-        echo "The app has not made its token yet, or $PKG is not a debug build." >&2
-        echo "Open OpenGarden once on the phone, then run this again." >&2
-        exit 1 ;;
     *)
         echo "The helper did not start ($RESULT). Its log: adb shell cat /data/local/tmp/opengarden/daemon.log" >&2
         exit 1 ;;

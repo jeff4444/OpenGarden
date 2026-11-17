@@ -63,11 +63,17 @@ final class CameraWindowHandoff {
      */
     static Answer call(String pkg, String authority, String method, String arg, Bundle extras,
                        java.util.function.IntConsumer uid) throws Exception {
+        return call(pkg, authority, method, arg, extras, uid, "opengarden-camera-window");
+    }
+
+    /** As above, with [tag] naming who asks in Android's own records. */
+    static Answer call(String pkg, String authority, String method, String arg, Bundle extras,
+                       java.util.function.IntConsumer uid, String tag) throws Exception {
         Object am = Class.forName("android.app.ActivityManager").getMethod("getService").invoke(null);
         Class<?> iam = Class.forName("android.app.IActivityManager");
         IBinder token = new Binder();
         Object holder = iam.getMethod("getContentProviderExternal", String.class, int.class, IBinder.class, String.class)
-                .invoke(am, authority, 0, token, "opengarden-camera-window");
+                .invoke(am, authority, 0, token, tag);
         if (holder == null) throw new IOException("the app's provider isn't there");
         try {
             ProviderInfo info = (ProviderInfo) holder.getClass().getField("info").get(holder);

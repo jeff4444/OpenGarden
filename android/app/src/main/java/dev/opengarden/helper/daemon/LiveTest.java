@@ -17,7 +17,6 @@
 */
 package dev.opengarden.helper.daemon;
 
-import android.util.Base64;
 
 import org.json.JSONObject;
 
@@ -87,8 +86,9 @@ final class LiveTest {
         GardenKey key;
         if (args[0].equals("live-daemon")) {
             // The running helper itself: only while the app isn't connected to it.
+            // Its token, asked of the app as the helper asks it (this runs as the shell too).
             JSONObject config = new JSONObject(new String(Io.readAll(new File(DIR, "config.json")), StandardCharsets.UTF_8));
-            key = new GardenKey(Base64.decode(config.getString("token"), Base64.DEFAULT));
+            key = new AppToken(config.getString("package"), config.getString("authority")).key();
             socket = new Socket(InetAddress.getByName("127.0.0.1"), Main.PORT);
         } else {
             // A hub of its own in this process, behind the same kind of channel, so the app's

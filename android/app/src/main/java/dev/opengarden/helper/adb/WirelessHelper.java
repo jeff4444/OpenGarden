@@ -22,6 +22,7 @@ import android.content.Context;
 import android.net.nsd.NsdManager;
 import android.net.nsd.NsdServiceInfo;
 import android.os.Build;
+import android.provider.Settings;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -167,6 +168,8 @@ public final class WirelessHelper {
                                                      @NonNull Log log) throws Exception {
         initCrypto();
         ClipAdbManager mgr = ClipAdbManager.getInstance(context);
+        // With Wireless debugging off, any service answering by its name is another app posing as it.
+        if (wirelessDebuggingOff(context)) throw new NotFoundException();
         if (connectPort <= 0) {
             log.line("looking for adbd over mDNS …");
             connectPort = discoverPort(context, CONNECT_SERVICE, 8000, log);
@@ -177,6 +180,8 @@ public final class WirelessHelper {
         mgr.connect(host, connectPort);
         log.line("connected");
         try {
+            // A new token for the helper that starts now: whatever held the last one can't use it.
+            HelperStore.renew(context);
             // "exec:" is a raw pipe (no PTY). The launcher stays alive until the helper is a running,
             // detached session, then exits, so the helper survives this stream closing.
             String out = runLauncher(mgr.openStream("exec:" + launchScript(context)), 15000);
@@ -227,8 +232,27 @@ public final class WirelessHelper {
     }
 
     /**
-     * Bootstrap run as adb-shell (uid 2000): write the helper's config (the token it shares with
-     * this app, and which app that is), then start the self-restarting helper.
+     * Whether Wireless debugging is switched off. Its service is found by name on the local
+     * network, where any app can answer by that name, so with it off whatever answers isn't it.
+     * (A phone that doesn't say is taken at its word that it may be on.)
+     */
+    static boolean wirelessDebuggingOff(@NonNull Context context) {
+        try {
+            // Settings.Global.ADB_WIFI_ENABLED: not in the public API, but readable.
+            return "0".equals(Settings.Global.getString(context.getContentResolver(), "adb_wifi_enabled"));
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /**
+     * Bootstrap run as adb-shell (uid 2000): write the helper's config (which app it serves, and
+     * that app's provider), then start the self-restarting helper.
+     *
+     * Nothing secret is in it. It is sent to whatever answered as the phone's debugging service,
+     * which can't be told apart from an app posing as it (the service's certificate is made
+     * afresh each time it starts, so there is nothing to remember it by). The helper asks the
+     * app for the token they share, through the app's own provider, as the shell user (AppToken).
      *
      * android/helper-usb.sh starts the helper the same way from a computer; keep the two alike.
      */
@@ -236,12 +260,11 @@ public final class WirelessHelper {
         String pkg = context.getPackageName();
         if (!pkg.matches("[A-Za-z0-9._]+")) throw new IllegalStateException("unexpected package name");
         String config = new JSONObject()
-                .put("token", HelperStore.tokenBase64(context))
                 .put("package", pkg)
                 .put("authority", pkg + ".clips")
                 .toString();
         StringBuilder s = new StringBuilder();
-        // Nothing the helper keeps is for anyone but the shell user: the folder, the token, the log.
+        // Nothing the helper keeps is for anyone but the shell user: the folder, the config, the log.
         s.append("umask 077; D=").append(STATE_DIR).append("; mkdir -p $D && chmod 700 $D; ");
         // Written through a quoted heredoc, so nothing in it is interpreted by the shell. It must
         // also be plain ASCII (see asciiJson).
@@ -304,8 +327,7 @@ public final class WirelessHelper {
 
     /**
      * What went wrong, for the log and for the person: the kind of error and the start of its
-     * message. The launch command carries the token, so it is taken out of anything that might
-     * quote the command back.
+     * message, with the helper's token taken out should anything ever quote it.
      */
     @NonNull
     public static String describe(@NonNull Context context, @Nullable Throwable t) {

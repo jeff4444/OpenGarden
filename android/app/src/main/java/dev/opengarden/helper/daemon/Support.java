@@ -19,7 +19,6 @@
 package dev.opengarden.helper.daemon;
 
 import android.os.IBinder;
-import android.util.Base64;
 
 import org.json.JSONObject;
 
@@ -82,18 +81,18 @@ final class Log {
 
 /** What the app's launch script left in config.json: who the app is, and the secret both hold. */
 final class Config {
-    /** 32 random bytes made by the app. Whoever holds them may use this helper. */
-    byte[] token;
     /** The app's package (it differs between debug and release builds). */
     String pkg;
-    /** The authority of the app's provider for received files. */
+    /**
+     * The authority of the app's provider for received files. The helper also asks it for the
+     * token the app and this helper share ({@link AppToken}): the token is never in this file, or
+     * in the command that started the helper.
+     */
     String authority;
 
     static Config load(File f) throws Exception {
         JSONObject o = new JSONObject(new String(Io.readAll(f), StandardCharsets.UTF_8));
         Config c = new Config();
-        c.token = Base64.decode(o.getString("token"), Base64.DEFAULT);
-        if (c.token.length != 32) throw new IllegalArgumentException("the token must be 32 bytes");
         c.pkg = o.getString("package");
         c.authority = o.getString("authority");
         if (c.pkg.isEmpty() || c.authority.isEmpty()) throw new IllegalArgumentException("package or authority missing");
