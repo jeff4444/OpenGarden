@@ -72,8 +72,8 @@ private val debug = System.getProperty("opengarden.debug") == "true"
  */
 fun desktopApp(host: Host, args: Array<String>) {
     val desktop = host.desktop
-    // Opened at login, it starts with no window, as just its mark.
-    val shownState = mutableStateOf("--hidden" !in args)
+    // Opened at login, it starts with no window, as just its mark; so too when started to send files (Windows' Send to).
+    val shownState = mutableStateOf("--hidden" !in args && "--send-to" !in args)
     // Each time the window is asked for again, so it comes to the front even when already open.
     val askedFor = mutableStateOf(0)
     // Opened again while it runs: the copy already running shows its window, and this one stops.
@@ -135,6 +135,13 @@ fun desktopApp(host: Host, args: Array<String>) {
             dev.opengarden.core.pages.DeviceServices(member, host.sources(native, platform), java.io.File(platform.folder, "pages"))
                 .also { member.add(it) }
                 .also { host.serving(it) }
+        }
+        // The system's share menus (the Mac's Share menu, Windows' Send to): the garden's devices
+        // that take files, each with its picture, and sending to one in a single step.
+        remember {
+            DesktopShare(member, services.pages, platform.folder) { of, dark ->
+                drawPicture(of, dark) { DesktopLook(dark = dark, ownPicture = ownPicture, ownModel = platform.model, shared = shared, desktop = desktop) { it() } }
+            }.also { host.shareMenu(it) }
         }
         // Live sessions: a phone's screen and what it plays, here; this computer's screen on a
         // phone. Made even where the platform has no part in them yet (host.live is null), so this
@@ -379,7 +386,7 @@ fun desktopApp(host: Host, args: Array<String>) {
                       dev.opengarden.ui.LocalSharing provides services.sharing,
                       dev.opengarden.ui.LocalLive provides live,
                       dev.opengarden.ui.LocalWebcam provides webcam,
-                      dev.opengarden.ui.LocalPageHost provides remember { DesktopPageHost(desktop) },
+                      dev.opengarden.ui.LocalPageHost provides remember { DesktopPageHost(desktop, host.dragOut()?.let { it to DragFetch(services.pages) }) },
                   ) {
                     when (state.inGarden) {
                         null -> Box(Modifier.fillMaxSize().background(LocalLook.current.colors.ground))

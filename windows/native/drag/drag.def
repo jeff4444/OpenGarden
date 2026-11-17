@@ -1,0 +1,5 @@
+LIBRARY opengarden-drag
+EXPORTS
+    og_drag_set_fetcher
+    og_drag_begin
+    og_drag_done

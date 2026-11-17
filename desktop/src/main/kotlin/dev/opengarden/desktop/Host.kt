@@ -107,6 +107,19 @@ interface Host {
      */
     fun showHere(): ((phone: String) -> Unit)? = null
 
+    /**
+     * The system's share menus: the Mac's Share menu (OpenGarden's Share extension) or Windows'
+     * Send to, offering [share]'s devices so a file goes to one in a single step. Nothing where
+     * the computer has none.
+     */
+    fun shareMenu(share: DesktopShare) {}
+
+    /**
+     * Dragging files and photos out of a device's page onto this computer (Finder, Explorer, the
+     * desktop): the system's own drag of files that aren't here yet. Null where it can't be done.
+     */
+    fun dragOut(): DragOutPlatform? = null
+
     /** What the garden's devices are called, for the words in live sessions' own windows. */
     fun nameDevices(names: (String) -> String?) {}
 

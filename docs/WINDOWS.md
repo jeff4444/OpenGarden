@@ -61,6 +61,17 @@ of Windows' own cloud clipboard (it would hand it on a second time), and a sensi
 clipboard history too. Received files are kept in `%LOCALAPPDATA%\OpenGarden\inbox`, the last
 five sets.
 
+**Send to and dragging out.** Each device in the garden that takes files is an entry in
+Explorer's Send to (on Windows 11 under "Show more options"), with its picture: the installed app
+keeps shortcuts in `%APPDATA%\Microsoft\Windows\SendTo` (it lists the ones it made in
+`%LOCALAPPDATA%\OpenGarden\send-to.txt` and touches no other). Explorer's newer Share sheet would
+need OpenGarden to be a packaged (MSIX) app with a signed package identity; that is the step to
+take if Send to isn't enough. Files and photos dragged out of a device's page into Explorer are
+virtual files from `opengarden-drag.dll` (windows/native/drag), which the app loads into itself:
+Explorer copies them after the drop with its own progress, while the app fetches each into
+`%LOCALAPPDATA%\OpenGarden\drag` first. Uninstalling leaves the Send to entries behind (they then
+point at nothing): delete them from that folder.
+
 **Hand-off.** The AirPods must be paired with the PC in Windows' Bluetooth settings.
 
 - *Seeing them*: the AirPods' own Bluetooth LE broadcasts say whether they are worn and what their

@@ -46,41 +46,35 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.content.IntentCompat
 import dev.opengarden.app.GardenSurface
-import dev.opengarden.core.DeviceKind
-import dev.opengarden.core.Member
-import dev.opengarden.core.pages.Destination
 import dev.opengarden.core.pages.Transfer
 import dev.opengarden.ui.Card
+import dev.opengarden.ui.DeviceLine
 import dev.opengarden.ui.DeviceRow
 import dev.opengarden.ui.Hairline
 import dev.opengarden.ui.Icons
-import dev.opengarden.ui.Lines
 import dev.opengarden.ui.LocalLook
 import dev.opengarden.ui.RoundButton
 import dev.opengarden.ui.Say
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
+import dev.opengarden.ui.ShareTargets
 import me.kavishdevar.librepods.LibrePodsApplication
 import java.io.File
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * OpenGarden in Android's share sheet: any app can send files to a device in the garden. It lists
- * the garden's phones and computers; choosing one copies what was shared into the app's own
- * folder (the sharing app's permission to read it ends when this screen closes) and hands it to
- * the transfer engine, which sends it now or when that device is back.
+ * OpenGarden in Android's share sheet: any app can send files to a device in the garden.
+ *
+ * Each device that takes files is its own target at the top of the sheet (see [ShareShortcuts]):
+ * choosing one sends straight to it, with no screen of OpenGarden's. Choosing OpenGarden itself
+ * lists those devices (the ones here first, an away one saying it gets it when it's back). Either
+ * way [ShareService] does the sending in the background, with a notification, and this closes.
  */
 class ShareActivity : ComponentActivity() {
 
@@ -89,8 +83,25 @@ class ShareActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        // From the home screen's long press: the system's file chooser, then straight to that device.
+        if (intent.action == PICK) {
+            val device = intent.getStringExtra(DEVICE)
+            if (device == null || savedInstanceState != null) {
+                if (device == null) finish()
+                return
+            }
+            choose.launch(arrayOf("*/*"))
+            return
+        }
         val shared = shared(intent)
         if (shared.isEmpty()) {
+            finish()
+            return
+        }
+        // A device's own target: straight to it.
+        ShareShortcuts.device(intent.getStringExtra(Intent.EXTRA_SHORTCUT_ID))?.let { device ->
+            send(shared, device)
+            getSystemService(android.content.pm.ShortcutManager::class.java)?.reportShortcutUsed(ShareShortcuts.ID + device)
             finish()
             return
         }
@@ -99,6 +110,27 @@ class ShareActivity : ComponentActivity() {
                 SendTo(shared, onClose = ::finish)
             }
         }
+    }
+
+    private val choose = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        val device = intent.getStringExtra(DEVICE)
+        if (uris.isNotEmpty() && device != null) send(uris.map { Shared.Stream(it) }, device)
+        finish()
+    }
+
+    private fun send(shared: List<Shared>, device: String) {
+        try {
+            ShareService.start(this, shared, device)
+        } catch (e: Exception) {
+            Log.i(PhoneSources.TAG, "share sheet: couldn't start sending: ${e.javaClass.simpleName}")
+            Toast.makeText(this, "OpenGarden couldn’t start sending. Open it, then share again.", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    companion object {
+        /** Choose files for [DEVICE]: what a device's shortcut on the home screen does. */
+        const val PICK = "dev.opengarden.share.PICK"
+        const val DEVICE = "dev.opengarden.share.DEVICE"
     }
 
     /** What was shared: files, or failing those, a piece of text. */
@@ -117,9 +149,7 @@ class ShareActivity : ComponentActivity() {
     private fun SendTo(shared: List<Shared>, onClose: () -> Unit) {
         val look = LocalLook.current
         val state by garden.state.collectAsState()
-        val scope = rememberCoroutineScope()
-        var working by remember { mutableStateOf<String?>(null) }
-        val devices = Lines.members(state).filter { it.id != state.selfId }
+        val devices = remember(state) { ShareTargets.of(state, garden.services.pages) }
         val what = if (shared.size == 1) shared.single().describe(contentResolver) else "${shared.size} files"
 
         Column(Modifier.fillMaxSize().background(look.colors.ground).windowInsetsPadding(WindowInsets.safeDrawing)) {
@@ -134,41 +164,22 @@ class ShareActivity : ComponentActivity() {
             ) {
                 Say(what, look.type.name)
                 when {
-                    working != null -> Say(working!!, look.type.body, color = look.colors.quiet)
                     state.inGarden != true -> Say("This phone isn’t in a garden yet. Open OpenGarden to start one or join yours.", look.type.body, color = look.colors.quiet)
-                    devices.isEmpty() -> Say("There’s no other device in your garden yet. Add one in OpenGarden, then send this again.", look.type.body, color = look.colors.quiet)
+                    devices.isEmpty() -> Say("No device in your garden takes files yet. Add a phone or a computer in OpenGarden, then send this again.", look.type.body, color = look.colors.quiet)
                     else -> Card {
-                        devices.forEachIndexed { index, record ->
+                        devices.forEachIndexed { index, target ->
                             if (index > 0) Hairline(84.dp)
-                            DeviceRow(Lines.member(record, state)) {
-                                working = "Getting ${if (shared.size == 1) "it" else "them"} ready for ${record.name}…"
-                                scope.launch {
-                                    val words = send(shared, record.id, record.name, record.kind, state)
-                                    Toast.makeText(this@ShareActivity, words, Toast.LENGTH_LONG).show()
-                                    onClose()
-                                }
+                            val line = if (target.here) DeviceLine(target.id, target.picture, target.name, live = target.line)
+                            else DeviceLine(target.id, target.picture, target.name, detail = "${target.line} · gets it when it’s back")
+                            DeviceRow(line) {
+                                send(shared, target.id)
+                                onClose()
                             }
                         }
                     }
                 }
             }
         }
-    }
-
-    /** Copies what was shared and queues it for the device. Returns what to tell the person. */
-    private suspend fun send(shared: List<Shared>, device: String, name: String, kind: DeviceKind, state: Member.State): String {
-        val files = withContext(Dispatchers.IO) { garden.shareCopies.copy(shared, contentResolver) }
-        if (files.isEmpty()) return "Couldn’t read what was shared."
-        withContext(Dispatchers.IO) {
-            val transfers = garden.services.pages.transfers
-            // On a phone, photos and videos go to its gallery and the rest to Download; a computer keeps all in Downloads.
-            val (media, others) = files.partition { kind == DeviceKind.PHONE && Receiving.mimeOf(it.name)?.let { m -> m.startsWith("image/") || m.startsWith("video/") } == true }
-            if (media.isNotEmpty()) garden.shareCopies.sent(transfers.send(device, media, Destination.GALLERY), media)
-            if (others.isNotEmpty()) garden.shareCopies.sent(transfers.send(device, others, Destination.DOWNLOADS), others)
-        }
-        Log.i(PhoneSources.TAG, "share sheet: ${files.size} file(s) queued")
-        val them = if (files.size == 1) "it" else "these"
-        return if (device in state.linked) "Sending to $name." else "$name is away; it gets $them when it’s back."
     }
 }
 

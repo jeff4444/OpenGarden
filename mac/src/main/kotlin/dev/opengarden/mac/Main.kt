@@ -86,6 +86,28 @@ object MacHost : Host {
      */
     override fun serving(services: DeviceServices) {
         pages?.changes = services.changes
+        // Tests only (-Dopengarden.debug=true -Dopengarden.dragTest=DEVICE ID): once linked, the first
+        // file in that device's first folder is "dropped" in the app's folder, dragged/.
+        val device = System.getProperty("opengarden.dragTest")
+        if (System.getProperty("opengarden.debug") == "true" && device != null) kotlin.concurrent.thread(name = "drag-test", isDaemon = true) {
+            runCatching { dragTest(services.pages, device) }.onFailure { System.err.println("drag test: ${it.javaClass.simpleName}: ${it.message}") }
+        }
+    }
+
+    private fun dragTest(pages: dev.opengarden.core.pages.DevicePages, device: String) {
+        val folder = File(platform?.folder ?: return, "dragged").apply { mkdirs() }
+        var entry: dev.opengarden.core.pages.FileEntry? = null
+        repeat(60) {
+            if (entry != null) return@repeat
+            Thread.sleep(1_000)
+            val root = runCatching { pages.roots(device).get(20, java.util.concurrent.TimeUnit.SECONDS).firstOrNull() }.getOrNull() ?: return@repeat
+            entry = runCatching { pages.list(device, root.path).get(20, java.util.concurrent.TimeUnit.SECONDS).items.firstOrNull { !it.folder } }.getOrNull()
+        }
+        val file = entry ?: return System.err.println("drag test: nothing to drag")
+        val fetcher = dev.opengarden.desktop.DragFetch(pages)
+        val item = dev.opengarden.ui.DragItem(device, dev.opengarden.core.pages.Remote.FileAt(file.path), file.name, file.size)
+        System.err.println("drag test: dropping ${file.name} (${file.size} bytes)")
+        MacDragOut.test(listOf(file.name), folder) { _, into, done -> fetcher.fetch(item, into, done) }
     }
 
     /** This Mac's part in live sessions, once made: the screens use it for "Show this Mac on a phone". */
@@ -124,6 +146,24 @@ object MacHost : Host {
             runCatching { log.appendText("${java.time.LocalTime.now().withNano(0)} $what\n") }
         })
     }
+
+    @Volatile private var shareMenu: MacShareMenu? = null
+
+    /**
+     * OpenGarden in the Share menu: the Share extension asks the app over this Mac's loopback.
+     * macOS lists a new extension only once it is switched on, so the app switches its own on
+     * the first time it runs with one, and never again, so turning it off in System Settings stays.
+     */
+    override fun shareMenu(share: dev.opengarden.desktop.DesktopShare) {
+        val folder = platform?.folder
+        shareMenu = MacShareMenu(share, debugFolder = folder?.takeIf { System.getProperty("opengarden.debug") == "true" })
+        val app = MacAtLogin.app ?: return
+        folder ?: return
+        kotlin.concurrent.thread(name = "share-extension", isDaemon = true) { MacShareMenu.register(app, folder) }
+    }
+
+    /** Files and photos dragged out of a page into Finder: file promises, through the app's own library. */
+    override fun dragOut(): dev.opengarden.desktop.DragOutPlatform? = MacDragOut.takeIf { it.ready }
 
     override fun windowShown(shown: Boolean) = AppKit.dockIcon(shown)
 

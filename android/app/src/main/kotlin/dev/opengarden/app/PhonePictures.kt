@@ -75,7 +75,7 @@ object PhonePictures : DevicePictures {
         "img_pixel_buds_pro_2_dark_haze" to R.drawable.img_pixel_buds_pro_2_dark_haze,
     )
 
-    private val fronts = mapOf(
+    internal val fronts = mapOf(
         "img_phone_pixel_6" to R.drawable.img_phone_pixel_6,
         "img_phone_pixel_6_pro" to R.drawable.img_phone_pixel_6_pro,
         "img_phone_pixel_6a" to R.drawable.img_phone_pixel_6a,

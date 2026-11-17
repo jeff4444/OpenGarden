@@ -48,4 +48,11 @@ cl /nologo /std:c++20 /EHsc /O2 /MT /W3 /permissive- /utf-8 /DUNICODE /D_UNICODE
     windowsapp.lib ole32.lib advapi32.lib mfplat.lib mfuuid.lib d2d1.lib dwrite.lib windowscodecs.lib
 if errorlevel 1 exit /b 1
 del /q "%OUT%\camera\*.obj" "%OUT%\opengarden-camera.exp" "%OUT%\opengarden-camera.lib" 2>nul
+rem Dragging files that are on another device out of the app's window into Explorer (virtual
+rem files): a DLL the app loads into itself (WindowsDragOut), since a drag starts on the window's thread.
+cl /nologo /std:c++20 /EHsc /O2 /MT /W3 /permissive- /utf-8 /DUNICODE /D_UNICODE /DNOMINMAX /LD ^
+    /Fo"%OUT%\\" drag\drag.cpp /Fe"%OUT%\opengarden-drag.dll" ^
+    /link /DEF:drag\drag.def ole32.lib shell32.lib shlwapi.lib user32.lib uuid.lib
+if errorlevel 1 exit /b 1
+del /q "%OUT%\drag.obj" "%OUT%\opengarden-drag.exp" "%OUT%\opengarden-drag.lib" 2>nul
 exit /b 0

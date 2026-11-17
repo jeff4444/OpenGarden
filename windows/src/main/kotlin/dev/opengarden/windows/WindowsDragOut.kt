@@ -1,0 +1,90 @@
+/*
+    OpenGarden: one garden for your Android phones, Macs and earbuds.
+    Copyright (C) 2026 OpenGarden contributors
+
+    This program is free software: you can redistribute it and/or modify
+    it under the terms of the GNU General Public License as published by
+    the Free Software Foundation, either version 3 of the License, or
+    any later version.
+
+    This program is distributed in the hope that it will be useful,
+    but WITHOUT ANY WARRANTY; without even the implied warranty of
+    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+    GNU General Public License for more details.
+
+    You should have received a copy of the GNU General Public License
+    along with this program.  If not, see <https://www.gnu.org/licenses/>.
+*/
+
+package dev.opengarden.windows
+
+import com.sun.jna.Callback
+import com.sun.jna.Library
+import com.sun.jna.Native
+import com.sun.jna.WString
+import dev.opengarden.desktop.DragOutPlatform
+import java.io.File
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
+
+/**
+ * Dragging files and photos that are on another device out of OpenGarden's window into Explorer:
+ * virtual files, through the app's own library (windows/native/drag), loaded into this process
+ * since a drag must start on the thread that owns the window. Explorer asks for each file's bytes
+ * after the drop, on a thread of its own with its own progress; the file is fetched into the app's
+ * folder first (drag/, emptied as the app starts) and handed over from there.
+ */
+internal object WindowsDragOut : DragOutPlatform {
+
+    @Suppress("FunctionName")
+    private interface Drag : Library {
+        fun og_drag_set_fetcher(fetch: Fetch)
+        fun og_drag_begin(token: Int, count: Int, names: Array<WString>, sizes: LongArray): Int
+        fun og_drag_done(token: Int, index: Int, ok: Int, path: WString?)
+    }
+
+    private fun interface Fetch : Callback {
+        fun invoke(token: Int, index: Int)
+    }
+
+    /** The library: beside the native layer, in the installed app or the build. */
+    private val library: Drag? = runCatching {
+        val folder = System.getProperty("opengarden.native")?.let(::File)?.parentFile
+            ?: System.getProperty("compose.application.resources.dir")?.let(::File)
+            ?: return@runCatching null
+        val file = File(folder, "opengarden-drag.dll").takeIf { it.isFile } ?: return@runCatching null
+        Native.load(file.absolutePath, Drag::class.java)
+    }.getOrNull()
+
+    /** Where fetched files wait until Explorer has taken them. */
+    private val folder = File(gardenFolder(), "drag").apply {
+        // What earlier drags left: Explorer has long taken it.
+        runCatching { deleteRecursively() }
+    }
+
+    private val drags = ConcurrentHashMap<Int, (Int, File, (File?) -> Unit) -> Unit>()
+    private val tokens = AtomicInteger(1)
+
+    /** Kept, so the library's pointer to it stays good. */
+    private val fetch = Fetch { token, index -> fetched(token, index) }
+
+    val ready: Boolean = runCatching { library!!.og_drag_set_fetcher(fetch); true }.getOrDefault(false)
+
+    override fun start(names: List<String>, sizes: List<Long>, fetch: (index: Int, folder: File, done: (File?) -> Unit) -> Unit): Boolean {
+        val library = library ?: return false
+        if (!ready || names.isEmpty()) return false
+        val token = tokens.getAndIncrement()
+        drags[token] = fetch
+        return library.og_drag_begin(token, names.size, names.map(::WString).toTypedArray(), sizes.map { it.coerceAtLeast(0) }.toLongArray()) == 1
+    }
+
+    /** Called by the library, on one of COM's threads, when Explorer wants a dropped file's bytes. */
+    private fun fetched(token: Int, index: Int) {
+        val library = library ?: return
+        val fetch = drags[token] ?: return library.og_drag_done(token, index, 0, null)
+        val into = File(folder, "$token-$index").apply { mkdirs() }
+        runCatching {
+            fetch(index, into) { file -> library.og_drag_done(token, index, if (file != null) 1 else 0, file?.let { WString(it.absolutePath) }) }
+        }.onFailure { library.og_drag_done(token, index, 0, null) }
+    }
+}

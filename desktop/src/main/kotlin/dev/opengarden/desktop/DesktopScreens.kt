@@ -48,6 +48,8 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.ui.draganddrop.DragAndDropEvent
 import androidx.compose.ui.draganddrop.DragAndDropTarget
 import androidx.compose.ui.draganddrop.DragData
@@ -72,6 +74,7 @@ import dev.opengarden.ui.Banner
 import dev.opengarden.ui.DevicePagePane
 import dev.opengarden.ui.LocalDevicePages
 import dev.opengarden.ui.LocalPageHost
+import dev.opengarden.ui.DragItem
 import dev.opengarden.ui.PageHost
 import dev.opengarden.ui.PageWords
 import dev.opengarden.ui.Section
@@ -570,7 +573,11 @@ private fun RailDevice(id: String, picture: PictureOf, says: String, chosen: Boo
  * app that opens them and shown in Finder or Explorer, a file chooser for Send files, and drops
  * from Finder or Explorer.
  */
-class DesktopPageHost(private val desktop: Desktop) : PageHost {
+class DesktopPageHost(
+    private val desktop: Desktop,
+    /** Dragging out of the window: the system's part, and the copying. Null where it can't be done. */
+    private val dragOut: Pair<DragOutPlatform, DragFetch>? = null,
+) : PageHost {
     override val here: String get() = desktop.self
 
     override fun image(bytes: ByteArray): ImageBitmap? = runCatching { org.jetbrains.skia.Image.makeFromEncoded(bytes).toComposeImageBitmap() }.getOrNull()
@@ -597,6 +604,29 @@ class DesktopPageHost(private val desktop: Desktop) : PageHost {
         chooser.isVisible = true
         val files = chooser.files.orEmpty().toList()
         if (files.isNotEmpty()) then(files)
+    }
+
+    /**
+     * Once the pointer has moved a little with the button held, the system's own drag takes over:
+     * the window no longer hears that pointer until it is let go, which is how the system wants it.
+     */
+    @Composable
+    override fun dragSource(items: () -> List<DragItem>): Modifier {
+        val (platform, fetcher) = dragOut ?: return Modifier
+        val current by rememberUpdatedState(items)
+        return Modifier.pointerInput(Unit) {
+            detectDragGestures(
+                onDragStart = {
+                    val dragged = runCatching { current() }.getOrDefault(emptyList())
+                    if (dragged.isNotEmpty()) {
+                        platform.start(dragged.map { it.name }, dragged.map { it.size }) { index, folder, done ->
+                            fetcher.fetch(dragged[index], folder, done)
+                        }
+                    }
+                },
+                onDrag = { change, _ -> change.consume() },
+            )
+        }
     }
 
     @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)

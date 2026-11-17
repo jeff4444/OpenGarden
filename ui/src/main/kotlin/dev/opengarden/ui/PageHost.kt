@@ -62,6 +62,16 @@ interface PageHost {
     fun dropTarget(hover: (Int?) -> Unit, drop: (List<File>) -> Unit): Modifier = Modifier
 
     /**
+     * Lets what [items] gives be dragged out of the window onto this computer (its desktop, a
+     * Finder or Explorer window): dropped there, each is copied from its device straight into that
+     * folder, through the transfers, so the copy shows how it goes. [items] is asked as a drag
+     * starts (the chosen ones, when one of them is dragged). Where nothing can be dragged out (a
+     * phone), the area is left as it is.
+     */
+    @Composable
+    fun dragSource(items: () -> List<DragItem>): Modifier = Modifier
+
+    /**
      * Before this device's Camera switch goes on: whatever the system needs first. A phone without
      * its helper asks for the camera permission (Android's own question); [then] hears whether
      * the camera can be shared now. Elsewhere nothing is needed.
@@ -77,4 +87,7 @@ interface PageHost {
 }
 
 /** Where a page reaches its [PageHost]. Null where the app gives none: pictures then stay as placeholders. */
+/** Something on another device that can be dragged out of its page: where it is, what it is called and how big. */
+data class DragItem(val device: String, val what: dev.opengarden.core.pages.Remote, val name: String, val size: Long)
+
 val LocalPageHost = staticCompositionLocalOf<PageHost?> { null }

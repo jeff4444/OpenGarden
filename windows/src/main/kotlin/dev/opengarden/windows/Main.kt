@@ -56,6 +56,7 @@ import kotlin.concurrent.thread
 fun main(args: Array<String>) {
     // For trying the device-page sources on the PC (see PagesCheck): no window, no garden.
     args.firstOrNull { it.startsWith("--check-pages") }?.let { kotlin.system.exitProcess(PagesCheck.run(write = it == "--check-pages=write")) }
+    WindowsHost.args = args.toList()
     desktopApp(WindowsHost, args)
 }
 
@@ -157,8 +158,11 @@ object WindowsHost : Host {
         val channel = FileChannel.open(File(folder, "running.lock").toPath(), StandardOpenOption.CREATE, StandardOpenOption.WRITE)
         lock = runCatching { channel.tryLock() }.getOrNull()
         if (lock == null) {
+            // Send to: the files go to the copy that runs, which sends them; otherwise it shows its window.
+            val asked = WindowsSendTo.asked(args)
+            val line = if (asked != null) (listOf("send", asked.first) + asked.second.map { it.absolutePath }).joinToString("\t") else "show"
             runCatching {
-                Socket(InetAddress.getLoopbackAddress(), portFile.readText().trim().toInt()).use { it.getOutputStream().write("show\n".toByteArray()) }
+                Socket(InetAddress.getLoopbackAddress(), portFile.readText().trim().toInt()).use { it.getOutputStream().write("$line\n".toByteArray(Charsets.UTF_8)) }
             }
             return false
         }
@@ -166,10 +170,54 @@ object WindowsHost : Host {
         portFile.writeText(server.localPort.toString())
         thread(name = "show-again", isDaemon = true) {
             while (true) {
-                runCatching { server.accept().use { socket -> if (socket.getInputStream().bufferedReader().readLine() == "show") show() } }
+                runCatching {
+                    server.accept().use { socket ->
+                        val line = socket.getInputStream().bufferedReader(Charsets.UTF_8).readLine() ?: return@use
+                        when {
+                            line == "show" -> show()
+                            line.startsWith("send\t") -> line.split('\t').let { parts -> if (parts.size >= 3) sendHere(parts[1], parts.drop(2).map(::File)) }
+                        }
+                    }
+                }
             }
         }
         return true
+    }
+
+    /** What this copy was started with: Send to's `--send-to <device> <files…>`, among others. */
+    @Volatile var args: List<String> = emptyList()
+
+    @Volatile private var share: dev.opengarden.desktop.DesktopShare? = null
+
+    /** Files from Send to, for a device: sent through the garden's transfers. */
+    private fun sendHere(device: String, files: List<File>) {
+        val share = share ?: return
+        thread(name = "send-to-send", isDaemon = true) { runCatching { share.send(device, files) } }
+    }
+
+    /**
+     * Explorer's Send to: an entry for each device that takes files ([WindowsSendTo]), made only
+     * by the installed app. When Send to started this copy (OpenGarden wasn't running), it sends
+     * those files once the garden knows the device.
+     */
+    /** Files and photos dragged out of a page into Explorer: virtual files, through the app's own library. */
+    override fun dragOut(): dev.opengarden.desktop.DragOutPlatform? = WindowsDragOut.takeIf { it.ready }
+
+    override fun shareMenu(share: dev.opengarden.desktop.DesktopShare) {
+        this.share = share
+        val app = WindowsAtLogin.app
+        if (app != null) WindowsSendTo(share, app, gardenFolder()).start()
+        val (device, files) = WindowsSendTo.asked(args) ?: return
+        thread(name = "send-to-first", isDaemon = true) {
+            // Just started: the device is known once the garden is read (its catalogue is kept from before).
+            repeat(40) {
+                if (share.targets().any { it.id == device }) {
+                    runCatching { share.send(device, files) }
+                    return@thread
+                }
+                Thread.sleep(500)
+            }
+        }
     }
 
     /** OpenGarden's icon drawn at [side] pixels: the mark on the accent, its corners gently rounded. */

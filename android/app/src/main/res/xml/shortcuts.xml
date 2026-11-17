@@ -1,4 +1,10 @@
 <shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Each device in the garden that takes files, as its own target in the share sheet: the
+         shortcuts are published by dev.opengarden.app.pages.ShareShortcuts with this category. -->
+    <share-target android:targetClass="dev.opengarden.app.pages.ShareActivity">
+        <data android:mimeType="*/*" />
+        <category android:name="dev.opengarden.category.SEND_TO_DEVICE" />
+    </share-target>
 <!--    <shortcut-->
 <!--        android:shortcutId="test"-->
 <!--        android:enabled="true"-->

@@ -32,6 +32,8 @@ import dev.opengarden.core.JoinRequest
 import dev.opengarden.core.Member
 import dev.opengarden.app.pages.PhoneSources
 import dev.opengarden.app.pages.ShareCopies
+import dev.opengarden.app.pages.ShareNotices
+import dev.opengarden.app.pages.ShareShortcuts
 import dev.opengarden.app.pages.phoneName
 import dev.opengarden.app.camera.AppCamera
 import dev.opengarden.app.live.PhoneLive
@@ -80,7 +82,10 @@ class GardenHost(private val context: Context) {
             override fun discover(gardenId: String, selfId: String, port: Int, found: (String, List<String>, Int) -> Unit): Member.Discovery =
                 Discovery(context, gardenId, selfId, port, found).also { it.start() }
         },
-    ) { _state.value = it }
+    ) {
+        _state.value = it
+        shareShortcuts?.changed()
+    }
 
     /**
      * The phone's helper: the small program that runs as the shell user and reads and writes the
@@ -151,6 +156,15 @@ class GardenHost(private val context: Context) {
     /** Files handed to OpenGarden by another app's share sheet, kept until they have gone. */
     internal val shareCopies = ShareCopies(context)
 
+    /** The notifications for what the share sheet sends: how far it is, sent, waiting, or why not. */
+    internal val shareNotices = ShareNotices(context) { services.pages.transfers.all }
+
+    /**
+     * Each device that takes files as its own target in Android's share sheet. Set once the
+     * device pages run (what a device takes is in its catalogue); the garden's changes reach it.
+     */
+    @Volatile private var shareShortcuts: ShareShortcuts? = null
+
     /**
      * Live sessions: this phone's part ([PhoneLive]: its helper's screen and sound relayed, a
      * computer's screen shown here) under the garden's ([LiveService], channel 17).
@@ -186,13 +200,20 @@ class GardenHost(private val context: Context) {
                 // The phone stays awake, and its Wi-Fi quick, while a copy runs; never otherwise.
                 pages.locks.holdWhile(transfers.any { it.state == Transfer.State.RUNNING })
                 shareCopies.settled(transfers)
+                shareNotices.changed()
                 // Open on Mac: a file opens there once it has arrived.
                 liveHost.transfersChanged(transfers)
                 // A file fetched into Download is there, but Files and the gallery only see it once it's indexed.
                 transfers.filter { !it.outgoing && it.state == Transfer.State.DONE && it.local != null && indexed.add(it.id) }
                     .forEach { MediaScannerConnection.scanFile(context, arrayOf(it.local!!.path), null, null) }
             }
+
+            // What a device takes is in its catalogue: the share sheet's targets follow.
+            override fun catalogueChanged(device: String, catalogue: dev.opengarden.core.pages.Catalogue?) {
+                shareShortcuts?.changed()
+            }
         })
+        shareShortcuts = ShareShortcuts(context) { dev.opengarden.ui.ShareTargets.of(state.value, services.pages) }.also { it.changed() }
     }
 
     @Synchronized
