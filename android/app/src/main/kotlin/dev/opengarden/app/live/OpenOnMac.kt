@@ -40,8 +40,10 @@ import kotlin.concurrent.thread
  * and the phone pauses. A file goes to the Mac's Downloads, as the share sheet's other target
  * sends it, and opens there once it has arrived.
  *
- * With one Mac here it goes straight there; with several, the one that last showed this phone
- * (else the one linked most recently) is the first choice, and the person picks.
+ * The person always picks where (security #11): any app can share a link to this screen, and a
+ * computer shouldn't open one on an app's word alone. The one that last showed this phone (else
+ * the one linked most recently) is the first choice. A file is only one another app's provider
+ * hands over: never a `file://` path nor one of OpenGarden's own (see [dev.opengarden.app.pages.ShareActivity]).
  */
 class OpenOnMac : ComponentActivity() {
 
@@ -52,7 +54,7 @@ class OpenOnMac : ComponentActivity() {
         super.onCreate(savedInstanceState)
         val live = PhoneLive.of(this)
         val url = link(intent)
-        val files = streams(intent)
+        val files = streams(intent).filter { dev.opengarden.app.pages.Shared.allowed(this, it) }
         if (url == null && files.isEmpty()) {
             Toast.makeText(this, "There’s no link or file in what was shared.", Toast.LENGTH_LONG).show()
             finish()
@@ -60,11 +62,6 @@ class OpenOnMac : ComponentActivity() {
         }
         // The app that shared it: its player, if it is playing, is where a video is up to.
         val from = referrer?.takeIf { it.scheme == "android-app" }?.host
-        val here = live.computers()
-        if (here.size == 1) {
-            go(live, here.single(), url, files, from)
-            return
-        }
         setContent {
             GardenSurface {
                 Chooser(
