@@ -45,16 +45,18 @@ winrt::com_ptr<IMFMediaType> nv12(int width, int height) {
 
 /** Copies an NV12 picture into another of a different size, nearest pixel (only if a picture ever comes at the wrong size). */
 void scale(uint8_t const* from, int fw, int fh, uint8_t* to, LONG pitch, int tw, int th) {
-    for (int y = 0; y < th; y++) {
-        uint8_t const* row = from + static_cast<size_t>(y * fh / th) * fw;
-        for (int x = 0; x < tw; x++) to[static_cast<size_t>(y) * pitch + x] = row[x * fw / tw];
+    // In size_t throughout: a row or column number times a size never overflows.
+    size_t const w = static_cast<size_t>(fw), h = static_cast<size_t>(fh), twide = static_cast<size_t>(tw), thigh = static_cast<size_t>(th);
+    for (size_t y = 0; y < thigh; y++) {
+        uint8_t const* row = from + (y * h / thigh) * w;
+        for (size_t x = 0; x < twide; x++) to[y * pitch + x] = row[x * w / twide];
     }
-    uint8_t const* fromUv = from + static_cast<size_t>(fw) * fh;
-    uint8_t* toUv = to + static_cast<size_t>(pitch) * th;
-    for (int y = 0; y < th / 2; y++) {
-        uint8_t const* row = fromUv + static_cast<size_t>(y * (fh / 2) / (th / 2)) * fw;
-        for (int x = 0; x < tw / 2; x++) {
-            int sx = x * (fw / 2) / (tw / 2);
+    uint8_t const* fromUv = from + w * h;
+    uint8_t* toUv = to + static_cast<size_t>(pitch) * thigh;
+    for (size_t y = 0; y < thigh / 2; y++) {
+        uint8_t const* row = fromUv + (y * (h / 2) / (thigh / 2)) * w;
+        for (size_t x = 0; x < twide / 2; x++) {
+            size_t sx = x * (w / 2) / (twide / 2);
             toUv[static_cast<size_t>(y) * pitch + 2 * x] = row[2 * sx];
             toUv[static_cast<size_t>(y) * pitch + 2 * x + 1] = row[2 * sx + 1];
         }
@@ -427,12 +429,12 @@ bool Stream::deliver(std::vector<uint8_t> const* still, Shared* shared, int64_t 
         place(still->data(), w, h, scan, pitch, w, h);
     } else {
         // The slot it is in, copied, and copied again if Media began writing over it meanwhile.
-        int slot = static_cast<int>(written % 2);
+        int slot = slotOf(written);
         for (int tries = 0; tries < 3; tries++) {
             LONG64 before = InterlockedCompareExchange64(&shared->slotWriting[slot], 0, 0);
             int fw = InterlockedCompareExchange(&shared->frameWidth, 0, 0);
             int fh = InterlockedCompareExchange(&shared->frameHeight, 0, 0);
-            if ((before & 1) || fw <= 0 || fh <= 0 || static_cast<size_t>(fw) * fh * 3 / 2 > MAX_FRAME) continue;
+            if ((before & 1) || !fits(fw, fh)) continue;
             place(shared->slots[slot], fw, fh, scan, pitch, w, h);
             if (InterlockedCompareExchange64(&shared->slotWriting[slot], 0, 0) == before) break;
         }

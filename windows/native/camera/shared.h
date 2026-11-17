@@ -51,6 +51,20 @@ inline constexpr int MAX_WIDTH = 1920;
 inline constexpr int MAX_HEIGHT = 1080;
 inline constexpr size_t MAX_FRAME = static_cast<size_t>(MAX_WIDTH) * MAX_HEIGHT * 3 / 2;
 
+/**
+ * Whether a picture of [width] by [height] (NV12, rows tightly packed) is one the slots hold and the
+ * camera can copy and scale without reading past it: both even, 2 to 4096 pixels, and fitting a
+ * slot. Media writes only such pictures, and the camera reads only such: the section is written by
+ * a program that isn't the camera, and a size made up there must not make either step off its end.
+ */
+inline bool fits(long width, long height) {
+    return width >= 2 && height >= 2 && width <= 4096 && height <= 4096 && width % 2 == 0 && height % 2 == 0 &&
+           static_cast<size_t>(width) * static_cast<size_t>(height) * 3 / 2 <= MAX_FRAME;
+}
+
+/** The slot picture number [written] is in: 0 or 1, whatever number is there. */
+inline int slotOf(int64_t written) { return static_cast<int>(static_cast<uint64_t>(written) & 1); }
+
 /** The sizes it offers, the first the default. */
 struct Size {
     int width;

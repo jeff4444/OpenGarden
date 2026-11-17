@@ -171,9 +171,10 @@ CameraMeeting::Readers CameraMeeting::readers() {
 
 void CameraMeeting::put(uint8_t const* nv12, int width, int height) {
     std::lock_guard<std::mutex> held(lock);
-    if (!open() || width <= 0 || height <= 0 || static_cast<size_t>(width) * height * 3 / 2 > camera::MAX_FRAME) return;
+    if (!open() || !camera::fits(width, height)) return;
     LONG64 next = InterlockedCompareExchange64(&shared->written, 0, 0) + 1;
-    int slot = static_cast<int>(next % 2);
+    // Whatever number is there (another program may have put one), slot 0 or 1.
+    int slot = camera::slotOf(next);
     // Odd while it is written, so that the camera, reading the slot meanwhile, copies it again.
     InterlockedIncrement64(&shared->slotWriting[slot]);
     std::memcpy(shared->slots[slot], nv12, static_cast<size_t>(width) * height * 3 / 2);
@@ -187,7 +188,7 @@ void CameraMeeting::put(uint8_t const* nv12, int width, int height) {
 
 void CameraMeeting::put(Gpu& gpu, ID3D11Texture2D* texture, UINT subresource, int width, int height) {
     std::lock_guard<std::mutex> held(lock);
-    if (!open() || width <= 0 || height <= 0 || static_cast<size_t>(width) * height * 3 / 2 > camera::MAX_FRAME) return;
+    if (!open() || !camera::fits(width, height)) return;
     D3D11_TEXTURE2D_DESC desc{};
     if (staging) staging->GetDesc(&desc);
     if (!staging || desc.Width != static_cast<UINT>(width) || desc.Height != static_cast<UINT>(height)) {
@@ -208,7 +209,8 @@ void CameraMeeting::put(Gpu& gpu, ID3D11Texture2D* texture, UINT subresource, in
     D3D11_MAPPED_SUBRESOURCE mapped{};
     if (FAILED(gpu.context->Map(staging.get(), 0, D3D11_MAP_READ, 0, &mapped))) return;
     LONG64 next = InterlockedCompareExchange64(&shared->written, 0, 0) + 1;
-    int slot = static_cast<int>(next % 2);
+    // Whatever number is there (another program may have put one), slot 0 or 1.
+    int slot = camera::slotOf(next);
     InterlockedIncrement64(&shared->slotWriting[slot]);
     uint8_t* to = shared->slots[slot];
     auto const* from = static_cast<uint8_t const*>(mapped.pData);
