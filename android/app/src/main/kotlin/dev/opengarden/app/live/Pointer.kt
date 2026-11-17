@@ -341,6 +341,7 @@ class TouchPad(context: Context, private val input: InputSender, private val pic
     /** A three-finger swipe, as the computer's own trackpad has it. */
     private fun swipe(way: Swipe) {
         performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+        android.util.Log.i("OpenGarden", "live: three fingers swiped ${way.name.lowercase()}")
         if (pc) when (way) {
             Swipe.UP -> input.press("Tab", listOf("meta")) // Task View
             Swipe.DOWN -> input.press("KeyD", listOf("meta")) // the desktop
@@ -357,6 +358,7 @@ class TouchPad(context: Context, private val input: InputSender, private val pic
 
     /** One step of zoom, as the computer's apps take it from the keyboard. */
     private fun zoom(closer: Boolean) {
+        android.util.Log.i("OpenGarden", "live: pinched ${if (closer) "out, closer" else "in, further"}")
         input.press(if (closer) "Equal" else "Minus", listOf(if (pc) "ctrl" else "meta"))
     }
 
