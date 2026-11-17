@@ -13,11 +13,11 @@
 # its notes, and moves its tag to the commit that is checked out. Files this script doesn't build
 # stay: the Windows installer, with its line in SHA256SUMS.txt.
 #
-# The phone app: with a release key (RELEASE_STORE_FILE, RELEASE_STORE_PASSWORD, RELEASE_KEY_ALIAS
-# and RELEASE_KEY_PASSWORD in local.properties, which is never committed) it is the release build.
-# Without one it is the debug build, signed with this computer's debug key: it installs and
-# updates like any app, but only builds from this computer can update it, and moving to a release
-# key later means removing it and installing again.
+# The phone app is the release build, signed with the release key: in local.properties
+# (RELEASE_STORE_FILE, RELEASE_STORE_PASSWORD, RELEASE_KEY_ALIAS and RELEASE_KEY_PASSWORD; never
+# committed), or ~/.opengarden/signing/release.jks with its password in this Mac's Keychain (see
+# android/app/build.gradle.kts). Without one the script stops: the debug build is debuggable and
+# carries test screens, and is never published.
 #
 # The Mac app comes as a disk image, signed with a Developer ID (the script stops without one) but
 # not notarized, so on another Mac, macOS has to be told once that it may open. See the release
@@ -45,14 +45,15 @@ echo "==> Tests"
 ./gradlew -q :core:test :ui:testDebugUnitTest
 
 echo "==> Phone app"
-if grep -q "^RELEASE_STORE_FILE=." local.properties 2>/dev/null; then
-    ./gradlew -q :android:app:assembleRelease
-    cp android/app/build/outputs/apk/release/app-release.apk "$out/OpenGarden-$version-android.apk"
-else
-    echo "    No release key in local.properties: this is the debug build, signed with this computer's debug key."
-    ./gradlew -q :android:app:assembleDebug
-    cp android/app/build/outputs/apk/debug/app-debug.apk "$out/OpenGarden-$version-android.apk"
-fi
+rm -f android/app/build/outputs/apk/release/app-release.apk
+./gradlew -q :android:app:assembleRelease
+apk="android/app/build/outputs/apk/release/app-release.apk"
+[ -f "$apk" ] || { echo "No release key, so no signed phone app: see the top of this script. The debug build is never published." >&2; exit 1; }
+apksigner="$(ls -d "${ANDROID_HOME:-$HOME/Library/Android/sdk}"/build-tools/*/apksigner 2>/dev/null | sort -V | tail -1)"
+[ -n "$apksigner" ] || { echo "No apksigner (Android build tools) to check the phone app's signature with." >&2; exit 1; }
+certificate="$("$apksigner" verify --print-certs "$apk")" || { echo "The phone app's signature doesn't verify." >&2; exit 1; }
+echo "$certificate" | grep -q "CN=Android Debug" && { echo "The phone app is signed with a debug key: a release needs the release key." >&2; exit 1; }
+cp "$apk" "$out/OpenGarden-$version-android.apk"
 
 echo "==> Mac app"
 sh mac/bundle.sh

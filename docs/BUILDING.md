@@ -17,6 +17,14 @@ sh mac/bundle.sh install                            # OpenGarden.app, signed and
 ./release.sh                                        # the phone and Mac apps, into build/release/
 ```
 
+`./release.sh` needs the phone app's release key and a Developer ID for the Mac app, and stops
+without either: the debug build is debuggable and carries adb-only test screens, and an ad hoc
+Mac build has no hardened runtime, so neither is ever published. The release key is given in
+`local.properties` (`RELEASE_STORE_FILE`, `RELEASE_STORE_PASSWORD`, `RELEASE_KEY_ALIAS`,
+`RELEASE_KEY_PASSWORD`; never committed), or kept at `~/.opengarden/signing/release.jks` with its
+password in the Mac's Keychain as "OpenGarden release key". The release build is the app
+`dev.opengarden`; debug builds are `dev.opengarden.dev`, signed with the computer's own debug key.
+
 On Windows:
 
 ```bat

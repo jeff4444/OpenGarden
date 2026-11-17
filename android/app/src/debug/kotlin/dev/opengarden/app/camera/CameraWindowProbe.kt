@@ -62,7 +62,8 @@ class CameraWindowProbe : Activity() {
         val window = CameraWindow.of(this)
         when (intent.getStringExtra("what") ?: "state") {
             "open" -> {
-                val file = File(filesDir, intent.getStringExtra("file") ?: "window-test.h264")
+                // A name in files/, never a path out of it.
+                val file = File(filesDir, File(intent.getStringExtra("file") ?: "window-test.h264").name)
                 if (!file.exists()) {
                     say("no ${file.name} in files/: see CameraWindowProbe for how to put one there")
                 } else {

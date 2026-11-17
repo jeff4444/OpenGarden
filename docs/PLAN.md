@@ -160,9 +160,9 @@ One version number (`version.properties`) and one script (`release.sh`) build th
 the Mac app and can publish them as a GitHub release. 0.1.0-beta.1 went out that way on
 14 Nov 2026, to the private repository, for trying on every device.
 
-Still to do: a release key for the phone app (until then it is the debug build); an Apple
-Developer ID and notarization for the Mac app, and a slim, properly packaged one; more than one
-Mac and more than one phone in a garden tested for real.
+The phone app has had a release key since 1.0.0-beta.3 (the app `dev.opengarden`; until then it
+was the debug build). Still to do: notarization for the Mac app, and a slim, properly packaged
+one; more than one Mac and more than one phone in a garden tested for real.
 
 ## What comes from where
 
