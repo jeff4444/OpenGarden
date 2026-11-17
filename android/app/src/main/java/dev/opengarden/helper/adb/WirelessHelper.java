@@ -246,6 +246,7 @@ public final class WirelessHelper {
         if (!pkg.matches("[A-Za-z0-9._]+")) throw new IllegalStateException("unexpected package name");
         String config = new JSONObject()
                 .put("package", pkg)
+                .put("signer", signer(context))
                 .put("authority", pkg + ".clips")
                 .toString();
         StringBuilder s = new StringBuilder();
@@ -286,6 +287,16 @@ public final class WirelessHelper {
             if (script.charAt(i) >= 0x7F) throw new IllegalStateException("the launch command must be plain ASCII");
         }
         return script;
+    }
+
+    /** The SHA-256 (hex) of this app's signing certificate: the helper restarts only into an app signed so. */
+    static String signer(@NonNull Context context) throws Exception {
+        android.content.pm.PackageInfo info = context.getPackageManager().getPackageInfo(context.getPackageName(), android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES);
+        android.content.pm.Signature[] signers = info.signingInfo.getApkContentsSigners();
+        byte[] digest = java.security.MessageDigest.getInstance("SHA-256").digest(signers[0].toByteArray());
+        StringBuilder hex = new StringBuilder();
+        for (byte d : digest) hex.append(String.format(java.util.Locale.ROOT, "%02x", d));
+        return hex.toString();
     }
 
     /**

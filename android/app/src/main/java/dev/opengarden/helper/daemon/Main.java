@@ -332,11 +332,22 @@ public final class Main {
             long now = SystemClock.uptimeMillis();
 
             // An app update replaces the file this code was loaded from. Stop with a non-zero code
-            // so the wrapper loop starts the new version (or ends, if the app was uninstalled).
+            // so the wrapper loop starts the new version; but only an app signed as the one that
+            // started the helper (security #25): one installed under its name by someone else, or
+            // none, and the helper stops for good (code 0 ends the wrapper loop).
             if (apk != null && now - lastApkCheck > 5000) {
                 lastApkCheck = now;
                 if (!apk.exists()) {
-                    Log.i("the app was updated or removed; restarting from the installed copy");
+                    String signer = Signers.of(config.pkg);
+                    if (signer == null) {
+                        Log.i("the app was removed; stopping");
+                        System.exit(0);
+                    }
+                    if (config.signer != null && !config.signer.equals(signer)) {
+                        Log.i("an app signed by someone else is installed under the app's name; stopping");
+                        System.exit(0);
+                    }
+                    Log.i("the app was updated; restarting from the installed copy");
                     System.exit(3);
                 }
             }

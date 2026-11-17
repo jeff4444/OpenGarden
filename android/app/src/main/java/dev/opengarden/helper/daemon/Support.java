@@ -80,9 +80,40 @@ final class Log {
 }
 
 /** What the app's launch script left in config.json: who the app is, and the secret both hold. */
+/** Who signed an installed app, as the package manager says. */
+final class Signers {
+    private Signers() {
+    }
+
+    /** The SHA-256 (hex) of [pkg]'s signing certificate as installed now; null if it isn't installed or can't be told. */
+    static String of(String pkg) {
+        try {
+            Class<?> sm = Class.forName("android.os.ServiceManager");
+            IBinder b = (IBinder) sm.getMethod("getService", String.class).invoke(null, "package");
+            Object pm = Class.forName("android.content.pm.IPackageManager$Stub").getMethod("asInterface", IBinder.class).invoke(null, b);
+            Method get = pm.getClass().getMethod("getPackageInfo", String.class, long.class, int.class);
+            android.content.pm.PackageInfo info = (android.content.pm.PackageInfo) get.invoke(pm, pkg, (long) android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES, 0);
+            if (info == null || info.signingInfo == null) return null;
+            android.content.pm.Signature[] signers = info.signingInfo.getApkContentsSigners();
+            if (signers == null || signers.length == 0) return null;
+            byte[] digest = MessageDigest.getInstance("SHA-256").digest(signers[0].toByteArray());
+            StringBuilder hex = new StringBuilder();
+            for (byte d : digest) hex.append(String.format(Locale.ROOT, "%02x", d));
+            return hex.toString();
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+}
+
 final class Config {
     /** The app's package (it differs between debug and release builds). */
     String pkg;
+    /**
+     * The SHA-256 of the app's signing certificate, as the app said when it started the helper;
+     * null when it didn't (helper-usb.sh). Only an app signed so is restarted into (security #25).
+     */
+    String signer;
     /**
      * The authority of the app's provider for received files. The helper also asks it for the
      * token the app and this helper share ({@link AppToken}): the token is never in this file, or
@@ -94,6 +125,7 @@ final class Config {
         JSONObject o = new JSONObject(new String(Io.readAll(f), StandardCharsets.UTF_8));
         Config c = new Config();
         c.pkg = o.getString("package");
+        c.signer = o.optString("signer", "").isEmpty() ? null : o.getString("signer");
         c.authority = o.getString("authority");
         if (c.pkg.isEmpty() || c.authority.isEmpty()) throw new IllegalArgumentException("package or authority missing");
         return c;
