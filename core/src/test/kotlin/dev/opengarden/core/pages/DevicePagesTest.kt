@@ -52,7 +52,8 @@ class DevicePagesTest {
 
     /** [joiner] joins [first]'s garden and links to it, through a proxy that can cut the link if asked. */
     private fun join(joiner: TestDevice, first: TestDevice, proxied: Boolean = false, bytesPerSecond: Long = 0): Proxy? {
-        val invite = Invite.decode(first.member.invite()!!)!!
+        // Through a proxy, only a code with the garden key in it (an older device's) reaches the node itself.
+        val invite = Invite.decode((if (proxied) first.member.inviteWithKey() else first.member.invite())!!)!!
         val proxy = if (proxied) Proxy(invite.port, bytesPerSecond).also { proxies += it } else null
         joiner.member.join(if (proxy != null) invite.copy(port = proxy.port) else invite)
         eventually("${joiner.name} is linked to ${first.name}") { first.id in joiner.member.state.linked && joiner.id in first.member.state.linked }

@@ -92,7 +92,8 @@ class LiveServiceTest {
 
     /** [joiner] joins [first]'s garden, through a proxy that can cut the link if asked, and they hear each other's offer. */
     private fun join(joiner: LiveDevice, first: LiveDevice, proxied: Boolean = false): Proxy? {
-        val invite = Invite.decode(first.member.invite()!!)!!
+        // Through a proxy, only a code with the garden key in it (an older device's) reaches the node itself.
+        val invite = Invite.decode((if (proxied) first.member.inviteWithKey() else first.member.invite())!!)!!
         val proxy = if (proxied) Proxy(invite.port).also { closing += it } else null
         joiner.member.join(if (proxy != null) invite.copy(port = proxy.port) else invite)
         eventually("${joiner.name} is linked to ${first.name}") { first.id in joiner.member.state.linked && joiner.id in first.member.state.linked }

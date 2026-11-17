@@ -81,7 +81,7 @@ class RekeyTest {
         throw AssertionError("never happened: $what")
     }
 
-    private fun Member.port() = Invite.decode(assertNotNull(invite()))!!.port
+    private fun Member.port() = nodePort.also { check(it != 0) }
 
     /** A node run straight from a garden file, as a removed device that kept it could. */
     private fun keptNode(garden: Garden) = Node(garden).also { it.start(); closeables += it }

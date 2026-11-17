@@ -101,12 +101,26 @@ A screen shows one of two codes, as a QR code. Both are a prefix followed by bas
 packed layout, kept small because a code with fewer squares is read sooner and from further
 away: an invite is about 110 characters (a 45 to 49 square code), a join request about 140.
 
-- `OG1.` **Invite**, shown by a member. Scanning it is joining: the scanner now holds the key
-  and knows where to find the member.
+- `OG2.` **Invite**, shown by a member (1.0.0-beta.3). It holds a one-time key made for it,
+  never the garden key, and where the member listens for the one device it lets in:
 
   ```
-  layout = 1 | garden key (32) | member's device id (16) | port (2) | addresses | member's name
+  layout = 1 | one-time key (32) | member's device id (16) | port (2) | addresses | member's name
   ```
+
+  The scanner connects to one of the addresses and opens a version 1 encrypted link (below,
+  with no identities) keyed by the one-time key. On channel 4 it says how it describes itself,
+  `{device}` (a device record); the member answers with the same welcome as for a join request
+  (below), the scanner answers `ok`, the member puts it in the device list, and the scanner links
+  to the member's node as any member would. The member then closes its listener and forgets the
+  key: the code lets in one device. It stays good while the screen showing it keeps asking for it
+  (every few seconds) and for a minute after, and a new one is made each time the old is used,
+  goes stale, or the member's addresses change. So a photo or screenshot of a code shown in the
+  past is nothing.
+
+- `OG1.` **Invite with the garden key** (before 1.0.0-beta.3), the same layout with the garden key
+  in place of the one-time key. Scanning it was joining: the scanner then held the key. Still read,
+  so a device on an older version can be joined from; never made.
 
 - `OGJ1.` **Join request**, shown by a device that wants to join (a Mac or a PC).
 
@@ -118,8 +132,8 @@ away: an invite is about 110 characters (a 45 to 49 square code), a join request
   version 1 encrypted link (below, with no identities) keyed by the one-time key in place of a
   garden key. On channel 4 it sends `{key, records, port}`: the current garden key, the device
   list, and the port its own node listens on; a member that can change keys adds `v: 2`, the
-  garden's name `garden`, and the key's generation `g`, maker `creator`, `members` and `sig`
-  (all but `v` left out while it doesn't know them itself). The new device answers `ok` on
+  garden's name `garden`, and the key's generation `g`, maker `creator`, `members`, `sig` and
+  whether it is sealed `s` (all but `v` left out while it doesn't know them itself). The new device answers `ok` on
   channel 4, the connection closes, and the new device links to the member as any member
   would. The one-time key is not used again.
 

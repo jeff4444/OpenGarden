@@ -25,8 +25,11 @@ import java.nio.ByteBuffer
  * How a device joins a garden: one scan. The code on screen is one of two things, and the
  * scanning device can tell which from its first characters.
  *
- * - An [Invite], shown by a device that is already in the garden. It carries the garden key and
- *   where to reach that device, so the device that scans it joins at once.
+ * - An [Invite], shown by a device that is already in the garden. It carries a key made for this
+ *   one invite and where to reach that device: the device that scans it connects, and is handed
+ *   the garden over a channel sealed with that key ([Join.accept]). The garden key itself is never
+ *   in it (since 1.0.0-beta.3, `OG2.`; before, `OG1.` codes carried the garden key, so a photo of
+ *   one was membership for as long as the garden kept that key: they are still read, never made).
  * - A [JoinRequest], shown by a device that wants to join (a Mac has no convenient camera, so a
  *   new Mac shows this and a phone in the garden scans it). It carries a one-time key and where
  *   to reach the new device; the member that scans it connects and hands the garden key over,
@@ -39,18 +42,24 @@ import java.nio.ByteBuffer
  * is read sooner and from further away.
  */
 data class Invite(
-    /** The garden key, base64url. */
+    /** With [oneTime], the key made for this invite alone; else (an `OG1.` code) the garden key. Base64url. */
     val key: String,
     /** The device showing the code. */
     val fromId: String,
     val fromName: String,
-    /** Where to reach it on the local network: names and addresses to try in order, and the port. */
+    /**
+     * Where to reach it on the local network: names and addresses to try in order, and the port:
+     * with [oneTime], where it hands over the garden ([Join.host]); else its garden node.
+     */
     val hosts: List<String> = emptyList(),
     val port: Int = 0,
+    /** The code holds a one-time key (`OG2.`), not the garden key (`OG1.`). */
+    val oneTime: Boolean = false,
 ) {
+    /** The garden key of an `OG1.` code. */
     fun gardenKey() = GardenKey(key.base64UrlToBytes())
 
-    fun encode(): String = PREFIX + Packer().apply {
+    fun encode(): String = (if (oneTime) PREFIX else OLD_PREFIX) + Packer().apply {
         bytes(key.base64UrlToBytes(), GardenKey.SIZE)
         bytes(fromId.hexToBytes(), ID)
         port(port)
@@ -59,14 +68,24 @@ data class Invite(
     }.done().toBase64Url()
 
     companion object {
-        const val PREFIX = "OG1."
+        /** The code made since 1.0.0-beta.3: a one-time key. */
+        const val PREFIX = "OG2."
+        /** The code made before: the garden key itself. Still read, so an older device's code can be scanned. */
+        const val OLD_PREFIX = "OG1."
 
+        /** An `OG1.` code, with the garden key in it: never shown any more, kept for tests and older devices' codes. */
         fun create(garden: GardenKey, from: DeviceRecord, hosts: List<String>, port: Int) =
             Invite(garden.export().toBase64Url(), from.id, from.name, hosts, port)
 
-        fun decode(text: String): Invite? = unpack(text, PREFIX) {
-            Invite(key = bytes(GardenKey.SIZE).toBase64Url(), fromId = bytes(ID).toHex(), port = port(), hosts = hosts(), fromName = text())
-        }
+        /** An `OG2.` code: [key] made for it alone, [port] where [Join.host] listens. */
+        internal fun oneTime(key: ByteArray, from: DeviceRecord, hosts: List<String>, port: Int) =
+            Invite(key.toBase64Url(), from.id, from.name, hosts, port, oneTime = true)
+
+        fun decode(text: String): Invite? =
+            unpack(text, PREFIX) { read(oneTime = true) } ?: unpack(text, OLD_PREFIX) { read(oneTime = false) }
+
+        private fun Unpacker.read(oneTime: Boolean) =
+            Invite(key = bytes(GardenKey.SIZE).toBase64Url(), fromId = bytes(ID).toHex(), port = port(), hosts = hosts(), fromName = text(), oneTime = oneTime)
     }
 }
 

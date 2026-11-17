@@ -236,11 +236,22 @@ class Member(private val platform: Platform, private val changed: (State) -> Uni
         become(Garden.start(platform.describe(Registry.newDeviceId(), joined = System.currentTimeMillis())), from = null)
     }
 
-    /** Joins the garden of a scanned invite. The device is a member from here on; linking follows. */
+    /**
+     * Joins the garden of a scanned invite. The device is a member from here on; linking follows.
+     * An `OG2.` code is a one-time key: the member showing it hands the garden over (throws
+     * [java.io.IOException] if it can't be reached or the code isn't good any more). An `OG1.`
+     * code, from an older device, holds the garden key itself.
+     */
     fun join(invite: Invite) = inTurn {
         if (garden != null) return@inTurn
         stopWaiting()
-        become(Garden.join(invite, platform.describe(Registry.newDeviceId(), joined = System.currentTimeMillis())), from = invite.hosts to invite.port)
+        val self = platform.describe(Registry.newDeviceId(), joined = System.currentTimeMillis())
+        if (invite.oneTime) {
+            val joined = Join.accept(invite, self)
+            become(joined.garden, from = listOf(joined.memberHost) to joined.memberPort)
+        } else {
+            become(Garden.join(invite, self), from = invite.hosts to invite.port)
+        }
     }
 
     /**
@@ -307,13 +318,47 @@ class Member(private val platform: Platform, private val changed: (State) -> Uni
         forget()
     }
 
-    /** The code another device scans to join, or null if this device has no address to give. */
+    /**
+     * The code another device scans to join, or null if this device has no address to give. It
+     * holds a key made for it alone, never the garden key ([Join.Hosting]): one device may join
+     * with it, while it is asked for (the screen showing it asks every few seconds) and for
+     * [Join.KEPT_MS] after. Asked for again while it is good, it is the same code.
+     */
     fun invite(): String? = inTurn {
+        val garden = garden ?: return@inTurn null
+        if (garden.self == null) return@inTurn null
+        val port = node?.port?.takeIf { it != 0 } ?: return@inTurn null
+        val hosts = platform.addresses().ifEmpty { return@inTurn null }
+        hosting?.takeIf { it.open && it.hosts == hosts }?.let {
+            it.keep()
+            return@inTurn it.code
+        }
+        hosting?.close()
+        Join.host(garden, port, hosts) { device -> turn.execute { joinedHere(garden, device) } }.also { hosting = it }.code
+    }
+
+    /** The code [invite] made, from an older version: the garden key itself. For tests that must reach the node directly. */
+    internal fun inviteWithKey(): String? = inTurn {
         val garden = garden ?: return@inTurn null
         val self = garden.self ?: return@inTurn null
         val port = node?.port?.takeIf { it != 0 } ?: return@inTurn null
-        val hosts = platform.addresses().ifEmpty { return@inTurn null }
-        Invite.create(garden.key, self, hosts, port).encode()
+        Invite.create(garden.key, self, platform.addresses().ifEmpty { return@inTurn null }, port).encode()
+    }
+
+    /** Where this device's garden node listens; 0 before it does. */
+    val nodePort: Int get() = node?.port ?: 0
+
+    /** The invite being shown now, if any. */
+    private var hosting: Join.Hosting? = null
+
+    /** [device] joined through this device's invite: it goes in the list, as one let in by a scanned request. */
+    private fun joinedHere(garden: Garden, device: DeviceRecord) {
+        if (this.garden !== garden) return
+        val record = garden.registry.put(device)
+        lastHere[record.id] = System.currentTimeMillis()
+        save()
+        node?.announce(listOf(record))
+        publish()
     }
 
     /** The platform knows these earbuds: put them in the garden, or update how they're described. */
@@ -387,6 +432,8 @@ class Member(private val platform: Platform, private val changed: (State) -> Uni
             rekeyLater?.cancel(false)
             rekeyLater = null
             stopWaiting()
+            hosting?.close()
+            hosting = null
             discovery?.close()
             discovery = null
             node?.close()
@@ -470,6 +517,8 @@ class Member(private val platform: Platform, private val changed: (State) -> Uni
     private fun forget() {
         rekeyLater?.cancel(false)
         rekeyLater = null
+        hosting?.close()
+        hosting = null
         discovery?.close()
         discovery = null
         node?.close()
