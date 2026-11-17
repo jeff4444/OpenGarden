@@ -295,6 +295,8 @@ class MacFiles(
 
         override fun commit(): FileEntry {
             stream.close()
+            // Sent from another device: marked as downloaded before it is in place (security #12).
+            dev.opengarden.core.pages.Downloaded.mark(partial)
             val target = reserve(folder, name)
             Files.move(partial, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
             return entry(target) ?: FileEntry(target.toString(), target.fileName.toString(), size = Files.size(target))

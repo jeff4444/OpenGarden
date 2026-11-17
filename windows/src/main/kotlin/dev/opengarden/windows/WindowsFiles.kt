@@ -225,6 +225,8 @@ internal class Receiving(
 
     override fun commit(): FileEntry {
         stream.close()
+        // Sent from another device: the Mark of the Web, before it is in place (security #12).
+        dev.opengarden.core.pages.Downloaded.mark(partial)
         for (n in 1..9999) {
             val target = folder.resolve(numbered(name, n))
             if (Files.exists(target, LinkOption.NOFOLLOW_LINKS)) continue
@@ -264,7 +266,8 @@ internal class Receiving(
                 val ext = safe.substringAfterLast('.', "").take(16).let { if (it.isEmpty()) "" else ".$it" }
                 safe = safe.take(180 - ext.length) + ext
             }
-            return safe
+            // Never one Explorer reads by itself (a shortcut, desktop.ini): see Names.inert.
+            return dev.opengarden.core.pages.Names.inert(safe)
         }
 
         /** "name.ext", then "name (2).ext", "name (3).ext". */
