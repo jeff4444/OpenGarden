@@ -21,9 +21,7 @@ package dev.opengarden.mac
 import androidx.compose.ui.awt.ComposeWindow
 import dev.opengarden.core.activity.Activity
 import dev.opengarden.desktop.ActivityAnswers
-import dev.opengarden.desktop.ActivityNotices
 import dev.opengarden.desktop.AtLogin
-import dev.opengarden.desktop.DesktopActivities
 import dev.opengarden.desktop.Desktop
 import dev.opengarden.desktop.DesktopPlatform
 import dev.opengarden.desktop.Host
@@ -35,8 +33,6 @@ import dev.opengarden.core.pages.Sources
 import dev.opengarden.core.live.LiveHost
 import dev.opengarden.mac.pages.MacPages
 import dev.opengarden.mac.pages.NativeLayer
-import kotlinx.serialization.json.jsonPrimitive
-import kotlinx.serialization.json.put
 import java.awt.image.BufferedImage
 import java.io.File
 
@@ -49,70 +45,29 @@ object MacHost : Host {
     override fun prepare() {
         // Lets the black mark in the menu bar turn white on a dark menu bar, like the system's own.
         System.setProperty("apple.awt.enableTemplateImages", "true")
+        // Before the mark is made: it would register OpenGarden with macOS's old notifications.
+        AppKit.noOldNotifications()
     }
 
     /** The app's native layer (the clipboard's, hand-off's), and this Mac's own: kept for OpenGarden Camera. */
     @Volatile private var native: Native? = null
     @Volatile private var platform: DesktopPlatform? = null
 
-    override fun startNative(): Native? = Native.start().also {
-        native = it
-        if (notices == null) notices = it
-    }
-
-    /** The first native layer started, the clipboard's, which lasts as long as the app: it posts the notifications. */
-    @Volatile private var notices: Native? = null
-
-    private val noticing = ActivityNotices(post = ::post, remove = { key -> notices?.tell("notice.remove") { put("key", key) } })
+    override fun startNative(): Native? = Native.start().also { native = it }
 
     /**
-     * What other devices do with this Mac, as OpenGarden's own notifications (the native layer's
-     * Notices, which asks the person the first time): each one once as it starts, Stop on the
-     * ones that can be stopped, Show in Finder on files sent here, quiet ones without sound or
-     * banner. macOS keeps no notification on screen while something goes on: the panel does.
+     * OpenGarden's notifications, posted by OpenGarden Notices, a small app of its own inside
+     * this one ([MacNotices]). Made when the feed first needs it, after the platform, whose folder
+     * gets notices.log; Notices itself starts with the first notification.
      */
-    override fun notify(key: String, activity: Activity?) = noticing.changed(key, activity)
+    private val notices by lazy { MacNotices(MacNotices.program(), platform?.folder?.let { File(it, "notices.log") }) }
 
-    private fun post(activity: Activity, again: Boolean) {
-        val layer = notices ?: return
-        layer.tell("notice.post") {
-            put("key", activity.key)
-            put("title", activity.title)
-            activity.text?.let { put("body", it) }
-            put("quiet", activity.quiet)
-            // In the place of the one shown (more files): it says so without ringing again.
-            put("silent", again)
-            put("thread", "device:" + activity.device)
-            when {
-                activity.stoppable -> {
-                    put("button", "stop")
-                    put("buttonTitle", "Stop")
-                }
-                DesktopActivities.files(activity).isNotEmpty() -> {
-                    put("button", "show")
-                    put("buttonTitle", "Show in Finder")
-                }
-            }
-        }
-    }
+    /** What other devices do with this Mac, as OpenGarden's own notifications: see [MacNotices]. */
+    override fun notify(key: String, activity: Activity?) = notices.changed(key, activity)
 
-    /** What the person does with a notification goes back to the app; why one couldn't be shown goes to notices.log. */
+    /** What the person does with a notification (Stop, Show in Finder, a press, closing it) goes back to the app. */
     override fun activityAnswers(answers: ActivityAnswers) {
-        val layer = notices ?: return
-        layer.on("notice.answered") { said ->
-            val key = said["key"]?.jsonPrimitive?.content ?: return@on
-            when (said["action"]?.jsonPrimitive?.content) {
-                "stop" -> answers.stop(key)
-                "show" -> answers.show(key)
-                "open" -> answers.open(key)
-                "dismissed" -> answers.cleared(key)
-            }
-        }
-        layer.on("notice.trouble") { said ->
-            val folder = platform?.folder ?: return@on
-            val why = said["why"]?.jsonPrimitive?.content ?: return@on
-            runCatching { File(folder, "notices.log").appendText("${java.time.LocalDateTime.now().withNano(0)} $why\n") }
-        }
+        notices.answers = answers
     }
 
     override fun platform(native: Native?): DesktopPlatform = MacPlatform(native).also { platform = it }

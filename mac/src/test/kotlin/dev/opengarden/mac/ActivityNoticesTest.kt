@@ -25,8 +25,12 @@ import dev.opengarden.desktop.ActivityAnswers
 import dev.opengarden.desktop.ActivityNotices
 import dev.opengarden.desktop.DesktopActivities
 import dev.opengarden.desktop.Native
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import java.io.File
+import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.io.path.createTempDirectory
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -125,15 +129,92 @@ class ActivityNoticesTest {
     }
 
     @Test
-    fun `outside the app the native layer says notifications can't be posted, and goes on`() {
-        val layer = assertNotNull(Native.start(), "the native layer, built for the tests")
+    fun `the menu bar mark can't make OpenGarden an old-style notification client`() {
+        // NSUserNotificationCenter's default center is none from now on (in this process), and
+        // asking again changes nothing. (That the mark then registers nothing shows only in the
+        // signed app, in usernoted's log.)
+        assertTrue(AppKit.noOldNotifications())
+        assertTrue(AppKit.noOldNotifications())
+    }
+
+    @Test
+    fun `outside its app OpenGarden Notices says notifications can't be posted, and goes on`() {
+        // Its program alone, copied out of OpenGarden Notices.app: never run as the real one here,
+        // which would ask macOS in its name.
+        val built = File(assertNotNull(System.getProperty("opengarden.notices"), "OpenGarden Notices, built for the tests"))
+        val folder = createTempDirectory("notices").toFile()
+        val program = File(folder, "OpenGarden Notices")
+        built.copyTo(program)
+        program.setExecutable(true)
+        val layer = assertNotNull(Native.start(program), "OpenGarden Notices' program")
+        val troubles = CopyOnWriteArrayList<String>()
+        layer.on("notice.trouble") { troubles += it["why"]?.jsonPrimitive?.content.orEmpty() }
         try {
-            // Not inside OpenGarden.app: no answer that it worked, and the layer still answers after.
+            // No answer that it worked, a reason why, and it still answers after.
             assertNull(layer.ask("notice.post", 5) { put("key", "live:1"); put("title", "Test") })
             assertNull(layer.ask("notice.remove", 5) { put("key", "live:1") })
             assertNotNull(layer.ask("hello", 5))
+            assertTrue(troubles.single().contains("OpenGarden Notices.app"))
         } finally {
             layer.close()
+            folder.deleteRecursively()
         }
     }
+
+    @Test
+    fun `notifications go to OpenGarden Notices, and what the person does with them comes back`() {
+        val folder = createTempDirectory("notices").toFile()
+        val told = File(folder, "told")
+        val log = File(folder, "notices.log")
+        // In OpenGarden Notices' place: writes down what it is told and, once told something, says
+        // what the person did and what went wrong.
+        val program = File(folder, "notices").apply {
+            writeText(
+                """
+                #!/bin/sh
+                read -r line
+                printf '%s\n' "${'$'}line" >> '${told.path}'
+                printf '%s\n' '{"on":"notice.answered","key":"live:1","action":"stop"}'
+                printf '%s\n' '{"on":"notice.answered","key":"sent:six","action":"show"}'
+                printf '%s\n' '{"on":"notice.answered","key":"sent:six","action":"open"}'
+                printf '%s\n' '{"on":"notice.answered","key":"sent:six","action":"dismissed"}'
+                printf '%s\n' '{"on":"notice.trouble","key":"live:1","why":"not allowed: a test"}'
+                cat >> '${told.path}'
+                """.trimIndent() + "\n",
+            )
+            setExecutable(true)
+        }
+        val heard = CopyOnWriteArrayList<String>()
+        val notices = MacNotices(program, log, provisional = true)
+        notices.answers = object : ActivityAnswers {
+            override fun stop(key: String) { heard += "stop $key" }
+            override fun show(key: String) { heard += "show $key" }
+            override fun open(key: String) { heard += "open $key" }
+            override fun cleared(key: String) { heard += "cleared $key" }
+        }
+        try {
+            notices.changed("live:1", Activity("live:1", "pro", "Pixel 10 Pro", Doing.SCREEN, "Pixel 10 Pro is showing this Mac’s screen", ongoing = true, stoppable = true))
+            notices.changed("live:1", null)
+            val until = System.currentTimeMillis() + 5_000
+            while (System.currentTimeMillis() < until && (heard.size < 4 || told.readLinesOrEmpty().size < 3 || log.readLinesOrEmpty().isEmpty())) Thread.sleep(50)
+            assertEquals(listOf("stop live:1", "show sent:six", "open sent:six", "cleared sent:six"), heard)
+            assertTrue(log.readText().contains("not allowed: a test"))
+            // Asked quietly first (a test's), then the notification with its Stop, then taken away.
+            val lines = told.readLinesOrEmpty().map { Json.parseToJsonElement(it).jsonObject }
+            assertEquals(listOf("notice.allow", "notice.post", "notice.remove"), lines.map { it["do"]?.jsonPrimitive?.content })
+            assertEquals("true", lines[0]["provisional"]?.jsonPrimitive?.content)
+            val post = lines[1]
+            assertEquals("live:1", post["key"]?.jsonPrimitive?.content)
+            assertEquals("Pixel 10 Pro is showing this Mac’s screen", post["title"]?.jsonPrimitive?.content)
+            assertEquals("stop", post["button"]?.jsonPrimitive?.content)
+            assertEquals("Stop", post["buttonTitle"]?.jsonPrimitive?.content)
+            assertEquals("device:pro", post["thread"]?.jsonPrimitive?.content)
+            assertEquals("live:1", lines[2]["key"]?.jsonPrimitive?.content)
+        } finally {
+            notices.close()
+            folder.deleteRecursively()
+        }
+    }
+
+    private fun File.readLinesOrEmpty(): List<String> = runCatching { readLines().filter { it.isNotBlank() } }.getOrDefault(emptyList())
 }
