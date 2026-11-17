@@ -76,6 +76,8 @@ fun desktopApp(host: Host, args: Array<String>) {
     val shownState = mutableStateOf("--hidden" !in args && "--send-to" !in args)
     // Each time the window is asked for again, so it comes to the front even when already open.
     val askedFor = mutableStateOf(0)
+    // Each time the panel is asked for from elsewhere (a notification pressed): it opens where the pointer is.
+    val panelAskedFor = mutableStateOf(0)
     // Opened again while it runs: the copy already running shows its window, and this one stops.
     if (!host.claim {
             shownState.value = true
@@ -153,6 +155,18 @@ fun desktopApp(host: Host, args: Array<String>) {
             }
         }
         val webcam = remember(live) { host.webcam(live) }
+        // What other devices are doing with this computer: the panel's card and the system's notifications.
+        val activities = remember {
+            DesktopActivities(host, reveal = { file -> DesktopPageHost(desktop).reveal(file) }, opened = { panelAskedFor.value++ }).also { made ->
+                made.start(services, live, desktop.self) { id -> member.state.devices.firstOrNull { it.id == id }?.name }
+                if (debug) made.debug(platform.folder, desktop.self)
+            }
+        }
+        var happening by remember { mutableStateOf(activities.feed.current) }
+        DisposableEffect(activities) {
+            val listening = activities.feed.listen { _, _ -> happening = activities.feed.current }
+            onDispose { listening.close() }
+        }
         // "Show this Mac on a phone" in the panel: each linked phone that can show a computer's
         // screen, by name, for the person to choose; then the platform's picker and the session.
         // Hidden where there's none.
@@ -233,6 +247,19 @@ fun desktopApp(host: Host, args: Array<String>) {
         // A click on the mark while the panel is open reaches the mark after the panel has closed
         // itself, having lost the focus to it: that click must not open it again.
         var panelClosedAt by remember { mutableStateOf(0L) }
+        // Asked for by a notification: it opens by the pointer, which is on the notification, in
+        // the corner of the screen where the system shows them.
+        LaunchedEffect(panelAskedFor.value) {
+            if (panelAskedFor.value == 0 || panelAt != null) return@LaunchedEffect
+            panelAt = runCatching { java.awt.MouseInfo.getPointerInfo().location }.getOrNull() ?: java.awt.Point(Int.MAX_VALUE / 2, 0)
+        }
+        var trayIcon by remember { mutableStateOf<java.awt.TrayIcon?>(null) }
+        // The mark has a dot while another device is doing something with this computer that goes on.
+        val busy = happening.any { it.ongoing }
+        LaunchedEffect(trayIcon, busy) {
+            val icon = trayIcon ?: return@LaunchedEffect
+            runCatching { icon.image = host.trayImage(busy) }
+        }
         DisposableEffect(Unit) {
             // A click on the app in the Dock (or opening it again) brings the window back.
             runCatching {
@@ -250,6 +277,7 @@ fun desktopApp(host: Host, args: Array<String>) {
                     })
                 }.also { java.awt.SystemTray.getSystemTray().add(it) }
             }.getOrNull()
+            trayIcon = icon
             onDispose { icon?.let { java.awt.SystemTray.getSystemTray().remove(it) } }
         }
         panelAt?.let { at ->
@@ -291,6 +319,19 @@ fun desktopApp(host: Host, args: Array<String>) {
                     }
                     window.addWindowFocusListener(watch)
                     onDispose { window.removeWindowFocusListener(watch) }
+                }
+                if (debug) {
+                    // For tests: writes the panel's own picture to panel.png, and closes it, when a file named "snap-panel" appears.
+                    LaunchedEffect(Unit) {
+                        while (true) {
+                            delay(500)
+                            val ask = java.io.File(platform.folder, "snap-panel")
+                            if (!ask.exists()) continue
+                            ask.delete()
+                            snap(window, java.io.File(platform.folder, "panel.png"))
+                            if (panelAt === at) panelAt = null
+                        }
+                    }
                 }
                 // With no window open the app is in the menu bar only: it comes forward first, so the panel gets the focus.
                 LaunchedEffect(Unit) {
@@ -340,6 +381,15 @@ fun desktopApp(host: Host, args: Array<String>) {
                                 show(phone)
                             }
                         },
+                        happening = MenuHappening(
+                            activities = happening,
+                            reveal = DesktopPageHost(desktop).reveal,
+                            canShow = { DesktopActivities.files(it).isNotEmpty() },
+                            stop = activities::stop,
+                            show = activities::show,
+                            clear = activities::cleared,
+                            now = now,
+                        ),
                     )
                   }
                 }
@@ -372,11 +422,7 @@ fun desktopApp(host: Host, args: Array<String>) {
                             val ask = java.io.File(platform.folder, "snap")
                             if (!ask.exists()) continue
                             ask.delete()
-                            runCatching {
-                                fun find(c: java.awt.Component): org.jetbrains.skiko.SkiaLayer? =
-                                    c as? org.jetbrains.skiko.SkiaLayer ?: (c as? java.awt.Container)?.components?.firstNotNullOfOrNull(::find)
-                                find(window)?.screenshot()?.let { java.io.File(platform.folder, "window.png").writeBytes(Image.makeFromBitmap(it).encodeToData()!!.bytes) }
-                            }.onFailure { println("SNAP-FAILED " + it) }
+                            snap(window, java.io.File(platform.folder, "window.png"))
                         }
                     }
                 }
@@ -421,6 +467,15 @@ fun desktopApp(host: Host, args: Array<String>) {
             }
         }
     }
+}
+
+/** For tests: writes [window]'s own picture to [file]. */
+private fun snap(window: java.awt.Window, file: java.io.File) {
+    runCatching {
+        fun find(c: java.awt.Component): org.jetbrains.skiko.SkiaLayer? =
+            c as? org.jetbrains.skiko.SkiaLayer ?: (c as? java.awt.Container)?.components?.firstNotNullOfOrNull(::find)
+        find(window)?.screenshot()?.let { file.writeBytes(Image.makeFromBitmap(it).encodeToData()!!.bytes) }
+    }.onFailure { println("SNAP-FAILED " + it) }
 }
 
 /**

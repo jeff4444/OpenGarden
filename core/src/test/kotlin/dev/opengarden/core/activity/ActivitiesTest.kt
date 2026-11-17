@@ -85,6 +85,20 @@ class ActivitiesTest {
     }
 
     @Test
+    fun `when it happened is said in words`() {
+        val at = 10_000_000L
+        assertEquals("just now", ActivityWords.ago(at, at + 30_000))
+        assertEquals("a minute ago", ActivityWords.ago(at, at + 90_000))
+        assertEquals("12 minutes ago", ActivityWords.ago(at, at + 12 * 60_000))
+        assertEquals("an hour ago", ActivityWords.ago(at, at + 61 * 60_000))
+        assertEquals("5 hours ago", ActivityWords.ago(at, at + 5 * 3_600_000))
+        assertEquals("yesterday", ActivityWords.ago(at, at + 30 * 3_600_000))
+        assertEquals("3 days ago", ActivityWords.ago(at, at + 3 * 86_400_000L))
+        // A clock that went back a little isn't "-1 minutes ago".
+        assertEquals("Started just now", ActivityWords.started(at, at - 5_000))
+    }
+
+    @Test
     fun `a listener that comes late hears what is already shown`() {
         activities.sentText("mac", "Jeff's MacBook Pro", null, imessage = false)
         val late = ArrayList<Activity?>()

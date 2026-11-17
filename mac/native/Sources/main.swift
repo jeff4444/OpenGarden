@@ -92,6 +92,8 @@ MessagesApp.register()
 SystemSettings.register()
 // When apps open OpenGarden Camera, so the app starts the phone that feeds it.
 CameraWatch.register()
+// OpenGarden's notifications: what other devices are doing with this Mac.
+Notices.register()
 
 // A helper with no window of its own: never in the Dock or the app switcher, so nobody quits it
 // by mistake. (Using Photos made macOS treat it as an app of its own, named "opengarden-native",

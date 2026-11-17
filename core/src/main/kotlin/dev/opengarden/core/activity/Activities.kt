@@ -217,4 +217,24 @@ object ActivityWords {
         2 -> "${things[0]} and ${things[1]}"
         else -> things.dropLast(1).joinToString(", ") + " and " + things.last()
     }
+
+    /** Where a computer's panel lists them, above everything else while there are any. */
+    const val HAPPENING = "Happening here"
+
+    /** When a finished one happened: "just now", "5 minutes ago", "yesterday". */
+    fun ago(at: Long, now: Long): String {
+        val minutes = ((now - at) / 60_000).coerceAtLeast(0)
+        return when {
+            minutes < 1 -> "just now"
+            minutes == 1L -> "a minute ago"
+            minutes < 60 -> "$minutes minutes ago"
+            minutes < 120 -> "an hour ago"
+            minutes < 24 * 60 -> "${minutes / 60} hours ago"
+            minutes < 48 * 60 -> "yesterday"
+            else -> "${minutes / (24 * 60)} days ago"
+        }
+    }
+
+    /** When an ongoing one began: "Started just now", "Started 5 minutes ago". */
+    fun started(at: Long, now: Long) = "Started " + ago(at, now)
 }

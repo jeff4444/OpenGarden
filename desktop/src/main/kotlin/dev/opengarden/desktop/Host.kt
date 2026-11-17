@@ -133,8 +133,43 @@ interface Host {
     /** Opening at login; null when it can't be chosen (not running as an installed app). */
     fun atLogin(): AtLogin? = null
 
+    /**
+     * What another device of the garden is doing with this computer, for the system's own
+     * notifications, so the person here always knows: a phone showing this screen or using it,
+     * playing its sound or using its camera, copying files off it, sending it files, opening its
+     * photos or texts, sending a text or answering a notification from it. The panel's "Happening
+     * here" card shows the same, whatever the platform does with this.
+     *
+     * Called for every change of the feed ([dev.opengarden.core.activity.Activities]), on the
+     * thread that made it, which it must not hold up: [activity] is new, or replaces what was
+     * shown with [key]; null, the one with [key] is over or was cleared, and its notification
+     * goes. [ActivityNotices] says which changes are worth a notification, the same on every
+     * computer: each one once as it starts, again (in its place, without a sound) only when
+     * there is more in it. A platform keeps one and hands it every call.
+     *
+     * Its words are the activity's own ([Activity.title], [Activity.text]); its buttons Stop when
+     * [Activity.stoppable], and Show in Finder or Explorer for [dev.opengarden.core.activity.Doing.SENT_FILES]
+     * whose files are still here ([DesktopActivities.files]). [Activity.quiet] ones make no sound
+     * and, where the system has the choice, show no banner. What the person does with them goes
+     * to the [ActivityAnswers] given to [activityAnswers]. Nothing by default.
+     */
+    fun notify(key: String, activity: dev.opengarden.core.activity.Activity?) {}
+
+    /**
+     * Where [notify]'s notifications answer: Stop, Show, a press on the notification, and its
+     * being closed. Given once, before the first [notify].
+     */
+    fun activityAnswers(answers: ActivityAnswers) {}
+
     /** The app's mark where it waits with no window: the menu bar, the notification area. */
     fun trayImage(): java.awt.Image
+
+    /**
+     * The mark while another device is doing something with this computer that goes on (showing
+     * its screen, using its camera): with a dot, where the platform draws one. The plain mark by
+     * default.
+     */
+    fun trayImage(busy: Boolean): java.awt.Image = trayImage()
 
     /** The window's icon, where the system shows one (the taskbar); null to leave it to the system. */
     fun windowIcon(): Painter? = null
