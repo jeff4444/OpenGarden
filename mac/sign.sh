@@ -106,7 +106,9 @@ done
 for helper in "$app"/Contents/MacOS/*; do
     case "$(basename "$helper")" in
         OpenGarden) ;;
-        opengarden-native) sign --entitlements "$work/native.plist" "$helper" ;;
+        # Signed as the app (its identifier, not its file name): it posts OpenGarden's
+        # notifications, and macOS takes them only from code that is the app it names.
+        opengarden-native) sign --identifier dev.opengarden.mac --entitlements "$work/native.plist" "$helper" ;;
         *) if file "$helper" | grep -q 'Mach-O'; then sign "$helper"; fi ;;
     esac
 done

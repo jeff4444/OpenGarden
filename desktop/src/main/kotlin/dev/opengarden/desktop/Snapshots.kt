@@ -38,6 +38,9 @@ import dev.opengarden.core.DeviceKind
 import dev.opengarden.core.DeviceRecord
 import dev.opengarden.core.Member
 import dev.opengarden.core.Qr
+import dev.opengarden.core.activity.Activity
+import dev.opengarden.core.activity.ActivityWords
+import dev.opengarden.core.activity.Doing
 import dev.opengarden.core.live.Kind
 import dev.opengarden.core.live.Request
 import dev.opengarden.core.live.Session
@@ -411,6 +414,37 @@ object Samples {
         phonePage("phone-page-mac-screen-showing-dark", MAC, Category.OVERVIEW, pages(), dark = true, live = live(Role.PIXEL_10_PRO, sessions = listOf(watching(MAC, Request(Kind.COMPUTER, display = "1"))))),
     )
 
+    // ---- What other devices are doing with this computer: the panel's "Happening here" ----
+
+    /** Made-up activities, as the feed would have them on [here]: Pixel 10 Pro showing and using it, the 6a's files and looks. */
+    private fun activities(here: String, more: Boolean = false): List<Activity> = listOfNotNull(
+        Activity("live:1", PRO, "Pixel 10 Pro", Doing.CONTROL, ActivityWords.showing("Pixel 10 Pro", here, control = true), null, ongoing = true, stoppable = true, at = now - 4 * 60_000),
+        Activity("live:2", SIX, "Pixel 6a", Doing.CAMERA, ActivityWords.camera("Pixel 6a", here), null, ongoing = true, stoppable = true, at = now - 60_000).takeIf { more },
+        Activity("sent:$SIX", SIX, "Pixel 6a", Doing.SENT_FILES, ActivityWords.sentFiles("Pixel 6a", 3), "PXL_20261116_181502.jpg and 2 more", placed = listOf("/Downloads/a.jpg"), at = now - 2 * 60_000),
+        Activity("looked:$PRO", PRO, "Pixel 10 Pro", Doing.LOOKED, ActivityWords.looked("Pixel 10 Pro"), "Opened your photos and your messages", quiet = true, at = now - 25 * 60_000),
+        Activity("text:$PRO:1", PRO, "Pixel 10 Pro", Doing.SENT_TEXT, ActivityWords.sentText("Pixel 10 Pro", imessage = true), "To Sam", at = now - 3 * 3_600_000).takeIf { more },
+        Activity("answered:$SIX", SIX, "Pixel 6a", Doing.ANSWERED_NOTIFICATION, ActivityWords.answered("Pixel 6a", replied = true), "Messages", quiet = true, at = now - 5 * 3_600_000).takeIf { more },
+        Activity("taking:$PRO", PRO, "Pixel 10 Pro", Doing.TAKING_FILES, ActivityWords.taking("Pixel 10 Pro", 2), null, ongoing = true, at = now - 20_000).takeIf { more },
+        Activity("sent:old", PRO, "Pixel 10 Pro", Doing.SENT_FILES, ActivityWords.sentFiles("Pixel 10 Pro", 1), "notes.txt", placed = listOf("/Downloads/notes.txt"), at = now - 26 * 3_600_000).takeIf { more },
+    )
+
+    /** The card's view of [activities], files shown as still there. */
+    private fun happening(activities: List<Activity>) = MenuHappening(activities, "Show in Finder", { true }, {}, {}, {}, now)
+
+    /** The panel with "Happening here" on top, over the garden as the panel's drawing has it. */
+    private fun happeningPanel(name: String, more: Boolean = false, dark: Boolean = false, windows: Boolean = false) = Sample(name, 380, 660, dark) {
+        val self = LocalDesktop.current.self
+        val view = happening(activities(self, more)).let { if (windows) MenuHappening(it.activities, "Show in Explorer", it.canShow, {}, {}, {}, now) else it }
+        MenuPanel(
+            if (windows) pcGarden else garden,
+            airPodsElsewhere,
+            DesktopClipboardView(true, "Shared with Pixel 10 Pro", "An image, 2 minutes ago, from ${self}"),
+            {}, {}, {}, {},
+            menuQuick(),
+            happening = view,
+        )
+    }
+
     private val airPodsElsewhere = DesktopEarbudsView("AA:BB:CC:DD:EE:01", "AirPods Pro", PictureOf(DeviceKind.EARBUDS, "AirPods Pro 3"), "On Pixel 10 Pro · Playing", live = true, here = false, choices = listOf(true, true, true))
 
     fun mac(): List<Sample> = listOf(
@@ -458,6 +492,14 @@ object Samples {
         Sample("phone-clipboard-waiting", 390, 844, dark = true) { ClipboardSetupScreen(Step(3, 3), HelperStep.Problem("That code wasn’t accepted. Open “Pair device with pairing code” again and type the new code."), {}, {}, {}, {}) },
         // The app's icon, on a clear ground: mac/bundle.sh makes OpenGarden.icns from this.
         Sample("icon", 512, 512) { AppIcon() },
+        // What other devices are doing with this Mac: a phone using it, files and looks lately.
+        happeningPanel("mac-menu-happening"),
+        // Everything at once, more than the card lists, in the dark.
+        happeningPanel("mac-menu-happening-dark", more = true, dark = true),
+        // The pointer on a row's Stop.
+        Sample("mac-menu-happening-pointer-on-stop", 380, 660, pointer = Offset(328f, 128f)) {
+            MenuPanel(garden, null, null, {}, {}, {}, {}, menuQuick(), happening = happening(activities(LocalDesktop.current.self)))
+        },
     ) + devicePages() + liveScreens() + CameraSamples.mac()
 
     /** The menu bar panel's controls with made-up devices, a song playing on the phone and, if asked, photos on their way. */
@@ -499,6 +541,8 @@ object Samples {
             MenuPanel(pcGarden, airPodsElsewhere, DesktopClipboardView(true, "Shared with two devices", "Text, just now, from Pixel 10 Pro"), {}, {}, {}, {}, menuQuick(sending = true))
         },
         Sample("icon-windows", 512, 512) { WindowsIcon() },
+        // What other devices are doing with this PC.
+        happeningPanel("pc-menu-happening", more = true, windows = true),
         // Device pages on the PC: the Mac's iMessage, and a phone's files.
         Sample("pc-page-mac-messages", 1200, 780) {
             Page(pages(), MAC, Category.MESSAGES) { DesktopGardenScreen(pcPagesGarden, Place.Device(MAC), {}, noAdd, {}) }

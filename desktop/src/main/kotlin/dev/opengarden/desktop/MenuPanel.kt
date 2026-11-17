@@ -129,7 +129,8 @@ class MenuQuick(
 )
 
 /**
- * What opens from OpenGarden's mark in the menu bar (or the notification area): the earbuds and
+ * What opens from OpenGarden's mark in the menu bar (or the notification area): what other devices
+ * are doing with this computer, while they do and a while after, the earbuds and
  * the button that brings their sound here, what another device is playing, each device with Ring
  * and Send (and files dropped on it go to it), a phone's screen and what it plays brought here,
  * this computer's screen shown on a phone, the clipboard, and the way to the full window. For
@@ -152,6 +153,8 @@ fun MenuPanel(
      * The platform's live sessions give it; null, or no [showOn], hides the card.
      */
     onShowHere: ((phone: String) -> Unit)? = null,
+    /** What other devices are doing with this computer, and did lately: a card at the top while there is any. */
+    happening: MenuHappening? = null,
 ) {
     val members = Lines.members(state).filter { it.id != state.selfId }
     val away = Lines.away(state)
@@ -183,6 +186,7 @@ fun MenuPanel(
         }
 
         if (state.inGarden != true) {
+            happening?.let { Happening(it) }
             Box(Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(look.colors.card), contentAlignment = Alignment.Center) {
                 Say("${desktop.self.replaceFirstChar { it.uppercase() }} isn’t in a garden yet. Open OpenGarden to add it.", look.type.note, Modifier.padding(24.dp), color = look.colors.quiet)
             }
@@ -190,6 +194,7 @@ fun MenuPanel(
             val scroll = rememberScrollState()
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 Column(Modifier.fillMaxSize().verticalScroll(scroll), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    happening?.let { Happening(it) }
                     if (airPods != null) Earbuds(airPods, onBring)
                     MenuCamera(state)
                     quick?.playing?.let { Playing(it, quick) }

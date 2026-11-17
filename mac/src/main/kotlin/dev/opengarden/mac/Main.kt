@@ -19,7 +19,11 @@
 package dev.opengarden.mac
 
 import androidx.compose.ui.awt.ComposeWindow
+import dev.opengarden.core.activity.Activity
+import dev.opengarden.desktop.ActivityAnswers
+import dev.opengarden.desktop.ActivityNotices
 import dev.opengarden.desktop.AtLogin
+import dev.opengarden.desktop.DesktopActivities
 import dev.opengarden.desktop.Desktop
 import dev.opengarden.desktop.DesktopPlatform
 import dev.opengarden.desktop.Host
@@ -31,6 +35,8 @@ import dev.opengarden.core.pages.Sources
 import dev.opengarden.core.live.LiveHost
 import dev.opengarden.mac.pages.MacPages
 import dev.opengarden.mac.pages.NativeLayer
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
 import java.awt.image.BufferedImage
 import java.io.File
 
@@ -49,7 +55,65 @@ object MacHost : Host {
     @Volatile private var native: Native? = null
     @Volatile private var platform: DesktopPlatform? = null
 
-    override fun startNative(): Native? = Native.start().also { native = it }
+    override fun startNative(): Native? = Native.start().also {
+        native = it
+        if (notices == null) notices = it
+    }
+
+    /** The first native layer started, the clipboard's, which lasts as long as the app: it posts the notifications. */
+    @Volatile private var notices: Native? = null
+
+    private val noticing = ActivityNotices(post = ::post, remove = { key -> notices?.tell("notice.remove") { put("key", key) } })
+
+    /**
+     * What other devices do with this Mac, as OpenGarden's own notifications (the native layer's
+     * Notices, which asks the person the first time): each one once as it starts, Stop on the
+     * ones that can be stopped, Show in Finder on files sent here, quiet ones without sound or
+     * banner. macOS keeps no notification on screen while something goes on: the panel does.
+     */
+    override fun notify(key: String, activity: Activity?) = noticing.changed(key, activity)
+
+    private fun post(activity: Activity, again: Boolean) {
+        val layer = notices ?: return
+        layer.tell("notice.post") {
+            put("key", activity.key)
+            put("title", activity.title)
+            activity.text?.let { put("body", it) }
+            put("quiet", activity.quiet)
+            // In the place of the one shown (more files): it says so without ringing again.
+            put("silent", again)
+            put("thread", "device:" + activity.device)
+            when {
+                activity.stoppable -> {
+                    put("button", "stop")
+                    put("buttonTitle", "Stop")
+                }
+                DesktopActivities.files(activity).isNotEmpty() -> {
+                    put("button", "show")
+                    put("buttonTitle", "Show in Finder")
+                }
+            }
+        }
+    }
+
+    /** What the person does with a notification goes back to the app; why one couldn't be shown goes to notices.log. */
+    override fun activityAnswers(answers: ActivityAnswers) {
+        val layer = notices ?: return
+        layer.on("notice.answered") { said ->
+            val key = said["key"]?.jsonPrimitive?.content ?: return@on
+            when (said["action"]?.jsonPrimitive?.content) {
+                "stop" -> answers.stop(key)
+                "show" -> answers.show(key)
+                "open" -> answers.open(key)
+                "dismissed" -> answers.cleared(key)
+            }
+        }
+        layer.on("notice.trouble") { said ->
+            val folder = platform?.folder ?: return@on
+            val why = said["why"]?.jsonPrimitive?.content ?: return@on
+            runCatching { File(folder, "notices.log").appendText("${java.time.LocalDateTime.now().withNano(0)} $why\n") }
+        }
+    }
 
     override fun platform(native: Native?): DesktopPlatform = MacPlatform(native).also { platform = it }
 
@@ -172,12 +236,28 @@ object MacHost : Host {
     override fun pointerHeld(): Boolean = AppKit.pointerHeld()
 
     /** OpenGarden's mark for the menu bar: black on clear, which macOS turns white on a dark menu bar. */
-    override fun trayImage(): BufferedImage {
+    override fun trayImage(): BufferedImage = trayImage(busy = false)
+
+    /**
+     * The mark, and while another device is doing something with this Mac that goes on, a dot at
+     * its foot, cut clear of the ring. All one colour, as the menu bar's own marks are.
+     */
+    override fun trayImage(busy: Boolean): BufferedImage {
         val side = 88
         val image = BufferedImage(side, side, BufferedImage.TYPE_INT_ARGB)
         val g = image.createGraphics()
         g.color = java.awt.Color.BLACK
         drawMark(g, side.toDouble())
+        if (busy) {
+            val dot = 30.0
+            val gap = 7.0
+            val x = side - dot
+            val y = side - dot
+            g.composite = java.awt.AlphaComposite.Clear
+            g.fill(java.awt.geom.Ellipse2D.Double(x - gap, y - gap, dot + 2 * gap, dot + 2 * gap))
+            g.composite = java.awt.AlphaComposite.SrcOver
+            g.fill(java.awt.geom.Ellipse2D.Double(x, y, dot, dot))
+        }
         g.dispose()
         return image
     }
