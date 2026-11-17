@@ -80,18 +80,46 @@ class ShareMenuTest {
         override fun close() = socket.close()
     }
 
+    /** The extension's side of the opening: checks the app's proof, then gives its own (or [wrong] instead). */
+    private fun Talk.open(wrong: String? = null): JsonObject {
+        val mine = MacShareMenu.nonce()
+        say(buildJsonObject { put("hello", 2); put("nonce", mine) })
+        val answer = hear()
+        assertTrue(answer["ok"]!!.jsonPrimitive.boolean)
+        val theirs = answer["nonce"]!!.jsonPrimitive.content
+        // The app proved it holds the secret, before the extension said anything that could tell it.
+        assertEquals(MacShareMenu.prove(secret.readText(), "app", mine, theirs), answer["proof"]!!.jsonPrimitive.content)
+        say(buildJsonObject { put("proof", wrong ?: MacShareMenu.prove(secret.readText(), "extension", theirs, mine)) })
+        return hear()
+    }
+
     @Test
     fun withoutTheExtensionsSecretNothingIsSaid() {
         val source = Source(folder)
         menu(source).use { menu ->
             Talk(assertNotNull(menu.port)).use { talk ->
-                talk.say(buildJsonObject { put("hello", 1); put("secret", "not it") })
-                assertFalse(talk.hear()["ok"]!!.jsonPrimitive.boolean)
+                assertFalse(talk.open(wrong = MacShareMenu.prove("not it", "extension", "a", "b"))["ok"]!!.jsonPrimitive.boolean)
                 // And nothing more: the app closed it.
                 assertEquals(null, MacShareMenu.read(talk.input))
             }
+            // The old opening, saying the secret itself, is answered with nothing but a no.
+            Talk(assertNotNull(menu.port)).use { talk ->
+                talk.say(buildJsonObject { put("hello", 1); put("secret", secret.readText()) })
+                assertFalse(talk.hear()["ok"]!!.jsonPrimitive.boolean)
+            }
         }
         assertTrue(source.sent.isEmpty())
+    }
+
+    @Test
+    fun theSecretNeverCrossesTheConnection() {
+        // A proof is for those two nonces alone, and isn't the secret.
+        val a = MacShareMenu.prove(secret.readText(), "app", "n1", "n2")
+        assertFalse(secret.readText() in a)
+        assertTrue(a != MacShareMenu.prove(secret.readText(), "app", "n1", "n3"))
+        assertTrue(a != MacShareMenu.prove(secret.readText(), "extension", "n1", "n2"))
+        // The extension's Swift (Secret.prove) gives exactly this for the same inputs.
+        assertEquals("eea632bfb12815245ca5510e729b87e6a9c8fcb8b3efd41feb27496caf3ef218", MacShareMenu.prove("0123456789abcdef0123456789abcdef", "app", "aaaa", "bbbb"))
     }
 
     @Test
@@ -101,8 +129,7 @@ class ShareMenuTest {
         val two = "synthetic".toByteArray()
         menu(source).use { menu ->
             Talk(assertNotNull(menu.port)).use { talk ->
-                talk.say(buildJsonObject { put("hello", 1); put("secret", secret.readText()) })
-                assertTrue(talk.hear()["ok"]!!.jsonPrimitive.boolean)
+                assertTrue(talk.open()["ok"]!!.jsonPrimitive.boolean)
                 talk.say(buildJsonObject { put("op", "devices") })
                 val devices = talk.hear()["devices"]!!.jsonArray.map { it.jsonObject }
                 assertEquals(listOf("pro", "pc"), devices.map { it["id"]!!.jsonPrimitive.content })

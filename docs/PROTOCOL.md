@@ -678,14 +678,19 @@ followed by the files' bytes, one after the other.
 
 | Message | Answer |
 |---|---|
-| `{hello: 1, secret}` | `{ok: true, v: 1}`, or `{ok: false, words}` and the connection closes |
+| `{hello: 2, nonce}` | `{ok: true, v: 2, nonce, proof}`: the app's own nonce, and its proof; or `{ok: false, words}` and the connection closes |
+| `{proof}`: the extension's | `{ok: true}`, or `{ok: false, words}` and the connection closes |
 | `{op: "devices", dark}` | `{inGarden, devices: [{id, name, kind, here, line, takesFiles, picture}]}`, `picture` a PNG (base64), drawn in the light look or the dark |
 | `{op: "send", to, files: [{name, size}]}` and the bytes | `{ok, words, count}` once the app has them all |
 
 The secret is 32 random bytes (hex) the extension keeps in its own container
 (`Library/Application Support/OpenGarden/secret`), which no other sandboxed app can read; the app
-reads the same file (macOS lets an app read the container of an extension by the same developer)
-and answers nothing else to anyone who can't say it. Names are cut to their last part and kept
+reads the same file (macOS lets an app read the container of an extension by the same developer).
+It never crosses the connection (1.0.0-beta.3): each end proves it holds it with HMAC-SHA256,
+keyed by the secret (as text), over `"opengarden share <role>\n" + other end's nonce + "\n" + own
+nonce`, as hex; nonces are 32 random bytes, as hex, made for the connection. The app proves itself
+first, so the extension says nothing, and sends nothing, to a program that took the app's port
+before it (it tries the next port); and the app answers nothing else to anyone who can't prove it. Names are cut to their last part and kept
 apart within a share; the copies go into the app's own folder (`shared/`), each deleted once its
 transfer is done. macOS lists a new Share extension only once it is switched on: the app
 switches its own on (`pluginkit -e use`) the first time it runs with one, and never again.
