@@ -75,6 +75,15 @@ final class LayerOutput: VideoOutput {
     var described: ((PictureFormat) -> Void)?
     /// The first picture is in.
     var first: (() -> Void)?
+    private let nextLock = NSLock()
+    private var nextPicture: (() -> Void)?
+
+    /// Main thread: [action] runs once, on the main thread, when the next picture is in.
+    func onNextPicture(_ action: @escaping () -> Void) {
+        nextLock.lock()
+        nextPicture = action
+        nextLock.unlock()
+    }
     var wantKeyFrame: (() -> Void)?
     /// Seconds to hold each picture back; nil to show at once (see holdBack).
     private var delay: (() -> Double)?
@@ -124,6 +133,11 @@ final class LayerOutput: VideoOutput {
         renderer.enqueue(sample)
         shown += 1
         if shown == 1 { DispatchQueue.main.async { self.first?() } }
+        nextLock.lock()
+        let next = nextPicture
+        nextPicture = nil
+        nextLock.unlock()
+        if let next { DispatchQueue.main.async(execute: next) }
     }
 
     /// Holds each picture back by `delay` seconds on the host's clock, so an app's picture keeps

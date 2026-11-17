@@ -76,7 +76,8 @@ final class WatchSession: MirrorDelegate {
             switch outputName {
             case "window":
                 let window = MirrorWindow(title: title, kind: kind, delegate: self, sound: audio == nil ? nil : divert,
-                                          separate: ask.bool("separate") ?? false, control: ask.bool("control") ?? false, via: ask.string("via"))
+                                          separate: ask.bool("separate") ?? false, control: ask.bool("control") ?? false, via: ask.string("via"),
+                                          display: ask.object("request")?.string("display"))
                 window.output.wantKeyFrame = { [weak self] in self?.control("keyframe", [:]) }
                 window.hidden = ask.bool("hidden") ?? false
                 if kind == "app", let player { window.output.holdBack { player.latency } }
