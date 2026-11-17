@@ -1,19 +1,24 @@
-<?xml version="1.0" encoding="utf-8"?><!--
-   Sample data extraction rules file; uncomment and customize as necessary.
-   See https://developer.android.com/about/versions/12/backup-restore#xml-changes
-   for details.
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    What Android copies to a cloud backup or a new phone (Android 12 and later). Never the garden
+    key, the helper's token or its adb key: those are in no_backup/, which is never copied. And not
+    (security #15):
+    - the earbuds database (librepods.db), which holds the AirPods' keys (irk, enc): a restored
+      phone learns them again from the earbuds;
+    - copies of what other apps shared (files/shared), on their way to another device;
+    - test pictures and recordings in files/;
+    - the marks of texts already seen (pages_texts), which name the phone's conversations.
+    The app's settings (which switches are on) are copied.
 -->
 <data-extraction-rules>
     <cloud-backup>
-        <!-- TODO: Use <include> and <exclude> to control what is backed up.
-        <include .../>
-        <exclude .../>
-        -->
+        <exclude domain="database" path="." />
+        <exclude domain="file" path="." />
+        <exclude domain="sharedpref" path="pages_texts.xml" />
     </cloud-backup>
-    <!--
     <device-transfer>
-        <include .../>
-        <exclude .../>
+        <exclude domain="database" path="." />
+        <exclude domain="file" path="." />
+        <exclude domain="sharedpref" path="pages_texts.xml" />
     </device-transfer>
-    -->
 </data-extraction-rules>
