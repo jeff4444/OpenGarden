@@ -86,6 +86,12 @@ fun ScanScreen(
     cameraAllowed: Boolean,
     onAllowCamera: () -> Unit,
     scanning: Scanning,
+    /**
+     * Whether the same button also asks to reach devices on this Wi-Fi: a code read is acted on at
+     * once, over the network, so on a phone that has to ask for that too (Android 17's "Nearby
+     * devices"), it is asked before scanning rather than failing after.
+     */
+    alsoNetwork: Boolean = false,
     onFix: () -> Unit,
     onBack: () -> Unit,
     camera: @Composable (Modifier) -> Unit,
@@ -116,8 +122,12 @@ fun ScanScreen(
                     }
                 } else {
                     Column(Modifier.padding(28.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                        Say("OpenGarden needs the camera to read the code. It is used for nothing else.", look.type.note, color = look.colors.onInk, align = TextAlign.Center)
-                        PillButton("Allow the camera", onAllowCamera, strong = true)
+                        Say(
+                            if (alsoNetwork) "OpenGarden needs the camera to read the code, and to reach your devices on this Wi-Fi (Android calls it Nearby devices). The camera is used for nothing else."
+                            else "OpenGarden needs the camera to read the code. It is used for nothing else.",
+                            look.type.note, color = look.colors.onInk, align = TextAlign.Center,
+                        )
+                        PillButton(if (alsoNetwork) "Allow" else "Allow the camera", onAllowCamera, strong = true)
                     }
                 }
             }

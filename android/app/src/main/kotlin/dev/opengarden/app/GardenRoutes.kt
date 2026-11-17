@@ -172,12 +172,23 @@ fun WelcomeRoute(onStarted: () -> Unit, onJoin: () -> Unit) {
     }
 }
 
+/**
+ * What scanning a code needs: the camera, and (from Android 17) leave to reach devices on the local
+ * network, since the code is acted on at once, over Wi-Fi. Asked together before scanning: asked
+ * only later, in setup's "Nearby devices", a new phone's join couldn't reach the device whose code
+ * it read, and went back to scanning without a word.
+ */
+private val scanNeeds = listOfNotNull(
+    Manifest.permission.CAMERA,
+    Manifest.permission.ACCESS_LOCAL_NETWORK.takeIf { Build.VERSION.SDK_INT >= 37 },
+)
+
 /** A new phone scanning the code on a device that's already in the garden. */
 @Composable
 fun JoinScanRoute(onJoined: () -> Unit, onBack: () -> Unit) {
     val host = LocalContext.current.app.garden
     val scope = rememberCoroutineScope()
-    val camera = rememberAsk(listOf(Manifest.permission.CAMERA))
+    val camera = rememberAsk(scanNeeds)
     var scanning by remember { mutableStateOf<Scanning>(Scanning.Looking) }
     Forgetting(scanning) { scanning = Scanning.Looking }
     GardenSurface {
@@ -188,6 +199,7 @@ fun JoinScanRoute(onJoined: () -> Unit, onBack: () -> Unit) {
             cameraAllowed = camera.granted,
             onAllowCamera = camera.ask,
             scanning = scanning,
+            alsoNetwork = scanNeeds.size > 1,
             onFix = { scanning = Scanning.Looking },
             onBack = onBack,
         ) { modifier ->
@@ -217,7 +229,7 @@ fun JoinScanRoute(onJoined: () -> Unit, onBack: () -> Unit) {
 fun MacScanRoute(onDone: () -> Unit, onBack: () -> Unit) {
     val host = LocalContext.current.app.garden
     val scope = rememberCoroutineScope()
-    val camera = rememberAsk(listOf(Manifest.permission.CAMERA))
+    val camera = rememberAsk(scanNeeds)
     var scanning by remember { mutableStateOf<Scanning>(Scanning.Looking) }
     Forgetting(scanning) { scanning = Scanning.Looking }
     GardenSurface {
@@ -228,6 +240,7 @@ fun MacScanRoute(onDone: () -> Unit, onBack: () -> Unit) {
             cameraAllowed = camera.granted,
             onAllowCamera = camera.ask,
             scanning = scanning,
+            alsoNetwork = scanNeeds.size > 1,
             onFix = { scanning = Scanning.Looking },
             onBack = onBack,
         ) { modifier ->
