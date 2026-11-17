@@ -15,6 +15,8 @@ export JAVA_HOME
 ./gradlew -q :mac:bundleJars :mac:snapshots 2>&1 | grep -v "^WARNING\|^drew " || true
 sh mac/native/build.sh
 sh mac/media/build.sh
+sh mac/share/build.sh
+sh mac/drag/build.sh
 value() { sed -n "s/^$1=//p" version.properties; }
 version="$(value major).$(value minor).$(value patch)"
 
@@ -27,6 +29,9 @@ mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$app/Contents/app"
 cp mac/build/bundle/app/*.jar "$app/Contents/app/"
 cp -R "$JAVA_HOME" "$app/Contents/runtime"
 cp mac/build/native/opengarden-native "$app/Contents/MacOS/opengarden-native"
+# Dragging files that are on another device out of the window (MacDragOut): loaded into the app itself.
+mkdir -p "$app/Contents/app/native"
+cp mac/build/drag/libopengarden-drag.dylib "$app/Contents/app/native/"
 
 # The icon in every size macOS asks for, from the one the app draws of itself.
 set="$work/OpenGarden.iconset"
@@ -44,6 +49,13 @@ mkdir -p "$app/Contents/Helpers"
 # Without the extended attributes a build under Documents picks up, which signing refuses.
 ditto --norsrc --noextattr --noacl "mac/build/media/OpenGarden Media.app" "$media"
 cp "$app/Contents/Resources/OpenGarden.icns" "$media/Contents/Resources/OpenGarden.icns"
+
+# OpenGarden in the Share menu (mac/share): an app extension, in the app's PlugIns, run by macOS in
+# a sandbox of its own; it asks the app over this Mac's loopback (MacShareMenu).
+share="$app/Contents/PlugIns/OpenGarden Share.appex"
+mkdir -p "$app/Contents/PlugIns"
+ditto --norsrc --noextattr --noacl "mac/build/share/OpenGarden Share.appex" "$share"
+cp "$app/Contents/Resources/OpenGarden.icns" "$share/Contents/Resources/OpenGarden.icns"
 
 cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>

@@ -20,8 +20,24 @@ app="$1"
 [ -d "$app/Contents" ] || { echo "sign.sh: no app at $app" >&2; exit 1; }
 
 identity="${OPENGARDEN_SIGN_IDENTITY:-$(security find-identity -v -p codesigning 2>/dev/null | sed -n 's/.*"\(Developer ID Application: [^"]*\)".*/\1/p' | head -1)}"
+# The Share extension runs in a sandbox (macOS loads no app extension without one), able only to
+# reach the app over this Mac's loopback and read what is shared with it.
+share_entitlements() {
+    printf '<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0">\n<dict>\n'
+    printf '    <key>com.apple.security.app-sandbox</key><true/>\n    <key>com.apple.security.network.client</key><true/>\n'
+    printf '</dict>\n</plist>\n'
+}
 if [ -z "$identity" ] || [ "$identity" = "-" ]; then
     codesign --force --deep --sign - "$app" 2>/dev/null || echo "Not signed; it still runs on this Mac." >&2
+    # The extension again, with its sandbox, then the app around it.
+    for extension in "$app"/Contents/PlugIns/*.appex; do
+        [ -d "$extension" ] || continue
+        plist="$(mktemp)"
+        share_entitlements > "$plist"
+        codesign --force --sign - --entitlements "$plist" "$extension" 2>/dev/null
+        rm -f "$plist"
+        codesign --force --sign - "$app" 2>/dev/null || true
+    done
     exit 0
 fi
 team="$(printf '%s' "$identity" | sed -n 's/.*(\([A-Z0-9]*\))$/\1/p')"
@@ -61,6 +77,7 @@ entitlements com.apple.security.cs.allow-jit com.apple.security.cs.allow-unsigne
 entitlements $private com.apple.security.device.camera > "$work/native.plist"
 # OpenGarden Media writes a phone's camera into OpenGarden Camera, a camera device.
 entitlements com.apple.security.device.camera > "$work/media.plist"
+share_entitlements > "$work/share.plist"
 
 camera="$app/Contents/Library/SystemExtensions/dev.opengarden.mac.camera.systemextension"
 if [ -f "$profiles/app.provisionprofile" ] && [ -f "$profiles/camera.provisionprofile" ] && [ -d "$camera" ]; then
@@ -81,7 +98,7 @@ else
 fi
 
 # Inside out: every library and program of the Java runtime and Skia, then the camera, the
-# native layer and any app inside, then the app itself.
+# native layer, the Share extension and any app inside, then the app itself.
 find "$app/Contents/runtime" "$app/Contents/app" -type f \( -name '*.dylib' -o -name '*.jnilib' -o -perm -111 \) | while read -r file; do
     if file "$file" | grep -q 'Mach-O'; then sign "$file" >/dev/null; fi
 done
@@ -92,6 +109,9 @@ for helper in "$app"/Contents/MacOS/*; do
         opengarden-native) sign --entitlements "$work/native.plist" "$helper" ;;
         *) if file "$helper" | grep -q 'Mach-O'; then sign "$helper"; fi ;;
     esac
+done
+for extension in "$app"/Contents/PlugIns/*.appex; do
+    [ -d "$extension" ] && sign --entitlements "$work/share.plist" "$extension"
 done
 find "$app/Contents" -mindepth 2 -name '*.app' -type d -prune | while read -r inner; do
     case "$(basename "$inner")" in

@@ -243,7 +243,7 @@ private fun FileList(model: DevicePageModel, nav: PageNavigation, listing: Paged
         LazyColumn(Modifier.fillMaxWidth()) {
             itemsIndexed(listing.items, key = { _, entry -> entry.path }) { index, entry ->
                 if (index > 0) Box(Modifier.padding(start = if (compact) 60.dp else 64.dp, end = if (compact) 0.dp else 20.dp).fillMaxWidth().height(1.dp).background(look.colors.hairline))
-                FileRow(model, nav, entry, compact)
+                FileRow(model, nav, entry, compact, chosenFiles = { listing.items.filter { it.path in nav.selected && !it.folder } })
                 if (index == listing.items.lastIndex && listing.hasMore) LaunchedEffect(listing.items.size) { listing.loadMore() }
             }
             item { Spacer(Modifier.height(if (compact) 0.dp else 12.dp)) }
@@ -253,7 +253,7 @@ private fun FileList(model: DevicePageModel, nav: PageNavigation, listing: Paged
 
 /** One file or folder. A folder opens; a file opens here, or is chosen while choosing. */
 @Composable
-private fun FileRow(model: DevicePageModel, nav: PageNavigation, entry: FileEntry, compact: Boolean, where: String? = null) {
+private fun FileRow(model: DevicePageModel, nav: PageNavigation, entry: FileEntry, compact: Boolean, where: String? = null, chosenFiles: () -> List<FileEntry> = { emptyList() }) {
     val host = LocalPageHost.current
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     var opening by remember(entry.path) { mutableStateOf<String?>(null) }
@@ -276,7 +276,12 @@ private fun FileRow(model: DevicePageModel, nav: PageNavigation, entry: FileEntr
     }
     val size = if (entry.folder) entry.items?.let(PageWords::items) ?: "Folder" else PageWords.size(entry.size)
     val modified = if (entry.modified > 0) PageWords.modified(entry.modified) else ""
-    Pressable(open, RoundedCornerShape(0.dp), if (chosen) look.colors.tint else look.colors.card, Modifier.fillMaxWidth().height(if (compact) 60.dp else 52.dp), gives = false, align = Alignment.CenterStart) {
+    // A file can be dragged out onto this computer; when chosen ones are, all of them go.
+    val drag = if (entry.folder || host == null) Modifier else host.dragSource {
+        val files = if (chosen) chosenFiles().ifEmpty { listOf(entry) } else listOf(entry)
+        files.map { DragItem(model.id, Remote.FileAt(it.path), it.name, it.size) }
+    }
+    Pressable(open, RoundedCornerShape(0.dp), if (chosen) look.colors.tint else look.colors.card, drag.fillMaxWidth().height(if (compact) 60.dp else 52.dp), gives = false, align = Alignment.CenterStart) {
         Row(Modifier.padding(horizontal = if (compact) 16.dp else 20.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(if (compact) 12.dp else 16.dp)) {
             if (nav.selecting && !entry.folder) ChooseMark(chosen, onCard = true)
             Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {

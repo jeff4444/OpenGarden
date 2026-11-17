@@ -603,6 +603,56 @@ by `format`, top left 0,0:
 - `text {s}`: typed text, as one piece
 - `nav {k: back|home|recents|notifications|power|volume_up|volume_down}`: a phone's own keys
 
+## The system's share menus
+
+Not between devices: how each platform's share menu reaches the garden. What is sent goes as any
+copy from a device's page (`stream.write` on channel 16), so it shows in the app, waits for a
+device that is away and survives the app closing. Every menu offers the same devices
+(`ui/ShareTargets`): the other phones and computers whose catalogue has Files or Photos with
+`write`, those linked first; a phone gets photos and videos in its gallery and the rest in
+Download, a computer everything in Downloads.
+
+**Android.** Each such device is a sharing shortcut (`send:` and its id, category
+`dev.opengarden.category.SEND_TO_DEVICE`, long-lived) at the top of the share sheet; one that is
+away says "(away)" and has a paler picture. Choosing one starts the share screen with that
+shortcut's id, which hands what was shared to a foreground service (`dataSync`) and closes: the
+service copies it into the app's folder (the sharing app's read permission lasts only while it
+runs) and queues it; a notification says how it goes, then sent, waiting or why not, with Cancel
+and Try again. The same shortcuts are on the home screen's long press of OpenGarden, where one
+opens the file chooser for that device (Android 17 drops a share target kept off it).
+
+**The Mac's Share menu.** An app extension inside the app (`OpenGarden Share.appex`, mac/share),
+which macOS runs sandboxed with only `network.client`: it reaches the app over this Mac's loopback,
+on the first of 47827, 47837, 47847 that answers. Each message is a line of JSON; a `send` is
+followed by the files' bytes, one after the other.
+
+| Message | Answer |
+|---|---|
+| `{hello: 1, secret}` | `{ok: true, v: 1}`, or `{ok: false, words}` and the connection closes |
+| `{op: "devices", dark}` | `{inGarden, devices: [{id, name, kind, here, line, takesFiles, picture}]}`, `picture` a PNG (base64), drawn in the light look or the dark |
+| `{op: "send", to, files: [{name, size}]}` and the bytes | `{ok, words, count}` once the app has them all |
+
+The secret is 32 random bytes (hex) the extension keeps in its own container
+(`Library/Application Support/OpenGarden/secret`), which no other sandboxed app can read; the app
+reads the same file (macOS lets an app read the container of an extension by the same developer)
+and answers nothing else to anyone who can't say it. Names are cut to their last part and kept
+apart within a share; the copies go into the app's own folder (`shared/`), each deleted once its
+transfer is done. macOS lists a new Share extension only once it is switched on: the app
+switches its own on (`pluginkit -e use`) the first time it runs with one, and never again.
+
+**Windows' Send to.** Explorer's newer Share sheet takes only packaged apps, so the PC uses Send
+to: a shortcut for each such device in the person's `SendTo` folder (named for the device, with
+its picture as the icon), made by the installed app and kept in step with the garden. It starts
+`OpenGarden.exe --send-to <device id> <files…>`; a copy already running is handed them over the
+PC's loopback (`send`, the id and the paths, separated by tabs) and sends them where they are.
+
+**Dragging out of a device's page.** A file or photo dragged out of a computer's page is the
+system's own drag of a file that isn't here yet: on a Mac file promises (mac/drag; Finder names the
+folder it was dropped in and waits), on Windows virtual files (windows/native/drag; Explorer asks
+for the bytes after the drop, on its own thread). Either way the file is fetched with
+`stream.read` into that folder (on Windows the app's `drag/` first), and the system is told when
+it is in place.
+
 ## Beacons
 
 A Bluetooth LE broadcast of one 128-bit service UUID:

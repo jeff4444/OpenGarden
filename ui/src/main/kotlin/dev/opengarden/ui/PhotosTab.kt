@@ -209,11 +209,17 @@ private fun Cell(model: DevicePageModel, nav: PageNavigation, photo: Photo, list
     val shape = RoundedCornerShape(10.dp)
     val says = (if (photo.video) "Video" else "Photo") + ", " + PageWords.clock(photo.taken) +
         (photo.durationMs?.let { ", " + PageWords.length(it) } ?: "") + (if (chosen) ", chosen" else "")
+    // A photo can be dragged out onto this computer; when chosen ones are, all of them go.
+    val host = LocalPageHost.current
+    val drag = host?.dragSource {
+        val photos = if (chosen) list.items.filter { it.id in nav.selected }.ifEmpty { listOf(photo) } else listOf(photo)
+        photos.map { DragItem(model.id, Remote.PhotoOf(it.id), photoName(it), it.size ?: 0) }
+    } ?: Modifier
     Pressable(
         { if (nav.selecting) nav.toggle(photo.id) else nav.viewing = photo },
         shape,
         Color.Transparent,
-        modifier.aspectRatio(1f),
+        drag.then(modifier).aspectRatio(1f),
         gives = false,
         says = says,
     ) {

@@ -108,10 +108,7 @@ fun PhoneFront(front: DevicePictureFiles.Front, frame: Painter, modifier: Modifi
     val colors = look.colors
     Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         Box(Modifier.aspectRatio(front.shape, matchHeightConstraintsFirst = true)) {
-            Canvas(Modifier.fillMaxSize()) {
-                val w = size.width * front.width
-                screen(colors, Offset(size.width * front.left, size.height * front.top), Size(w, size.height * front.height), w * front.corner)
-            }
+            Canvas(Modifier.fillMaxSize()) { phoneScreen(colors, front) }
             Image(frame, null, Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds)
         }
     }
@@ -121,15 +118,7 @@ fun PhoneFront(front: DevicePictureFiles.Front, frame: Painter, modifier: Modifi
 @Composable
 fun PlainPhone(modifier: Modifier = Modifier) {
     val colors = look.colors
-    Canvas(modifier.fillMaxSize()) {
-        val h = size.height
-        val w = h * 0.47f
-        val x = (size.width - w) / 2
-        drawRoundRect(Color(0xFF8E9096), Offset(x, 0f), Size(w, h), CornerRadius(w * 0.16f))
-        val edge = w * 0.045f
-        screen(colors, Offset(x + edge, edge), Size(w - 2 * edge, h - 2 * edge), w * 0.13f)
-        drawCircle(Color(0xFF3A3A3E), w * 0.035f, Offset(size.width / 2, edge + w * 0.09f))
-    }
+    Canvas(modifier.fillMaxSize()) { plainPhone(colors) }
 }
 
 /**
@@ -139,21 +128,7 @@ fun PlainPhone(modifier: Modifier = Modifier) {
 @Composable
 fun PlainLaptop(modifier: Modifier = Modifier) {
     val colors = look.colors
-    Canvas(modifier.fillMaxSize()) {
-        val w = size.width
-        val lidW = w * 0.78f
-        val lidH = lidW * 0.66f
-        val baseH = w * 0.045f
-        val top = (size.height - lidH - baseH) / 2
-        val lidX = (w - lidW) / 2
-        drawRoundRect(Color(0xFFB9BCC2), Offset(lidX, top), Size(lidW, lidH), CornerRadius(lidW * 0.045f))
-        val edge = lidW * 0.022f
-        screen(colors, Offset(lidX + edge, top + edge), Size(lidW - 2 * edge, lidH - edge * 1.6f), lidW * 0.03f)
-        drawRoundRect(Color(0xFF0E0E10), Offset(w / 2 - lidW * 0.07f, top + edge), Size(lidW * 0.14f, lidH * 0.035f), CornerRadius(lidH * 0.02f))
-        val baseW = w * 0.98f
-        drawRoundRect(Color(0xFFCDD0D5), Offset((w - baseW) / 2, top + lidH), Size(baseW, baseH), CornerRadius(baseH * 0.5f))
-        drawRoundRect(Color(0xFFA7AAB0), Offset(w / 2 - baseW * 0.07f, top + lidH), Size(baseW * 0.14f, baseH * 0.38f), CornerRadius(baseH * 0.2f))
-    }
+    Canvas(modifier.fillMaxSize()) { plainLaptop(colors) }
 }
 
 /**
@@ -169,20 +144,67 @@ fun PlainComputer(of: PictureOf, modifier: Modifier = Modifier) {
 @Composable
 fun PlainDesktop(modifier: Modifier = Modifier) {
     val colors = look.colors
-    Canvas(modifier.fillMaxSize()) {
-        val w = size.width
-        val screenW = w * 0.82f
-        val screenH = screenW * 0.6f
-        val neckH = screenH * 0.2f
-        val footH = w * 0.035f
-        val top = (size.height - screenH - neckH - footH) / 2
-        val x = (w - screenW) / 2
-        drawRoundRect(Color(0xFF2E3034), Offset(x, top), Size(screenW, screenH), CornerRadius(screenW * 0.03f))
-        val edge = screenW * 0.025f
-        screen(colors, Offset(x + edge, top + edge), Size(screenW - 2 * edge, screenH - 2 * edge), screenW * 0.015f)
-        val neckW = screenW * 0.12f
-        drawRect(Color(0xFFA7AAB0), Offset(w / 2 - neckW / 2, top + screenH), Size(neckW, neckH))
-        val footW = screenW * 0.42f
-        drawRoundRect(Color(0xFFB9BCC2), Offset(w / 2 - footW / 2, top + screenH + neckH), Size(footW, footH), CornerRadius(footH * 0.5f))
-    }
+    Canvas(modifier.fillMaxSize()) { plainDesktop(colors) }
+}
+
+/*
+ * The drawings themselves, for any canvas: the composables above, and a picture drawn off screen
+ * (a device in Android's share sheet).
+ */
+
+/** A phone's screen where [front] says it is, in the area drawn. */
+fun DrawScope.phoneScreen(colors: Palette, front: DevicePictureFiles.Front) {
+    val w = size.width * front.width
+    screen(colors, Offset(size.width * front.left, size.height * front.top), Size(w, size.height * front.height), w * front.corner)
+}
+
+/** A phone there is no picture of, centred in the area drawn. */
+fun DrawScope.plainPhone(colors: Palette) {
+    val h = size.height
+    val w = h * 0.47f
+    val x = (size.width - w) / 2
+    drawRoundRect(Color(0xFF8E9096), Offset(x, 0f), Size(w, h), CornerRadius(w * 0.16f))
+    val edge = w * 0.045f
+    screen(colors, Offset(x + edge, edge), Size(w - 2 * edge, h - 2 * edge), w * 0.13f)
+    drawCircle(Color(0xFF3A3A3E), w * 0.035f, Offset(size.width / 2, edge + w * 0.09f))
+}
+
+/** A laptop, centred in the area drawn. */
+fun DrawScope.plainLaptop(colors: Palette) {
+    val w = size.width
+    val lidW = w * 0.78f
+    val lidH = lidW * 0.66f
+    val baseH = w * 0.045f
+    val top = (size.height - lidH - baseH) / 2
+    val lidX = (w - lidW) / 2
+    drawRoundRect(Color(0xFFB9BCC2), Offset(lidX, top), Size(lidW, lidH), CornerRadius(lidW * 0.045f))
+    val edge = lidW * 0.022f
+    screen(colors, Offset(lidX + edge, top + edge), Size(lidW - 2 * edge, lidH - edge * 1.6f), lidW * 0.03f)
+    drawRoundRect(Color(0xFF0E0E10), Offset(w / 2 - lidW * 0.07f, top + edge), Size(lidW * 0.14f, lidH * 0.035f), CornerRadius(lidH * 0.02f))
+    val baseW = w * 0.98f
+    drawRoundRect(Color(0xFFCDD0D5), Offset((w - baseW) / 2, top + lidH), Size(baseW, baseH), CornerRadius(baseH * 0.5f))
+    drawRoundRect(Color(0xFFA7AAB0), Offset(w / 2 - baseW * 0.07f, top + lidH), Size(baseW * 0.14f, baseH * 0.38f), CornerRadius(baseH * 0.2f))
+}
+
+/** A desktop computer's display on its stand, centred in the area drawn. */
+fun DrawScope.plainDesktop(colors: Palette) {
+    val w = size.width
+    val screenW = w * 0.82f
+    val screenH = screenW * 0.6f
+    val neckH = screenH * 0.2f
+    val footH = w * 0.035f
+    val top = (size.height - screenH - neckH - footH) / 2
+    val x = (w - screenW) / 2
+    drawRoundRect(Color(0xFF2E3034), Offset(x, top), Size(screenW, screenH), CornerRadius(screenW * 0.03f))
+    val edge = screenW * 0.025f
+    screen(colors, Offset(x + edge, top + edge), Size(screenW - 2 * edge, screenH - 2 * edge), screenW * 0.015f)
+    val neckW = screenW * 0.12f
+    drawRect(Color(0xFFA7AAB0), Offset(w / 2 - neckW / 2, top + screenH), Size(neckW, neckH))
+    val footW = screenW * 0.42f
+    drawRoundRect(Color(0xFFB9BCC2), Offset(w / 2 - footW / 2, top + screenH + neckH), Size(footW, footH), CornerRadius(footH * 0.5f))
+}
+
+/** A computer as its record describes it: a desktop when the PC says it is one, otherwise a laptop. */
+fun DrawScope.plainComputer(of: PictureOf, colors: Palette) {
+    if (of.kind == DeviceKind.PC && of.details["form"] == "desktop") plainDesktop(colors) else plainLaptop(colors)
 }

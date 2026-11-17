@@ -11,6 +11,17 @@
          <item name="android:navigationBarColor">@android:color/transparent</item>
     </style>
 
+    <!-- The share sheet's OpenGarden (dev.opengarden.app.pages.ShareActivity): see-through, so a
+         device's own target sends with nothing shown; the list draws its own ground. -->
+    <style name="Theme.OpenGarden.Share" parent="Theme.LibrePods">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowContentOverlay">@null</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="windowNoTitle">true</item>
+        <item name="windowActionBar">false</item>
+    </style>
+
     <!-- A computer's screen on the phone (dev.opengarden.app.live.ScreenViewer): dark, edge to edge. -->
     <style name="Theme.OpenGarden.Viewer" parent="android:Theme.Material.NoActionBar">
         <item name="android:windowBackground">@android:color/black</item>
