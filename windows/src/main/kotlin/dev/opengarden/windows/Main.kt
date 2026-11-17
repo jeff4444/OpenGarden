@@ -195,14 +195,14 @@ object WindowsHost : Host {
         thread(name = "send-to-send", isDaemon = true) { runCatching { share.send(device, files) } }
     }
 
+    /** Files and photos dragged out of a page into Explorer: virtual files, through the app's own library. */
+    override fun dragOut(): dev.opengarden.desktop.DragOutPlatform? = WindowsDragOut.takeIf { it.ready }
+
     /**
      * Explorer's Send to: an entry for each device that takes files ([WindowsSendTo]), made only
      * by the installed app. When Send to started this copy (OpenGarden wasn't running), it sends
      * those files once the garden knows the device.
      */
-    /** Files and photos dragged out of a page into Explorer: virtual files, through the app's own library. */
-    override fun dragOut(): dev.opengarden.desktop.DragOutPlatform? = WindowsDragOut.takeIf { it.ready }
-
     override fun shareMenu(share: dev.opengarden.desktop.DesktopShare) {
         this.share = share
         val app = WindowsAtLogin.app
