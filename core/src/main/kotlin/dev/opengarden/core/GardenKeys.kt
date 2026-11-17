@@ -212,7 +212,17 @@ class GardenKeys internal constructor(
     internal fun confirm(theirs: KeyState): Boolean {
         val mine = current
         if (mine.confirmed || theirs.kid != mine.id) return false
-        entries[entries.size - 1] = KeyEntry(theirs.g, mine.key, theirs.creator, theirs.members, theirs.sig, sealed = theirs.s == true)
+        val entry = KeyEntry(theirs.g, mine.key, theirs.creator, theirs.members?.toSortedMap(), theirs.sig, sealed = theirs.s == true)
+        // A key made after the first comes with who it is for: taken only as its maker signed it,
+        // with the identity the list itself gives the maker (security #20). This device knows no
+        // one yet, so that is all it can check; it learns the rest as it links.
+        if (entry.members != null) {
+            val creator = entry.creator ?: return false
+            val creatorKey = entry.members[creator] ?: return false
+            val signature = entry.signature?.let { runCatching { it.base64UrlToBytes() }.getOrNull() } ?: return false
+            if (!Identity.verify(creatorKey, signature, signed(theirs.garden, entry))) return false
+        }
+        entries[entries.size - 1] = entry
         if (provisional) {
             name = theirs.garden
             provisional = false

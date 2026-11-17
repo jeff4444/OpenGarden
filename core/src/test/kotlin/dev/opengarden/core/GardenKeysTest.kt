@@ -166,7 +166,15 @@ class GardenKeysTest {
         assertFalse(joined.keys.current.confirmed)
         assertNull(joined.keys.state())
         assertNotEquals(a.id, joined.id)
-        assertTrue(joined.keys.confirm(a.keys.state()!!))
+        // Details altered on the way, or signed by someone the list doesn't name as the maker: not taken.
+        val state = a.keys.state()!!
+        val stranger = Identity.create()
+        assertFalse(joined.keys.confirm(state.copy(members = state.members!! + (Registry.newDeviceId() to stranger.publicKey))))
+        assertFalse(joined.keys.confirm(state.copy(g = 5)))
+        assertFalse(joined.keys.confirm(state.copy(sig = null)))
+        assertFalse(joined.keys.confirm(state.copy(members = state.members!! + (state.creator!! to stranger.publicKey))))
+        assertFalse(joined.keys.current.confirmed)
+        assertTrue(joined.keys.confirm(state))
         assertEquals(a.id, joined.id)
         assertEquals(1, joined.keys.current.generation)
         assertEquals(a.keys.current.members, joined.keys.current.members)
