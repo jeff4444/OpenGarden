@@ -91,4 +91,19 @@ class ActivitiesTest {
         activities.listen { _, activity -> late += activity }
         assertEquals("A message was sent from Jeff's MacBook Pro", late.single()!!.title)
     }
+
+    @Test
+    fun `notices nobody clears are forgotten in time, and never the ongoing ones`() {
+        activities.taking("mac", "Jeff's MacBook Pro", 1)
+        repeat(Activities.KEEP_COUNT + 5) {
+            now += 1_000
+            activities.sentText("mac", "Jeff's MacBook Pro", null, imessage = false)
+        }
+        assertEquals(Activities.KEEP_COUNT, activities.current.count { !it.ongoing })
+        assertTrue(activities.current.any { it.ongoing })
+        now += Activities.KEEP_MS + 1
+        activities.sentText("mac", "Jeff's MacBook Pro", null, imessage = false)
+        assertEquals(1, activities.current.count { !it.ongoing })
+        assertTrue(activities.current.any { it.ongoing })
+    }
 }

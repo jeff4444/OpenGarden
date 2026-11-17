@@ -109,6 +109,24 @@ class Activities(private val clock: () -> Long = System::currentTimeMillis) {
         if (stop != null) stoppers[activity.key] = stop else stoppers.remove(activity.key)
         now[activity.key] = activity
         tell(activity.key, activity)
+        forgetOld()
+    }
+
+    /**
+     * Notices that are over (not ongoing) and that nobody shows or clears (notifications off, a
+     * phone that never lets the person see them) aren't kept for ever: older than [KEEP_MS], or
+     * beyond the newest [KEEP_COUNT], they are forgotten here without a word. What a platform
+     * already shows stays shown until the person clears it.
+     */
+    private fun forgetOld() {
+        val at = clock()
+        val over = now.values.filter { !it.ongoing }.sortedByDescending { it.at }
+        for ((index, activity) in over.withIndex()) {
+            if (index >= KEEP_COUNT || at - activity.at > KEEP_MS) {
+                now.remove(activity.key, activity)
+                stoppers.remove(activity.key)
+            }
+        }
     }
 
     /** It is over. */
@@ -184,6 +202,8 @@ class Activities(private val clock: () -> Long = System::currentTimeMillis) {
     companion object {
         const val LOOK_AGAIN_MS = 30 * 60_000L
         const val GATHER_MS = 15_000L
+        const val KEEP_MS = 6 * 60 * 60_000L
+        const val KEEP_COUNT = 30
     }
 }
 
