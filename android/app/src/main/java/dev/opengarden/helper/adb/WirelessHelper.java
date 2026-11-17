@@ -506,6 +506,11 @@ public final class WirelessHelper {
         }
     }
 
+    /** For the debug build's NsdProbe: [localAddresses]. */
+    public static Set<InetAddress> localAddressesForProbe() {
+        return localAddresses();
+    }
+
     /** Every address on this phone's own network interfaces. */
     static Set<InetAddress> localAddresses() {
         Set<InetAddress> out = new HashSet<>();

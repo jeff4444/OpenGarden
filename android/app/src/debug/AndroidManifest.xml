@@ -84,6 +84,16 @@
             android:excludeFromRecents="true"
             android:taskAffinity="dev.opengarden.windowcheck"
             android:theme="@android:style/Theme.Material.NoActionBar" />
+        <!-- adb shell am start -n dev.opengarden.dev/dev.opengarden.helper.NsdProbe -es what advertise|find|stop
+             (two dashes before "es"): whether one app's mDNS service is found by another app on
+             this phone, as one posing as Wireless debugging would be. See NsdProbe. -->
+        <activity
+            android:name="dev.opengarden.helper.NsdProbe"
+            android:exported="true"
+            android:permission="android.permission.DUMP"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
         <provider
             android:name="dev.opengarden.helper.TestProvider"
             android:authorities="${applicationId}.test"
