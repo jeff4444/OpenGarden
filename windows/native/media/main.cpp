@@ -12,6 +12,7 @@
 #include "decoder.h"
 #include "encoder.h"
 #include "opus.h"
+#include "preview.h"
 #include "screens.h"
 #include "selftest.h"
 #include "send.h"
@@ -20,6 +21,8 @@
 
 #include <mfapi.h>
 #include <mfreadwrite.h>
+#include <wincodec.h>
+#include <wincrypt.h>
 #include <timeapi.h>
 
 #include <cmath>
@@ -201,7 +204,26 @@ int testDecode(int seconds) {
  * stream would be here, a picture at a time, the codec setup kept apart and put before each key
  * frame as a session's CONFIG frames are.
  */
-int testDecodeFile(std::wstring const& path, std::wstring const& codec, int width, int height) {
+/** A JPEG's size, from base64 (WIC reads its header). */
+std::pair<UINT, UINT> jpegSize(std::string const& base64) {
+    DWORD length = 0;
+    CryptStringToBinaryA(base64.c_str(), static_cast<DWORD>(base64.size()), CRYPT_STRING_BASE64, nullptr, &length, nullptr, nullptr);
+    std::vector<BYTE> bytes(length);
+    if (!CryptStringToBinaryA(base64.c_str(), static_cast<DWORD>(base64.size()), CRYPT_STRING_BASE64, bytes.data(), &length, nullptr, nullptr)) return {0, 0};
+    auto wic = winrt::create_instance<IWICImagingFactory>(CLSID_WICImagingFactory);
+    winrt::com_ptr<IWICStream> stream;
+    wic->CreateStream(stream.put());
+    stream->InitializeFromMemory(bytes.data(), length);
+    winrt::com_ptr<IWICBitmapDecoder> decoder;
+    if (FAILED(wic->CreateDecoderFromStream(stream.get(), nullptr, WICDecodeMetadataCacheOnDemand, decoder.put()))) return {0, 0};
+    winrt::com_ptr<IWICBitmapFrameDecode> frame;
+    decoder->GetFrame(0, frame.put());
+    UINT w = 0, h = 0;
+    frame->GetSize(&w, &h);
+    return {w, h};
+}
+
+int testDecodeFile(std::wstring const& path, std::wstring const& codec, int width, int height, bool turn) {
     winrt::init_apartment(winrt::apartment_type::multi_threaded);
     try {
         std::ifstream file(path, std::ios::binary);
@@ -224,6 +246,15 @@ int testDecodeFile(std::wstring const& path, std::wstring const& codec, int widt
         auto gpu = live::Gpu::make();
         live::VideoDecoder decoder(gpu, h265 ? live::VideoCodec::H265 : live::VideoCodec::H264, width, height);
         print("decoder: " + bridge::utf8(decoder.name) + (decoder.onGpu ? " (on the graphics card)" : " (in memory)"));
+        // With [turn]: the preview output too, its pictures' sizes noted, the phone turned (rotation
+        // 0, then 90) half way, as a camera preview's format says mid-session.
+        std::vector<std::pair<UINT, UINT>> before, after;
+        bool turned = false;
+        std::unique_ptr<live::Previewer> previewer;
+        if (turn) {
+            previewer = std::make_unique<live::Previewer>(gpu, 0, [&](std::string const& jpeg) { (turned ? after : before).push_back(jpegSize(jpeg)); });
+            previewer->format(0, false);
+        }
         live::Bytes config, unit;
         bool key = false, waiting = true;
         int units = 0, pictures = 0, refused = 0, sameCall = 0;
@@ -253,9 +284,14 @@ int testDecodeFile(std::wstring const& path, std::wstring const& codec, int widt
             given.insert(given.end(), unit.begin(), unit.end());
             units++;
             int before = pictures;
+            if (previewer && !turned && units > 45) {
+                turned = true;
+                previewer->format(90, false);
+            }
             bool taken = decoder.decode(given, pts, [&](live::VideoDecoder::Picture const& picture) {
                 pictures++;
                 seen = std::to_string(picture.width) + "x" + std::to_string(picture.height);
+                if (previewer) previewer->offer(picture);
             });
             if (pictures > before) sameCall++;
             if (!taken) {
@@ -271,6 +307,20 @@ int testDecodeFile(std::wstring const& path, std::wstring const& codec, int widt
         }
         print("fed " + std::to_string(units) + " pictures; decoded " + std::to_string(pictures) + " of " + seen + ", " + std::to_string(sameCall) +
               " as soon as fed, " + std::to_string(refused) + " refused");
+        if (turn) {
+            auto shape = [](std::vector<std::pair<UINT, UINT>> const& sizes) {
+                std::map<std::string, int> counted;
+                for (auto [w, h] : sizes) counted[std::to_string(w) + "x" + std::to_string(h)]++;
+                std::string out;
+                for (auto const& [size, n] : counted) out += (out.empty() ? "" : ", ") + std::to_string(n) + " at " + size;
+                return out.empty() ? std::string("none") : out;
+            };
+            print("previews upright (rotation 0): " + shape(before) + "; turned (rotation 90): " + shape(after));
+            bool good = !before.empty() && !after.empty();
+            for (auto [w, h] : before) good = good && h > w;
+            for (auto [w, h] : after) good = good && w > h;
+            return pictures > 0 && refused == 0 && good ? 0 : 1;
+        }
         return pictures > 0 && refused == 0 ? 0 : 1;
     } catch (std::exception const& e) {
         print(std::string("failed: ") + e.what());
@@ -681,7 +731,8 @@ int wmain(int argc, wchar_t** argv) {
         if (arg == L"--install-camera" && i + 1 < argc) return live::installCamera(argv[i + 1]);
         if (arg == L"--uninstall-camera") return live::uninstallCamera();
         if (arg == L"--test-decode-file" && i + 2 < argc)
-            return testDecodeFile(argv[i + 1], argv[i + 2], i + 4 < argc ? _wtoi(argv[i + 3]) : 0, i + 4 < argc ? _wtoi(argv[i + 4]) : 0);
+            return testDecodeFile(argv[i + 1], argv[i + 2], i + 4 < argc ? _wtoi(argv[i + 3]) : 0, i + 4 < argc ? _wtoi(argv[i + 4]) : 0,
+                                  i + 5 < argc && std::wstring(argv[i + 5]) == L"turn");
         if (arg == L"--test-sizes") return testSizes();
         if (arg == L"--test-forward" && i + 1 < argc) return testForward(argv[i + 1]);
         if (arg == L"--test-decode") return testDecode(i + 1 < argc ? _wtoi(argv[i + 1]) : 3);
