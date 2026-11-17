@@ -58,6 +58,9 @@ import java.util.TreeMap;
  *     two thirds, and saying what the camera made of each
  *   ... CameraTest switchtest <id> <other-id> <width> <height> <fps> <seconds> <out-path> [exact]
  *     as record, switching to the other camera half way, on the same Surface
+ *   ... CameraTest session <id> <maxSide> <seconds> [orient=<s>:<degrees>,...] [exact=<w>x<h>]
+ *     a whole CameraSession as the live hub runs one, into a sink that only counts: each
+ *     live.format (its rotation), the video packets and key frames, with turns forced as said.
  *   ... CameraTest orient [seconds]
  *     the accelerometer and the way round it takes the phone to be held, twice a second; then,
  *     for each camera and way round, the exact plans for 1280x720 and 1920x1080: the stream,
@@ -75,6 +78,15 @@ import java.util.TreeMap;
 public final class CameraTest {
 
     public static void main(String[] args) throws Exception {
+        if (args.length > 0 && args[0].equals("session")) {
+            // As the helper runs it: MainLooper makes the main looper on a thread of its own.
+            try {
+                session(args[1], Integer.parseInt(args[2]), Integer.parseInt(args[3]), Arrays.copyOfRange(args, 4, args.length));
+            } finally {
+                System.exit(0);
+            }
+            return;
+        }
         Looper.prepareMainLooper();
         Context context = ShellContext.get();
         String what = args.length > 0 ? args[0] : "list";
@@ -108,7 +120,7 @@ public final class CameraTest {
                     orient(context, args.length > 1 ? Integer.parseInt(args[1]) : 5);
                     break;
                 default:
-                    System.out.println("list | record | zoomtest | switchtest | latency | orient");
+                    System.out.println("list | record | zoomtest | switchtest | latency | session | orient");
             }
         } catch (CameraCapture.Failure f) {
             System.out.println("failed (" + f.why + "): " + f.getMessage());
@@ -295,6 +307,78 @@ public final class CameraTest {
     private static void describe(String which, float[] m) {
         System.out.printf(Locale.ROOT, "%s texture transform: tx = %+.0f x %+.0f y %+.0f, ty = %+.0f x %+.0f y %+.0f; mirrored by the camera %s (undone)%n",
                 which, m[0], m[4], m[12], m[1], m[5], m[13], CameraFrames.mirrored(m));
+    }
+
+    // ---- session
+
+    /** A CameraSession, as the hub starts one, into a counting sink; turns forced at the times given. */
+    static void session(String id, int maxSide, int seconds, String[] opts) throws Exception {
+        String orient = null;
+        int ew = 0, eh = 0;
+        for (String o : opts) {
+            String v = o.substring(o.indexOf('=') + 1);
+            if (o.startsWith("orient=")) orient = v;
+            else if (o.startsWith("exact=")) {
+                ew = Integer.parseInt(v.split("x")[0]);
+                eh = Integer.parseInt(v.split("x")[1]);
+            } else throw new IllegalArgumentException("unknown option " + o);
+        }
+        long t0 = System.nanoTime();
+        int[] packets = new int[1], keys = new int[1], sinceFormat = new int[1];
+        int[] formats = new int[1];
+        long[] lastKeyAt = new long[1];
+        LiveHub.Sink sink = new LiveHub.Sink() {
+            @Override
+            public synchronized void format(int width, int height, int rotation, boolean mirrored, String codec, int fps) {
+                formats[0]++;
+                System.out.printf(java.util.Locale.ROOT, "%7.3f s  format %dx%d@%d rotation %d%s %s (after %d packets)%n",
+                        (System.nanoTime() - t0) / 1e9, width, height, fps, rotation, mirrored ? " mirrored" : "", codec, packets[0]);
+                sinceFormat[0] = 0;
+            }
+
+            @Override
+            public synchronized void video(int flags, long pts, ByteBuffer data) {
+                if ((flags & 2) != 0) return; // codec config
+                packets[0]++;
+                sinceFormat[0]++;
+                if ((flags & 1) != 0) {
+                    keys[0]++;
+                    long now = System.nanoTime();
+                    System.out.printf(java.util.Locale.ROOT, "%7.3f s  key frame (packet %d, %d after the last format)%n",
+                            (now - t0) / 1e9, packets[0], sinceFormat[0]);
+                    lastKeyAt[0] = now;
+                }
+            }
+
+            @Override public void audioFormat(String codec, int rate, int channels) {}
+            @Override public void sound(int flags, long pts, byte[] data, int offset, int length) {}
+            @Override public void json(org.json.JSONObject message) {}
+            @Override public void ended(String why) { System.out.println("ended: " + why); }
+        };
+        org.json.JSONObject video = new org.json.JSONObject().put("maxSide", maxSide).put("fps", 30)
+                .put("codecs", new org.json.JSONArray().put("h264"));
+        if (ew > 0) video.put("exact", new org.json.JSONObject().put("width", ew).put("height", eh));
+        org.json.JSONObject start = new org.json.JSONObject().put("camera", id).put("video", video);
+        List<long[]> steps = new ArrayList<>();
+        if (orient != null) for (String step : orient.split(",")) {
+            String[] p = step.split(":");
+            steps.add(new long[] {(long) (Double.parseDouble(p[0]) * 1000), p[1].equals("auto") ? -1 : Integer.parseInt(p[1])});
+        }
+        CameraSession s = (CameraSession) new CameraSession.Maker().start(1, start, sink);
+        System.out.printf(java.util.Locale.ROOT, "%7.3f s  started%n", (System.nanoTime() - t0) / 1e9);
+        long began = System.currentTimeMillis();
+        for (long[] step : steps) {
+            long wait = began + step[0] - System.currentTimeMillis();
+            if (wait > 0) Thread.sleep(wait);
+            System.out.printf(java.util.Locale.ROOT, "%7.3f s  phone held at %s%n", (System.nanoTime() - t0) / 1e9,
+                    step[1] < 0 ? "its accelerometer's way" : step[1] + " degrees");
+            s.capture().forceTurn((int) step[1]);
+        }
+        long left = began + seconds * 1000L - System.currentTimeMillis();
+        if (left > 0) Thread.sleep(left);
+        s.stop();
+        System.out.printf(java.util.Locale.ROOT, "formats %d, packets %d, key frames %d, %.1f packets/s%n",
+                formats[0], packets[0], keys[0], packets[0] / (seconds * 1.0));
     }
 
     // ---- latency

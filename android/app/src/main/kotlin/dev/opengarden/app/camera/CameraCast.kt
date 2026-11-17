@@ -110,7 +110,15 @@ internal class CameraCast(
         override fun ended(why: String) {
             thread(name = "camera-ended", isDaemon = true) { stop(why, here = true) }
         }
+
+        // The phone settled on another way round: the watcher turns the picture anew (see turned).
+        override fun turned(held: Int) {
+            thread(name = "camera-turned", isDaemon = true) { turned() }
+        }
     }
+
+    /** The rotation the watcher was last told; under [lock]. */
+    private var sentRotation = -1
 
     /**
      * Opens the camera into a new encoder and listens for the watcher. Returns the port; throws
@@ -287,11 +295,37 @@ internal class CameraCast(
         }
     }
 
+    /** Under [lock]: live.format for [p], turned for the way the phone is held now (Plan.rotationFor). */
     private fun format(p: CameraCapture.Plan): String {
         val out = LiveJson.message("format")
         val picture = p.toJson()
         for (k in picture.keys()) out.put(k, picture.get(k))
+        val rotation = p.rotationFor(capture?.turn() ?: 0)
+        sentRotation = rotation
+        out.put("rotation", rotation)
         return out.put("codec", LiveJson.name(codec)).toString()
+    }
+
+    /**
+     * The phone was turned: a picture straight from the camera (not exact) stays the sensor's way
+     * round, so the watcher hears a new format with the rotation for the new way round, then a
+     * key frame. No new encoder, no new camera stream.
+     */
+    private fun turned() {
+        try {
+            synchronized(lock) {
+                val p = plan ?: return
+                val c = capture ?: return
+                if (p.exact || over.get()) return
+                if (p.rotationFor(c.turn()) == sentRotation) return
+                val l = line ?: return
+                l.sendJson(Tracks.CONTROL, format(p))
+                Log.i(TAG, "camera: the phone turned to ${c.turn()} degrees, the watcher turns the picture $sentRotation")
+            }
+            keyFrame(force = true)
+        } catch (e: IOException) {
+            stop(null, here = true)
+        }
     }
 
     // ---- Changing the picture

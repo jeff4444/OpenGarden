@@ -130,6 +130,12 @@ public final class CameraCapture {
 
         /** A focus at a point ({@link #focus}) settled: sharp, or as sharp as it got. */
         default void focused(boolean sharp) {}
+
+        /**
+         * A plan that isn't exact: the phone settled on another way round ({@link #turn}), so the
+         * watcher's rotation is now {@link Plan#rotationFor} it. The pictures stay as they are.
+         */
+        default void turned(int held) {}
     }
 
     /**
@@ -147,8 +153,8 @@ public final class CameraCapture {
         /**
          * Degrees clockwise the watcher turns the picture to show it upright, with the phone in its
          * natural (portrait) orientation; 0 when exact, whose picture is upright however the phone
-         * is held (CameraFrames follows it). Not exact, the phone held another way round isn't
-         * followed yet.
+         * is held (CameraFrames follows it). Not exact, the phone held another way round needs
+         * {@link #rotationFor}, sent anew as the phone turns (CameraSession).
          */
         public final int rotation;
         /** After turning, the watcher shows it mirrored left to right (a front camera, as a mirror); false when exact. */
@@ -226,7 +232,16 @@ public final class CameraCapture {
             return fastRange != null && exact && maxAnalog > 0;
         }
 
-        /** live.format's picture fields (the plumbing adds slot and codec). */
+        /**
+         * Degrees clockwise the watcher turns the picture to show it upright, with the phone held
+         * at [held] (PhoneTurn): the camera's own sum, as for JPEG_ORIENTATION (a back camera's
+         * sensor plus the turn, a front camera's minus it), the mirroring after it. 0 when exact.
+         */
+        public int rotationFor(int held) {
+            return exact ? 0 : Upright.total(sensorRotation, front, held);
+        }
+
+        /** live.format's picture fields with the phone in its natural orientation (the plumbing adds slot and codec). */
         public JSONObject toJson() throws JSONException {
             return new JSONObject().put("width", width).put("height", height).put("fps", fps)
                     .put("rotation", rotation).put("mirrored", mirrored);
@@ -244,7 +259,7 @@ public final class CameraCapture {
                 return Upright.streamPoint(u, v, k[0], k[1], total);
             }
             if (mirrored) u = 1 - u;
-            return Upright.streamPoint(u, v, 1, 1, sensorRotation);
+            return Upright.streamPoint(u, v, 1, 1, rotationFor(held));
         }
 
         @Override public String toString() {
@@ -348,7 +363,7 @@ public final class CameraCapture {
      * stream chosen for the way the phone is held now (its accelerometer: see {@link #turn}).
      */
     public Plan plan(String id, int width, int height, int fps, boolean exact) throws Failure {
-        return plan(id, width, height, fps, exact, exact ? heldNow() : 0);
+        return plan(id, width, height, fps, exact, heldNow());
     }
 
     /** As {@link #plan(String, int, int, int, boolean)}, for the phone held at [turn] (exact). */
@@ -450,7 +465,7 @@ public final class CameraCapture {
         handler.post(() -> {
             if (builder == null || plan == null) return;
             Plan p = plan;
-            float[] s = p.streamPoint(clamp01(x), clamp01(y), frames != null ? frames.turn() : p.turn);
+            float[] s = p.streamPoint(clamp01(x), clamp01(y), frames != null ? frames.turn() : turn());
             MeteringRectangle[] region = {region(p, s[0], s[1])};
             if (p.aeRegions > 0) builder.set(CaptureRequest.CONTROL_AE_REGIONS, region);
             if (p.afRegions <= 0 || !p.afAuto) {
@@ -504,9 +519,10 @@ public final class CameraCapture {
      * 180, 270), as its accelerometer says (0 where it can't); the debug harness may set it.
      * An exact picture follows it: CameraFrames turns the picture at once, and once a new way
      * round has held a second, the camera's stream changes to the one best for it, where that
-     * differs (see {@link #restream}).
+     * differs (see {@link #restream}). Any other picture is turned by its watcher: the listener
+     * hears each new way round ({@link Listener#turned}) and the session sends the rotation anew.
      */
-    int turn() {
+    public int turn() {
         int f = forcedTurn;
         if (f >= 0) return f;
         TurnSensor t = turns;
@@ -541,6 +557,14 @@ public final class CameraCapture {
     /** On the camera's thread: the phone was turned (or a turn forced). */
     private void turned() {
         Plan q = plan;
+        if (q != null && !q.exact) {
+            // Straight into the encoder: nothing to turn here, the watcher turns it (CameraSession).
+            int held = turn();
+            Log.i("camera " + q.camera + ": the phone held at " + held + " degrees, the watcher turns the picture "
+                    + q.rotationFor(held));
+            if (listener != null) listener.turned(held);
+            return;
+        }
         CameraFrames f = frames;
         if (q == null || !q.exact || f == null) return;
         int held = turn();

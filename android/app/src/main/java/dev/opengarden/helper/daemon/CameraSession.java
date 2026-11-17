@@ -67,6 +67,11 @@ final class CameraSession implements LiveHub.Source {
     private volatile VideoEncoder encoder;
     private String codec;
     private VideoEncoder.Want want;
+    /** The rotation the watcher was last told (see followTurn). */
+    private int sentRotation = -1;
+    /** A switch (change) is under way: it sends its own format, then follows the turn itself. */
+    private volatile boolean switching;
+    private volatile boolean stopped;
 
     /** What is being captured, and how it was asked for (a switch changes some of it). */
     private static final class CapturePlan {
@@ -105,6 +110,11 @@ final class CameraSession implements LiveHub.Source {
             public void ended(String why) {
                 sink.ended(why);
             }
+
+            @Override
+            public void turned(int held) {
+                followTurn();
+            }
         });
         try {
             CapturePlan p = plan(camera, want.maxSide, want.fps, want.exactWidth, want.exactHeight);
@@ -116,6 +126,7 @@ final class CameraSession implements LiveHub.Source {
             capture.start(p.plan, in);
             current = p;
             Log.i("slot " + slot + ": camera " + p.plan);
+            followTurn(); // turned while it started
         } catch (CameraCapture.Failure f) {
             stop();
             throw new LiveHub.Refused(f.getMessage());
@@ -123,6 +134,11 @@ final class CameraSession implements LiveHub.Source {
             stop();
             throw e;
         }
+    }
+
+    /** For the debug harness. */
+    CameraCapture capture() {
+        return capture;
     }
 
     @Override
@@ -185,6 +201,7 @@ final class CameraSession implements LiveHub.Source {
 
     @Override
     public void stop() {
+        stopped = true;
         CameraCapture c = capture;
         if (c != null) c.stop(); // before the encoder's Surface goes
         VideoEncoder e = encoder;
@@ -207,6 +224,16 @@ final class CameraSession implements LiveHub.Source {
             ew = exact == null ? 0 : exact.optInt("width", 0);
             eh = exact == null ? 0 : exact.optInt("height", 0);
         }
+        switching = true;
+        try {
+            switchTo(was, camera, maxSide, fps, ew, eh);
+        } finally {
+            switching = false;
+        }
+        followTurn(); // turned while it switched
+    }
+
+    private void switchTo(CapturePlan was, String camera, int maxSide, int fps, int ew, int eh) throws Exception {
         CapturePlan next;
         try {
             next = plan(camera, maxSide, fps, ew, eh);
@@ -279,8 +306,35 @@ final class CameraSession implements LiveHub.Source {
         return in;
     }
 
-    private void sendFormat(CapturePlan p) {
-        sink.format(p.plan.width, p.plan.height, p.plan.rotation, p.plan.mirrored, codec, p.plan.fps);
+    /**
+     * live.format for [p], its rotation for the way the phone is held now: a picture straight
+     * from the camera (not exact) stays the sensor's way round, and the watcher turns it.
+     */
+    private synchronized void sendFormat(CapturePlan p) {
+        int rotation = p.plan.rotationFor(capture.turn());
+        sentRotation = rotation;
+        sink.format(p.plan.width, p.plan.height, rotation, p.plan.mirrored, codec, p.plan.fps);
+    }
+
+    /**
+     * The phone was turned (CameraCapture.Listener.turned, on the camera's thread): a picture the
+     * watcher turns gets a new live.format with the rotation for the new way round, and a key
+     * frame, so a watcher that sets its decoder up anew on a format has one at once. The pictures
+     * themselves don't change: no new encoder, no new camera stream.
+     */
+    private void followTurn() {
+        if (switching || stopped) return;
+        CapturePlan p = current;
+        if (p == null || p.plan.exact) return;
+        synchronized (this) {
+            if (switching || stopped || p != current) return;
+            int rotation = p.plan.rotationFor(capture.turn());
+            if (rotation == sentRotation) return;
+            sendFormat(p);
+            Log.i("slot " + slot + ": the phone turned to " + capture.turn() + " degrees, the watcher turns the picture " + rotation);
+        }
+        VideoEncoder e = encoder;
+        if (e != null) e.requestKeyFrame();
     }
 
     private void state(float zoom, boolean torch) {
