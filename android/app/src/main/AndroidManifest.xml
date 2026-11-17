@@ -320,6 +320,12 @@
             android:name="dev.opengarden.app.activity.ActivityActions"
             android:exported="false" />
 
+        <!-- Allow or Don't allow, on the question asked before another device sees or uses this
+             phone (LiveQuestions). Only the app's own notifications reach it. -->
+        <receiver
+            android:name="dev.opengarden.app.live.LiveQuestionAnswers"
+            android:exported="false" />
+
         <!-- Live sessions: a computer's screen here, the notification while this phone sends or
              plays, the Play on tile and its chooser, Open on Mac in the share sheet, and showing
              this phone with Android's own screen sharing when there's no helper. -->

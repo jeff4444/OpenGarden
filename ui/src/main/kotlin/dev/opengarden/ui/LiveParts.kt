@@ -366,6 +366,45 @@ internal fun ColumnScope.ScreenSwitches(live: Live, self: String, phone: Boolean
             changes++
         }
     }
+    if (on) {
+        // Using it, not only watching it: off at first, and asked about even when on.
+        Hairline(inset = 16.dp)
+        SwitchRow(Icons.Write, "Let my devices use it", PageWords.controlLine(live.controlAllowed, self, phone), live.controlAllowed, "Let my devices use it") { want ->
+            live.controlAllowed = want
+            changes++
+        }
+    }
+    // Asked before another device sees or uses this one: every time, or once for each device.
+    Hairline(inset = 16.dp)
+    val allowed = live.allowedDevices().size
+    SwitchRow(Icons.Bell, "Ask every time", PageWords.askLine(live.askEveryTime, allowed), live.askEveryTime, "Ask every time") { want ->
+        live.askEveryTime = want
+        changes++
+    }
+    if (!live.askEveryTime && allowed > 0) {
+        Row(Modifier.fillMaxWidth().padding(start = 46.dp, end = 14.dp, bottom = 12.dp)) {
+            SmallButton("Ask them all again", {
+                live.forget(null)
+                changes++
+            }, small = true)
+        }
+    }
+}
+
+/**
+ * The question put to the person at this device before another one sees or uses it (see
+ * [Live.questions]): what is asked, whether a yes is remembered, and Don't allow / Allow.
+ */
+@Composable
+fun LiveQuestion(question: dev.opengarden.core.live.Question, self: String, onAnswer: (Boolean) -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Say(PageWords.question(question, self), look.type.bodyStrong)
+        Say(PageWords.questionLine(question), look.type.small, color = look.colors.quiet)
+        Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End)) {
+            SmallButton("Don’t allow", { onAnswer(false) }, height = 40.dp, padding = 18.dp)
+            TintButton("Allow", { onAnswer(true) }, height = 40.dp)
+        }
+    }
 }
 
 /** Whether this device has a Screen switch to show: it can send a screen, or it was switched off. */

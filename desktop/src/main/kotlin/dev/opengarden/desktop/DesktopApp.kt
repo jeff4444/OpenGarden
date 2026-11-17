@@ -466,6 +466,41 @@ fun desktopApp(host: Host, args: Array<String>) {
                 }
             }
         }
+
+        // Another device wants to see or use this computer: the person here is asked first, in a
+        // small window of its own above everything else (security #6). Closing it is a no; no
+        // answer at all is a no after a minute.
+        var asking by remember { mutableStateOf(live.questions) }
+        DisposableEffect(live) {
+            val listening = live.listen(object : dev.opengarden.core.live.LiveListener {
+                override fun questionsChanged(questions: List<dev.opengarden.core.live.Question>) {
+                    java.awt.EventQueue.invokeLater { asking = questions }
+                }
+            })
+            onDispose { listening.close() }
+        }
+        asking.firstOrNull()?.let { question ->
+            androidx.compose.runtime.key(question.id) {
+                Window(
+                    onCloseRequest = { live.answer(question.id, false) },
+                    title = "OpenGarden",
+                    icon = remember { host.windowIcon() },
+                    resizable = false,
+                    alwaysOnTop = true,
+                    state = rememberWindowState(size = DpSize(440.dp, 200.dp), position = WindowPosition.Aligned(Alignment.Center)),
+                ) {
+                    LaunchedEffect(Unit) {
+                        window.toFront()
+                        window.requestFocus()
+                    }
+                    DesktopLook(dark = dark, ownPicture = ownPicture, ownModel = platform.model, shared = shared, desktop = desktop) {
+                        Box(Modifier.fillMaxSize().background(LocalLook.current.colors.ground)) {
+                            dev.opengarden.ui.LiveQuestion(question, desktop.self) { allow -> live.answer(question.id, allow) }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 

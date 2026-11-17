@@ -510,6 +510,8 @@ ignored). Field names are those of the Kotlin types in `core/live/Live.kt`.
 | 6 | OPEN | `{id, url, at?}`: open `url` there ("Open on Mac"), `at` seconds into a video | DONE or REFUSE with that `id` |
 | 7 | DONE | `{id}`: it has been opened, or (to INVITE) it will ask | |
 | 8 | INVITE | `{id, request: Request}`: watch what I send. For what starts at the source (a phone's "Play on" tile, "Show this Mac on a phone") | DONE at once, then a REQUEST with that `request`; REFUSE if it doesn't show that kind. Where it goes there is the watcher's: a window for a picture, nowhere for sound alone |
+| 9 | ALLOW | `{kind}`: put what `kind` needs here to the person (a page's "Ask on …") | |
+| 10 | WAIT | `{id, ms}`: the person at the source is being asked about the REQUEST with that `id`; wait up to `ms` more for the answer (1.0.0-beta.3) | GRANT or REFUSE, later |
 
 A type a device doesn't know is ignored.
 
@@ -529,7 +531,22 @@ the source, whose words are better than any guess; an ask not answered in 20 s f
 "Pixel 10 Pro didn't answer." A source checks a REQUEST against its own offer and switches:
 a kind switched off (`NOT_OFFERED`, "Screen sharing is switched off on Pixel 10 Pro."), one it
 doesn't send now (`NEEDS_PERMISSION` with the offer's `needs` words if it has them, else
-`NOT_OFFERED`), a separate screen (`display: "new"`) not allowed. Then it makes the session id
+`NOT_OFFERED`), a separate screen (`display: "new"`) not allowed.
+
+**The person at the source is asked** (1.0.0-beta.3) before another device sees a screen, an
+app's picture or a camera: "Let Jeff's MacBook Pro see this phone's screen?", Don't allow /
+Allow, as a notification on a phone and a window on a computer (`Live.questions`). Meanwhile the
+source sends WAIT, and the asker waits that long more. No answer in a minute is a no; a no is
+REFUSE `NOT_OFFERED`, "Pixel 10 Pro didn't allow it.", and that device isn't asked again for 15
+s (a second REQUEST meanwhile is `BUSY`). Each device chooses, under "Shared with your garden",
+to be asked every time, or once for each device (at first): then a yes is remembered for that
+device until the person asks them all again. A request with `control` (to use the device, not
+only watch it) is granted with control only where the device's "Let my devices use it" switch
+is on (off at first), and asked about as such ("see and use"); otherwise it is granted without,
+and GRANT says `control: false`. The source's platform then drops whatever the watcher sends on
+the input track, and a window the person picked can't be switched to a whole display. What the
+source invited the asker to (INVITE, a minute before) isn't asked about, and keeps its `control`.
+Then it makes the session id
 (16 random bytes) and key (32 random bytes), has its platform listen (`LiveHost.send`, which may
 refuse with its own code and words, `BUSY` say), and answers GRANT with `session` and `key`
 both base64url without padding, the port, the codecs chosen, and `hosts`: its address on the

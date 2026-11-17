@@ -184,6 +184,28 @@ data class Grant(
     val key: String,
     val video: Codec? = null,
     val audio: Codec? = null,
+    /**
+     * Whether the watcher may use what it watches (a mouse and keyboard, touch): what it asked for,
+     * if the source's person allows it. Null from versions that didn't say (they took it as asked).
+     */
+    val control: Boolean? = null,
+)
+
+/**
+ * A question for the person at this device, put by [Live] before another device sees this one's
+ * screen or camera: may [device] (called [name]) see this device's [kind], and, with [control],
+ * use it? With [remember] an answer of yes holds for that device from then on (the person's
+ * choice, [Live.askEveryTime]); otherwise it is for this time only.
+ */
+data class Question(
+    val id: String,
+    val device: String,
+    val name: String,
+    val kind: Kind,
+    val control: Boolean,
+    val remember: Boolean,
+    /** When it was put, by this device's clock; it is taken as no after [LiveService.ASKED_MS]. */
+    val since: Long,
 )
 
 /**
@@ -265,6 +287,9 @@ interface LiveListener {
     /** [from] asked this device to open [url] ("Open on Mac"); the platform has opened it. */
     fun opened(from: String, url: String) {}
 
+    /** The questions waiting for the person here changed ([Live.questions]): show them, or take them away. */
+    fun questionsChanged(questions: List<Question>) {}
+
     /**
      * A control message on [session] that the platform doesn't handle itself, as the other end
      * sent it: `t` and its fields (`camera.state`, `camera.taken`).
@@ -343,6 +368,34 @@ interface Live {
 
     /** Whether other devices may make a separate screen here ("Apps on the Mac"). Off at first. */
     var separateAllowed: Boolean
+
+    /**
+     * Whether other devices may use this one, not only watch it: a computer's mouse and keyboard,
+     * a phone's touch. Off at first; even when on, the person here is asked (see [questions]).
+     */
+    var controlAllowed: Boolean
+        get() = false
+        set(@Suppress("UNUSED_PARAMETER") value) {}
+
+    /**
+     * Whether the person here is asked every time a device wants to see this device's screen or
+     * camera (true), or once for each device, which is then remembered (false, at first).
+     */
+    var askEveryTime: Boolean
+        get() = false
+        set(@Suppress("UNUSED_PARAMETER") value) {}
+
+    /** The devices this one was told to let see it (and, in the set, "use" if also to use it) without asking again. */
+    fun allowedDevices(): Map<String, Set<String>> = emptyMap()
+
+    /** Asks again, from now on, before [device] (every device, if null) sees or uses this one. */
+    fun forget(device: String?) {}
+
+    /** The questions waiting for the person here, oldest first: each wants [answer]. */
+    val questions: List<Question> get() = emptyList()
+
+    /** The person here answered [question]: yes ([allow]) or no. */
+    fun answer(question: String, allow: Boolean) {}
 }
 
 /**
