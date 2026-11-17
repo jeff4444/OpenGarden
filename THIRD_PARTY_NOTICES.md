@@ -37,9 +37,10 @@ it lacks the camera, pairing-code and helper libraries above).
 - **AirPods and Pixel Buds:** the renders LibrePods ships, and Google's Pixel Buds artwork as
   described in `android/app/.../components/pixelbuds/PixelBudsArt.kt`.
 - **Pixel phones** (`android/app/src/main/res/drawable-nodpi/img_phone_pixel_*.webp`): the
-  device frames that come with Android Studio (its "device art"), made smaller. They are
-  Google's artwork. **Check Google's terms for them before this repository or an app built
-  from it is made public.**
+  device frames that come with Android Studio (its "device art", in AOSP's
+  `platform/tools/adt/idea`, `artwork/resources/device-art-resources`), made smaller. They are
+  Google's artwork, used only to show which phone is which; no separate licence for them was
+  found. If Google asks, they will be replaced.
 - **Macs:** none are included. A Mac's picture is the one macOS has for that model, read by the
   Mac app on that Mac and shared with the garden; until then a Mac is drawn as a plain laptop.
 
