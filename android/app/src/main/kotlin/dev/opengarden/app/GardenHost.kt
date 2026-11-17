@@ -35,8 +35,11 @@ import dev.opengarden.app.pages.ShareCopies
 import dev.opengarden.app.pages.ShareNotices
 import dev.opengarden.app.pages.ShareShortcuts
 import dev.opengarden.app.pages.phoneName
+import dev.opengarden.app.activity.ActivityNotices
 import dev.opengarden.app.camera.AppCamera
 import dev.opengarden.app.live.PhoneLive
+import dev.opengarden.core.activity.Activities
+import dev.opengarden.core.activity.follow
 import dev.opengarden.core.live.LiveService
 import dev.opengarden.core.pages.DeviceServices
 import dev.opengarden.core.pages.PageListener
@@ -153,6 +156,16 @@ class GardenHost(private val context: Context) {
      */
     val services = DeviceServices(member, pages.sources, File(context.noBackupFilesDir, "pages"))
 
+    /**
+     * What the garden's other devices do with this phone (sending it files, copying files off it,
+     * opening its photos, sending a text from it), for the person here to see. The device pages'
+     * server and the live sessions raise it; [activityNotices] shows it.
+     */
+    val activities = Activities()
+
+    /** The notifications for [activities], but for the live sessions, which [dev.opengarden.app.live.LiveNotice] shows with Stop. */
+    internal val activityNotices = ActivityNotices(context, activities)
+
     /** Files handed to OpenGarden by another app's share sheet, kept until they have gone. */
     internal val shareCopies = ShareCopies(context)
 
@@ -187,6 +200,9 @@ class GardenHost(private val context: Context) {
     }
 
     init {
+        // Told before the pages start serving, so nothing another device does here goes untold.
+        services.activities = activities
+        activities.follow(live, "this phone") { id -> state.value.devices.firstOrNull { it.id == id }?.name }
         member.add(services)
         // What is fetched here from other devices lands in the phone's own Download folder.
         services.downloads = android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS)

@@ -314,6 +314,12 @@
             android:name="dev.opengarden.app.pages.ShareActionReceiver"
             android:exported="false" />
 
+        <!-- What another device does here (files sent, a text sent from here, a look at the
+             photos): its notification swiped away, or its Stop. -->
+        <receiver
+            android:name="dev.opengarden.app.activity.ActivityActions"
+            android:exported="false" />
+
         <!-- Live sessions: a computer's screen here, the notification while this phone sends or
              plays, the Play on tile and its chooser, Open on Mac in the share sheet, and showing
              this phone with Android's own screen sharing when there's no helper. -->

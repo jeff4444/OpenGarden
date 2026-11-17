@@ -15,6 +15,14 @@
             android:name="dev.opengarden.app.pages.PagesProbe"
             android:exported="true"
             android:permission="android.permission.DUMP" />
+        <!-- adb shell am broadcast -n dev.opengarden.dev/dev.opengarden.app.activity.ActivityProbe -es doing sent_files
+             (two dashes before "es"): tells the activities hub made-up things another device did
+             here, for their notifications. See ActivityProbe for the rest. Exported only so adb
+             can reach it (DUMP: the shell). -->
+        <receiver
+            android:name="dev.opengarden.app.activity.ActivityProbe"
+            android:exported="true"
+            android:permission="android.permission.DUMP" />
         <!-- adb shell am broadcast -n dev.opengarden.dev/dev.opengarden.app.live.HelperProbe -es request '{...}'
              (two dashes before "es"): one live session through the real helper and PhoneLive's
              relay, watched over LiveChannel on 127.0.0.1. Logs under HelperProbe. Exported only so
