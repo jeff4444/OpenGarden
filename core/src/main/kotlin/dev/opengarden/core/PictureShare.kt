@@ -130,13 +130,17 @@ class PictureShare(private val member: Member, private val folder: File) : Membe
     /** Only devices in the garden have pictures here, and an id is never a path. */
     private fun known(device: String) = member.state.devices.any { it.id == device }
     private fun fileFor(device: String): File? = device.takeIf { id -> id.isNotEmpty() && id.all { it.isLetterOrDigit() || it == ':' } }?.let { File(folder, "$it.png") }
-    private fun looksRight(png: ByteArray) = png.size in 9..MAX_BYTES && png.copyOfRange(0, 8).contentEquals(PNG)
+    // A PNG no larger than a device's picture needs to be: never one that says it is huge (security #22).
+    private fun looksRight(png: ByteArray) = png.size in 9..MAX_BYTES && png.copyOfRange(0, 8).contentEquals(PNG) &&
+        dev.opengarden.core.pages.PictureLimits.pngSize(png)?.let { (w, h) -> w in 1..MAX_SIDE && h in 1..MAX_SIDE } == true
     private fun hash(bytes: ByteArray) = Crypto.sha256(bytes).toHex().take(16)
 
     companion object {
         const val CHANNEL = 5
         /** A picture is small: it is shown at the size of a thumb. */
         const val MAX_BYTES = 512 * 1024
+        /** Nor larger than this a side. */
+        const val MAX_SIDE = 2048
         private const val MAX_OFFERED = 64
         private const val HAVE = 1
         private const val WANT = 2

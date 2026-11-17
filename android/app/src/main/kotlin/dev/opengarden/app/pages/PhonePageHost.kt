@@ -79,8 +79,16 @@ fun rememberPhonePageHost(): PageHost {
                 null
             }
 
-            override fun image(bytes: ByteArray): ImageBitmap? =
-                runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap() }.getOrNull()
+            override fun image(bytes: ByteArray): ImageBitmap? = runCatching {
+                // From another device: its size first, and only one that fits is decoded (security #22).
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+                if (!dev.opengarden.core.pages.PictureLimits.fits(bounds.outWidth, bounds.outHeight)) return@runCatching null
+                // Never more than a screen needs.
+                var sample = 1
+                while (maxOf(bounds.outWidth, bounds.outHeight) / sample > 4096) sample *= 2
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })?.asImageBitmap()
+            }.getOrNull()
 
             override fun open(file: File) = openHere(context, file)
 

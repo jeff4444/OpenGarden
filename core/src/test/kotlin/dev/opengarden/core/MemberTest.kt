@@ -246,7 +246,9 @@ class MemberTest {
 
     @Test
     fun `a Mac's picture of itself reaches the phones, and through them a device the Mac isn't linked to`() {
-        val png = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A) + ByteArray(2_000) { it.toByte() }
+        // A PNG's signature and header (112 by 112), then made-up bytes.
+        val png = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A) +
+            java.nio.ByteBuffer.allocate(16).putInt(13).put("IHDR".toByteArray()).putInt(112).putInt(112).array() + ByteArray(2_000) { it.toByte() }
         fun pictures(device: Device, member: Member) = PictureShare(member, File(device.folder, "pictures")).also(member::add)
 
         val macDevice = Device("Mac", DeviceKind.MAC)
