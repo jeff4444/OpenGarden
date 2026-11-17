@@ -41,12 +41,15 @@ val buildNative = tasks.register<Exec>("buildNative") {
     inputs.dir("native/media")
     inputs.dir("native/camera")
     inputs.dir("native/drag")
+    inputs.dir("native/setup")
     inputs.file("native/build.cmd")
     outputs.file(layout.buildDirectory.file("native/opengarden-native.exe"))
     // OpenGarden Media: live sessions' pictures and sound, beside the native layer.
     outputs.file(layout.buildDirectory.file("native/opengarden-media.exe"))
     // OpenGarden Camera: the virtual camera's media source, registered when the person turns it on.
     outputs.file(layout.buildDirectory.file("native/opengarden-camera.dll"))
+    // Its setup, the only part run as an administrator, and only with that camera.
+    outputs.file(layout.buildDirectory.file("native/opengarden-camera-setup.exe"))
     // Dragging files out of the window into Explorer: loaded by the app itself.
     outputs.file(layout.buildDirectory.file("native/opengarden-drag.dll"))
     commandLine("cmd", "/c", file("native/build.cmd").absolutePath)

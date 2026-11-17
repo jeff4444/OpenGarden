@@ -15,7 +15,7 @@
 
 namespace camera {
 
-/** The media source's class, registered in HKLM by `opengarden-media.exe --install-camera`. */
+/** The media source's class, registered in HKLM by `opengarden-camera-setup.exe --install`. */
 inline constexpr wchar_t const CLSID_TEXT[] = L"{03BBECD7-5DE5-4043-BB94-429894E63469}";
 inline constexpr GUID CLSID_SOURCE = {0x03BBECD7, 0x5DE5, 0x4043, {0xBB, 0x94, 0x42, 0x98, 0x94, 0xE6, 0x34, 0x69}};
 

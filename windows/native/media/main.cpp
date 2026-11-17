@@ -898,8 +898,6 @@ int wmain(int argc, wchar_t** argv) {
             return testCamera(argv[i + 1], i + 3 < argc ? _wtoi(argv[i + 2]) : 1280, i + 3 < argc ? _wtoi(argv[i + 3]) : 720);
         if (arg == L"--test-camera-device")
             return testCameraDevice(i + 1 < argc ? _wtoi(argv[i + 1]) : 5, i + 3 < argc ? _wtoi(argv[i + 2]) : 1280, i + 3 < argc ? _wtoi(argv[i + 3]) : 720);
-        if (arg == L"--install-camera" && i + 1 < argc) return live::installCamera(argv[i + 1]);
-        if (arg == L"--uninstall-camera") return live::uninstallCamera();
         if (arg == L"--test-decode-file" && i + 2 < argc)
             return testDecodeFile(argv[i + 1], argv[i + 2], i + 4 < argc ? _wtoi(argv[i + 3]) : 0, i + 4 < argc ? _wtoi(argv[i + 4]) : 0,
                                   i + 5 < argc && std::wstring(argv[i + 5]) == L"turn");

@@ -19,31 +19,11 @@ namespace {
 
 std::wstring classKey() { return std::wstring(L"SOFTWARE\\Classes\\CLSID\\") + camera::CLSID_TEXT + L"\\InprocServer32"; }
 
-/** Where the camera goes: Program Files, which the Frame Server (LOCAL SERVICE) may read. */
-std::filesystem::path cameraFolder() {
-    PWSTR programs = nullptr;
-    std::filesystem::path out;
-    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_ProgramFiles, 0, nullptr, &programs))) out = std::filesystem::path(programs) / L"OpenGarden Camera";
-    CoTaskMemFree(programs);
-    return out;
-}
-
 std::wstring registeredDll() {
     wchar_t path[MAX_PATH];
     DWORD size = sizeof(path);
     if (RegGetValueW(HKEY_LOCAL_MACHINE, classKey().c_str(), nullptr, RRF_RT_REG_SZ | RRF_SUBKEY_WOW6464KEY, nullptr, path, &size) != ERROR_SUCCESS) return L"";
     return path;
-}
-
-using Registration = HRESULT(STDAPICALLTYPE*)();
-
-HRESULT callExport(std::filesystem::path const& dll, char const* name) {
-    HMODULE module = LoadLibraryExW(dll.c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
-    if (!module) return HRESULT_FROM_WIN32(GetLastError());
-    auto call = reinterpret_cast<Registration>(GetProcAddress(module, name));
-    HRESULT hr = call ? call() : E_NOINTERFACE;
-    FreeLibrary(module);
-    return hr;
 }
 
 } // namespace
@@ -65,7 +45,6 @@ bool cameraInstalled() {
     return !dll.empty() && GetFileAttributesW(dll.c_str()) != INVALID_FILE_ATTRIBUTES;
 }
 
-/** The name a copy of [dll] is installed under: its own, with the time it was built. */
 /**
  * The name a copy of [dll] is installed under: its own, with the start of a SHA-256 of what it holds.
  * The same camera always has the same name, whenever it was built, so an OpenGarden that carries it
@@ -92,41 +71,6 @@ bool cameraCurrent() {
     if (!std::filesystem::exists(carried)) return true;
     auto name = installedName(carried.wstring());
     return name.empty() || std::filesystem::path(registeredDll()).filename().wstring() == name;
-}
-
-int installCamera(std::wstring const& dll) {
-    auto folder = cameraFolder();
-    if (folder.empty()) return 2;
-    std::error_code error;
-    std::filesystem::create_directories(folder, error);
-    // Each version under a name of its own: the Frame Server may hold the one before loaded for a
-    // while, and would go on using it if the new one took its name.
-    auto name = installedName(dll);
-    if (name.empty()) return 3;
-    auto to = folder / name;
-    if (!std::filesystem::exists(to) && !CopyFileW(dll.c_str(), to.c_str(), FALSE)) return 4;
-    if (FAILED(callExport(to, "DllRegisterServer"))) return 5;
-    // The versions before go: now, or when Windows restarts if one is still loaded.
-    for (auto const& entry : std::filesystem::directory_iterator(folder, error)) {
-        if (entry.path() == to || entry.path().extension() != L".dll" && entry.path().extension() != L".old") continue;
-        if (!DeleteFileW(entry.path().c_str())) MoveFileExW(entry.path().c_str(), nullptr, MOVEFILE_DELAY_UNTIL_REBOOT);
-    }
-    return 0;
-}
-
-int uninstallCamera() {
-    std::wstring dll = registeredDll();
-    if (!dll.empty() && GetFileAttributesW(dll.c_str()) != INVALID_FILE_ATTRIBUTES) callExport(dll, "DllUnregisterServer");
-    RegDeleteTreeW(HKEY_LOCAL_MACHINE, (std::wstring(L"SOFTWARE\\Classes\\CLSID\\") + camera::CLSID_TEXT).c_str());
-    auto folder = cameraFolder();
-    std::error_code error;
-    if (!folder.empty()) {
-        for (auto const& entry : std::filesystem::directory_iterator(folder, error)) {
-            if (!DeleteFileW(entry.path().c_str())) MoveFileExW(entry.path().c_str(), nullptr, MOVEFILE_DELAY_UNTIL_REBOOT);
-        }
-        RemoveDirectoryW(folder.c_str());
-    }
-    return 0;
 }
 
 bool VirtualCamera::start(std::wstring& why) {

@@ -38,7 +38,7 @@ cl /nologo /std:c++20 /EHsc /O2 /MT /W3 /permissive- /utf-8 /DUNICODE /D_UNICODE
 if errorlevel 1 exit /b 1
 del /q "%OUT%\media\*.obj" 2>nul
 rem OpenGarden Camera: the media source Windows' Camera Frame Server loads for the virtual camera
-rem (camera\source.h says how), a DLL that `opengarden-media.exe --install-camera` registers.
+rem (camera\source.h says how), a DLL that opengarden-camera-setup.exe (below) installs.
 rem Built reproducibly (/Brepro: no time in it), so the same code is the same file, and an OpenGarden
 rem carrying the same camera again finds it installed (it is installed under a hash of what it holds).
 if not exist "%OUT%\camera" mkdir "%OUT%\camera"
@@ -48,6 +48,22 @@ cl /nologo /std:c++20 /EHsc /O2 /MT /W3 /permissive- /utf-8 /DUNICODE /D_UNICODE
     windowsapp.lib ole32.lib advapi32.lib mfplat.lib mfuuid.lib d2d1.lib dwrite.lib windowscodecs.lib
 if errorlevel 1 exit /b 1
 del /q "%OUT%\camera\*.obj" "%OUT%\opengarden-camera.exp" "%OUT%\opengarden-camera.lib" 2>nul
+rem OpenGarden Camera's setup: the only part that runs as an administrator (setup\setup.cpp says
+rem why it is apart). It copies only the camera built just now: its SHA-256 is built into it. It
+rem uses only Windows' own known DLLs (no /MD runtime, no other import library), so nothing planted
+rem beside it in the person's folder is loaded.
+set "CAMERA_SHA256="
+for /f "usebackq tokens=*" %%h in (`powershell -NoProfile -NonInteractive -Command "(Get-FileHash -Algorithm SHA256 -LiteralPath '%OUT%\opengarden-camera.dll').Hash.ToLower()"`) do set "CAMERA_SHA256=%%h"
+if not defined CAMERA_SHA256 (
+    echo The camera's SHA-256 couldn't be worked out. 1>&2
+    exit /b 1
+)
+if not exist "%OUT%\setup" mkdir "%OUT%\setup"
+cl /nologo /std:c++20 /EHsc /O2 /MT /W3 /permissive- /utf-8 /DUNICODE /D_UNICODE /DNOMINMAX "/DCAMERA_SHA256=L\"%CAMERA_SHA256%\"" ^
+    /Fo"%OUT%\setup\\" setup\setup.cpp /Fe"%OUT%\opengarden-camera-setup.exe" ^
+    /link /SUBSYSTEM:WINDOWS /ENTRY:wmainCRTStartup /DEPENDENTLOADFLAG:0x800 kernel32.lib advapi32.lib ole32.lib shell32.lib
+if errorlevel 1 exit /b 1
+del /q "%OUT%\setup\*.obj" 2>nul
 rem Dragging files that are on another device out of the app's window into Explorer (virtual
 rem files): a DLL the app loads into itself (WindowsDragOut), since a drag starts on the window's thread.
 cl /nologo /std:c++20 /EHsc /O2 /MT /W3 /permissive- /utf-8 /DUNICODE /D_UNICODE /DNOMINMAX /LD ^
