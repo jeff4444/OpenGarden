@@ -72,6 +72,18 @@ Explorer copies them after the drop with its own progress, while the app fetches
 `%LOCALAPPDATA%\OpenGarden\drag` first. Uninstalling leaves the Send to entries behind (they then
 point at nothing): delete them from that folder.
 
+**What other devices do here.** When another device shows or uses this PC's screen, uses its
+camera, copies files off it or sends it some (and so on: core/.../activity), the person is told in
+Windows' own notifications (`notify.*` in windows/native/src/notify.cpp). OpenGarden isn't a
+packaged app and its installer's shortcut carries no app ID, so it registers one for the person,
+`dev.opengarden.OpenGarden` under `HKCU\Software\Classes\AppUserModelId`, with its name and
+icon (`%LOCALAPPDATA%\OpenGarden\notify-icon.png`), which Windows shows them under. Their buttons
+are links: *Stop* is `opengarden://stop/<key>` and a click on one `opengarden://open/`, registered
+(installed app only) under `HKCU\Software\Classes\opengarden`, which Windows opens with
+OpenGarden.exe, and that hands them to the copy that runs; *Show in Explorer* is the folder's own
+file: link. A notification the person closes, or clears from the notification centre, is heard
+as cleared. Uninstalling leaves both registry keys behind, like the Send to entries.
+
 **Hand-off.** The AirPods must be paired with the PC in Windows' Bluetooth settings.
 
 - *Seeing them*: the AirPods' own Bluetooth LE broadcasts say whether they are worn and what their

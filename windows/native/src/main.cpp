@@ -16,5 +16,6 @@ int wmain() {
     registerDiscovery();
     registerEarbuds();
     registerPages();
+    registerNotify();
     return bridge::run();
 }

@@ -73,7 +73,13 @@ object WindowsHost : Host {
             ?: System.getProperty("compose.application.resources.dir")?.let { File(it, "opengarden-native.exe") },
     )
 
-    override fun platform(native: Native?): DesktopPlatform = WindowsPlatform(native)
+    override fun platform(native: Native?): DesktopPlatform {
+        notifications = native?.let { WindowsNotifications(it, gardenFolder(), WindowsAtLogin.app, ::icon).apply { cleared = { key -> linked("clear", key) } } }
+        return WindowsPlatform(native)
+    }
+
+    /** Windows' own notifications, for what other devices do with this PC; once the native layer runs. */
+    @Volatile internal var notifications: WindowsNotifications? = null
 
     /** This PC's sources for its device page, kept to tell them where to say what changed. */
     @Volatile private var pages: WindowsSources? = null
@@ -157,13 +163,27 @@ object WindowsHost : Host {
         val portFile = File(folder, "running.port")
         val channel = FileChannel.open(File(folder, "running.lock").toPath(), StandardOpenOption.CREATE, StandardOpenOption.WRITE)
         lock = runCatching { channel.tryLock() }.getOrNull()
+        val link = WindowsLinks.asked(args)
         if (lock == null) {
-            // Send to: the files go to the copy that runs, which sends them; otherwise it shows its window.
+            // Send to: the files go to the copy that runs, which sends them; a notification's button
+            // goes to it too; otherwise it shows its window.
             val asked = WindowsSendTo.asked(args)
-            val line = if (asked != null) (listOf("send", asked.first) + asked.second.map { it.absolutePath }).joinToString("\t") else "show"
+            val line = when {
+                asked != null -> (listOf("send", asked.first) + asked.second.map { it.absolutePath }).joinToString("\t")
+                link != null && link.action != "open" -> "link\t${link.action}\t${link.key}"
+                else -> "show"
+            }
             runCatching {
                 Socket(InetAddress.getLoopbackAddress(), portFile.readText().trim().toInt()).use { it.getOutputStream().write("$line\n".toByteArray(Charsets.UTF_8)) }
             }
+            return false
+        }
+        // A notification's Stop (or its clearing) with OpenGarden no longer running: nothing is
+        // going on to stop, and nothing to show for it.
+        if (link != null && link.action != "open") {
+            runCatching { lock?.release() }
+            runCatching { channel.close() }
+            lock = null
             return false
         }
         val server = ServerSocket(0, 4, InetAddress.getLoopbackAddress())
@@ -176,12 +196,25 @@ object WindowsHost : Host {
                         when {
                             line == "show" -> show()
                             line.startsWith("send\t") -> line.split('\t').let { parts -> if (parts.size >= 3) sendHere(parts[1], parts.drop(2).map(::File)) }
+                            line.startsWith("link\t") -> line.split('\t').let { parts -> if (parts.size >= 3) linked(parts[1], parts[2]) }
                         }
                     }
                 }
             }
         }
         return true
+    }
+
+    /**
+     * A notification's Stop, or its clearing, heard through the copy that runs ([WindowsLinks]) or
+     * from the native layer ([WindowsNotifications.cleared]): what the activities do with it, once
+     * they are wired here.
+     */
+    @Volatile var activityLink: ((action: String, key: String) -> Unit)? = null
+
+    private fun linked(action: String, key: String) {
+        val heard = activityLink ?: return
+        thread(name = "notification-link", isDaemon = true) { runCatching { heard(action, key) } }
     }
 
     /** What this copy was started with: Send to's `--send-to <device> <files…>`, among others. */
@@ -221,7 +254,7 @@ object WindowsHost : Host {
     }
 
     /** OpenGarden's icon drawn at [side] pixels: the mark on the accent, its corners gently rounded. */
-    private fun icon(side: Int): BufferedImage {
+    internal fun icon(side: Int): BufferedImage {
         val image = BufferedImage(side, side, BufferedImage.TYPE_INT_ARGB)
         val g = image.createGraphics()
         g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)

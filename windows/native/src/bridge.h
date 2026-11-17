@@ -100,3 +100,4 @@ void registerClipboard();
 void registerDiscovery();
 void registerEarbuds();
 void registerPages();
+void registerNotify();
