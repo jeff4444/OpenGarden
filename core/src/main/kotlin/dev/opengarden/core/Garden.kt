@@ -121,7 +121,49 @@ data class DeviceRecord(
     val updatedAt: Long = 0,
     val updatedBy: String = "",
     val removed: Boolean = false,
-)
+) {
+    /** This record with its words as a member may write them (see [DeviceText]). */
+    fun tidied(): DeviceRecord {
+        val name = DeviceText.clean(name, DeviceText.NAME)
+        val model = DeviceText.clean(model, DeviceText.OTHER)
+        val system = DeviceText.clean(system, DeviceText.OTHER)
+        return if (name == this.name && model == this.model && system == this.system) this else copy(name = name, model = model, system = system)
+    }
+
+    /**
+     * Whether a record another member sent is fit to keep: an id of the kind devices make, and
+     * words without control characters or ones that turn text around. Names end up in places
+     * that read them as more than words (a Windows shortcut, a file name), and look-alike names
+     * mislead the person.
+     */
+    fun wellFormed(): Boolean =
+        DeviceText.ID.matches(id) && DeviceText.fine(name) && DeviceText.fine(model) && DeviceText.fine(system) &&
+            (bluetoothAddress == null || DeviceText.ID.matches(bluetoothAddress)) && DeviceText.ID.matches(updatedBy.ifEmpty { "-" })
+}
+
+/** What the words in a [DeviceRecord] may be. */
+object DeviceText {
+    /** How long a name this version gives a device; what it accepts from others is [LONGEST]. */
+    const val NAME = 64
+    const val OTHER = 128
+    const val LONGEST = 256
+
+    /** A device id (16 bytes as hex) or a Bluetooth address. */
+    internal val ID = Regex("[0-9A-Za-z:_-]{1,64}")
+
+    // Control characters, and the ones that change which way text runs or hide in it.
+    private val unwanted = Regex("[\\p{Cc}\\u200B\\u2028\\u2029\\u202A-\\u202E\\u2060\\u2066-\\u2069\\uFEFF]")
+
+    fun clean(text: String, max: Int): String {
+        val clean = text.replace(unwanted, " ").replace(Regex(" {2,}"), " ").trim()
+        if (clean.length <= max) return clean
+        // Never half of a character made of two.
+        val end = if (Character.isHighSurrogate(clean[max - 1])) max - 1 else max
+        return clean.take(end).trim()
+    }
+
+    fun fine(text: String): Boolean = text.length <= LONGEST && !unwanted.containsMatchIn(text)
+}
 
 /**
  * The garden's list of devices, kept the same on every member without anyone being in charge.
@@ -159,7 +201,7 @@ class Registry(private val selfId: String) {
     @Synchronized
     fun put(record: DeviceRecord): DeviceRecord {
         records[record.id]?.let { if (it.removed && it.kind != DeviceKind.EARBUDS) return it }
-        val stamped = record.copy(updatedAt = tick(), updatedBy = selfId, removed = false)
+        val stamped = record.tidied().copy(updatedAt = tick(), updatedBy = selfId, removed = false)
         records[record.id] = stamped
         return stamped
     }
@@ -179,6 +221,7 @@ class Registry(private val selfId: String) {
     fun merge(theirs: Collection<DeviceRecord>): List<DeviceRecord> {
         val changed = ArrayList<DeviceRecord>()
         for (record in theirs) {
+            if (!record.wellFormed()) continue
             clock = maxOf(clock, record.updatedAt)
             val mine = records[record.id]
             if (mine == null || newer(record, mine)) {

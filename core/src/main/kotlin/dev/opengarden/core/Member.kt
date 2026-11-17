@@ -325,7 +325,7 @@ class Member(private val platform: Platform, private val changed: (State) -> Uni
                 // A detail once known is kept: a description made before everything was read (a
                 // key the earbuds code hasn't loaded yet) says less, not something different.
                 val details = old?.details.orEmpty() + buds.details
-                val described = old != null && old.name == buds.name && old.model == buds.model && old.details == details
+                val described = old != null && old.name == DeviceText.clean(buds.name, DeviceText.NAME) && old.model == DeviceText.clean(buds.model, DeviceText.OTHER) && old.details == details
                 // Once another member has described them better (a model, say), don't overwrite with less.
                 if (described || (old != null && buds.model.isEmpty() && old.model.isNotEmpty())) return@mapNotNull null
                 garden.registry.put(
@@ -524,7 +524,7 @@ class Member(private val platform: Platform, private val changed: (State) -> Uni
     private fun refreshSelf(garden: Garden) {
         val old = garden.self ?: return
         val now = garden.withIdentity(platform.describe(old.id, joined = old.details["joined"]?.toLongOrNull() ?: System.currentTimeMillis()))
-        if (now.copy(updatedAt = old.updatedAt, updatedBy = old.updatedBy) != old) {
+        if (now.tidied().copy(updatedAt = old.updatedAt, updatedBy = old.updatedBy) != old) {
             garden.describe(now)
             save()
         }

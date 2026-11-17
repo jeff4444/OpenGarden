@@ -61,6 +61,25 @@ class GardenTest {
     }
 
     @Test
+    fun aNameIsOnlyWords() {
+        val a = Registry("aa")
+        // Another member's record whose name hides more lines, or turns text around: not kept.
+        assertTrue(a.merge(listOf(phone("p1", "Pixel\r\nC:\\evil.lnk\tcmd.exe").copy(updatedAt = 5, updatedBy = "bb"))).isEmpty())
+        assertTrue(a.merge(listOf(phone("p2", "Pixel\u202Eexe.gpj").copy(updatedAt = 5, updatedBy = "bb"))).isEmpty())
+        assertTrue(a.merge(listOf(phone("p3", "x".repeat(DeviceText.LONGEST + 1)).copy(updatedAt = 5, updatedBy = "bb"))).isEmpty())
+        // Nor an id that isn't one devices make.
+        assertTrue(a.merge(listOf(phone("..\\x y", "Pixel").copy(updatedAt = 5, updatedBy = "bb"))).isEmpty())
+        assertTrue(a.devices().isEmpty())
+        // A long name or an emoji is fine.
+        assertEquals(1, a.merge(listOf(phone("p4", "Jeff’s Pixel 👨‍👩‍👧 " + "x".repeat(100)).copy(updatedAt = 5, updatedBy = "bb"))).size)
+        // What this member writes is made fit: one line, not too long.
+        val mine = a.put(phone("aa", "My\nPhone\u202E " + "y".repeat(200)))
+        assertTrue(mine.wellFormed())
+        assertEquals(DeviceText.NAME, mine.name.length)
+        assertTrue(mine.name.startsWith("My Phone y"))
+    }
+
+    @Test
     fun aRemovalReachesEveryoneAndDropsTheDetails() {
         val a = Registry("aa")
         val b = Registry("bb")
