@@ -74,15 +74,22 @@ point at nothing): delete them from that folder.
 
 **What other devices do here.** When another device shows or uses this PC's screen, uses its
 camera, copies files off it or sends it some (and so on: core/.../activity), the person is told in
-Windows' own notifications (`notify.*` in windows/native/src/notify.cpp). OpenGarden isn't a
-packaged app and its installer's shortcut carries no app ID, so it registers one for the person,
-`dev.opengarden.OpenGarden` under `HKCU\Software\Classes\AppUserModelId`, with its name and
-icon (`%LOCALAPPDATA%\OpenGarden\notify-icon.png`), which Windows shows them under. Their buttons
-are links: *Stop* is `opengarden://stop/<key>` and a click on one `opengarden://open/`, registered
-(installed app only) under `HKCU\Software\Classes\opengarden`, which Windows opens with
-OpenGarden.exe, and that hands them to the copy that runs; *Show in Explorer* is the folder's own
-file: link. A notification the person closes, or clears from the notification centre, is heard
-as cleared. Uninstalling leaves both registry keys behind, like the Send to entries.
+Windows' own notifications (`notify.*` in windows/native/src/notify.cpp), as on a Mac
+(ActivityNotices decides which, for both; something only looked at goes straight into the
+notification centre, with no banner or sound), and the mark in the notification area has a red
+dot while something goes on. *Show in Explorer* is done by the native layer as it is pressed
+(SHOpenFolderAndSelectItems): Windows lets the process pressed bring a window to the front only
+for a moment, and Explorer asked by the app comes up behind everything. OpenGarden isn't a packaged app, so it gives itself an app ID,
+`dev.opengarden.OpenGarden`, under `HKCU\Software\Classes\AppUserModelId`, with its name and
+icon (`%LOCALAPPDATA%\OpenGarden\notify-icon.png`). *Stop*, *Show in Explorer* and a press on
+the notification come back through a COM class, `HKCU\Software\Classes\CLSID\{6ADC0E97-…}`,
+which the native layer registers while it runs (when OpenGarden isn't running, Windows starts
+OpenGarden.exe for a press). Windows shows such notifications from an unpackaged app only when a
+Start menu shortcut carries that app ID and class: the app gives them to the installer's shortcut
+(or makes one), and its process carries the same app ID, so the taskbar keeps its window with the
+shortcut. (A link scheme registered for the person, `opengarden:`, was tried first for the
+buttons: Windows wouldn't open it from a notification, and offered an app from the Store
+instead.) Uninstalling leaves the two registry keys behind, like the Send to entries.
 
 **Hand-off.** The AirPods must be paired with the PC in Windows' Bluetooth settings.
 

@@ -22,83 +22,73 @@ import dev.opengarden.desktop.Native
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import java.io.File
-import java.net.URLDecoder
 import java.util.concurrent.Executors
 import javax.imageio.ImageIO
 
 /**
  * What other devices are doing with this PC, as Windows' own notifications (windows/native/src/
- * notify.cpp shows them). The first one registers OpenGarden's app ID for the person, with its
- * icon, and, in the installed app, the opengarden: links its buttons use: Stop and a click on it
- * come back through OpenGarden.exe to the copy that runs ([WindowsLinks]), and Show in Explorer
- * opens the folder itself.
+ * notify.cpp shows them). Set up as the app starts: OpenGarden's app ID for the person, with its
+ * icon, the COM class Windows calls back with a press on one (Stop, Show in Explorer, the
+ * notification itself), which the native layer answers while it runs, and the Start menu
+ * shortcut, given the app ID and that class, without which Windows shows none of them.
  */
 internal class WindowsNotifications(
     private val native: Native,
     /** The garden's folder: the icon Windows shows beside them is drawn there. */
     private val folder: File,
-    /** OpenGarden.exe, in the installed app; null when run from the source (no links then). */
+    /** OpenGarden.exe, in the installed app: Windows starts it for a press when OpenGarden isn't running. */
     private val app: File?,
     /** The icon, drawn at [side] pixels. */
     private val icon: (side: Int) -> java.awt.image.BufferedImage,
+    /**
+     * A press on one (stop, open; shown when Explorer has been shown the file), or its clearing
+     * (cleared): the action, and the notification's key.
+     */
+    private val answered: (action: String, key: String) -> Unit,
 ) {
     /** One at a time, in order, off the caller's thread: the native layer may take a moment. */
     private val queue = Executors.newSingleThreadExecutor { Thread(it, "notifications").apply { isDaemon = true } }
-    @Volatile private var ready = false
-
-    /** The person dismissed one, or cleared it from the notification centre. */
-    @Volatile var cleared: ((key: String) -> Unit)? = null
 
     init {
-        native.on("notify.cleared") { message -> message["key"]?.jsonPrimitive?.content?.let { key -> cleared?.invoke(key) } }
+        native.on("notify.answered") { message ->
+            val key = message["key"]?.jsonPrimitive?.content ?: return@on
+            message["action"]?.jsonPrimitive?.content?.let { answered(it, key) }
+        }
+        native.on("notify.cleared") { message -> message["key"]?.jsonPrimitive?.content?.let { key -> answered("cleared", key) } }
+        // Now, not with the first notification: Windows takes a moment to see the shortcut's new
+        // app ID, and a press on one left from before (OpenGarden started for it) is heard as soon
+        // as the class is there again.
+        queue.execute {
+            val png = File(folder, "notify-icon.png")
+            runCatching { ImageIO.write(icon(256), "png", png) }
+            native.ask("notify.setup") {
+                if (png.isFile) put("icon", png.absolutePath)
+                app?.let { put("app", it.absolutePath) }
+            }
+        }
     }
 
-    fun show(key: String, title: String, text: String, quiet: Boolean, stoppable: Boolean, folder: File? = null) = queue.execute {
-        setUp()
+    /**
+     * One notification, in the place of any with its [key]. [quiet] puts it in the notification
+     * centre only, with no banner or sound; [silent] shows it without a sound. [file], sent here,
+     * gives it Show in Explorer.
+     */
+    fun show(key: String, title: String, text: String, quiet: Boolean, silent: Boolean, stoppable: Boolean, file: File? = null) = queue.execute {
         native.ask("notify.show") {
             put("key", key)
             put("title", title)
             put("text", text)
             put("quiet", quiet)
-            put("stoppable", stoppable && app != null)
-            folder?.let { put("folder", it.absolutePath) }
+            put("silent", silent)
+            put("stoppable", stoppable)
+            file?.let { put("file", it.absolutePath) }
         }
     }
 
     fun remove(key: String) = queue.execute { native.tell("notify.remove") { put("key", key) } }
 
-    private fun setUp() {
-        if (ready) return
-        val png = File(folder, "notify-icon.png")
-        runCatching { ImageIO.write(icon(256), "png", png) }
-        native.ask("notify.setup") {
-            if (png.isFile) put("icon", png.absolutePath)
-            app?.let { put("app", it.absolutePath) }
-        }
-        ready = true
-    }
-}
-
-/**
- * The opengarden: links a notification's buttons open (OpenGarden.exe is started with the link):
- * `opengarden://open/` shows OpenGarden, `opengarden://stop/<key>` stops what that notification
- * is about, `opengarden://clear/<key>` says it was cleared.
- */
-internal object WindowsLinks {
-    data class Link(val action: String, val key: String)
-
-    /** The link among what OpenGarden.exe was started with, if any. */
-    fun asked(args: List<String>): Link? = args.firstNotNullOfOrNull(::parse)
-
-    fun parse(link: String): Link? {
-        if (!link.startsWith("opengarden:", ignoreCase = true)) return null
-        val rest = link.substringAfter(':').trimStart('/')
-        val action = rest.substringBefore('/').lowercase()
-        val key = runCatching { URLDecoder.decode(rest.substringAfter('/', ""), Charsets.UTF_8) }.getOrNull() ?: return null
-        return when (action) {
-            "open" -> Link("open", "")
-            "stop", "clear" -> if (key.isEmpty()) null else Link(action, key)
-            else -> null
-        }
+    companion object {
+        /** The app ID OpenGarden's notifications, its Start menu shortcut and its process carry (as notify.cpp has it). */
+        const val APP_ID = "dev.opengarden.OpenGarden"
     }
 }
