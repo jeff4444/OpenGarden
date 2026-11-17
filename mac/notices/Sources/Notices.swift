@@ -27,11 +27,13 @@ import UserNotifications
 /// OpenGarden and with its icon, so they read as OpenGarden's and the person allows them once,
 /// for OpenGarden. Not from the app itself: macOS refuses an app that is both an old kind of
 /// notification client (NSUserNotificationCenter) and the new kind (UNUserNotificationCenter),
-/// and the JVM's menu bar mark (java.awt.TrayIcon) makes OpenGarden the old kind as it starts, so
-/// everything posted in its name was "not allowed". macOS takes them only from a helper signed
-/// with a Developer ID (mac/sign.sh), in an app that isn't in a temporary folder: an ad hoc build
-/// is "not allowed", and says so. Run outside its app it has no bundle, and
-/// UNUserNotificationCenter would end the process; then every command answers why and does nothing.
+/// and the JVM's menu bar mark (java.awt.TrayIcon) made OpenGarden the old kind as it started.
+/// macOS remembers: what is posted in its name stays "not allowed" on a Mac that has run it, even
+/// now that the app keeps the mark from registering (AppKit.noOldNotifications). macOS takes
+/// them only from a helper signed with a Developer ID (mac/sign.sh), in an app that isn't in a
+/// temporary folder: an ad hoc build is "not allowed", and says so. Run outside its app it has no
+/// bundle, and UNUserNotificationCenter would end the process; then every command answers why and
+/// does nothing.
 ///
 ///   `notice.post {key, title, body?, button?, buttonTitle?, quiet?, silent?, thread?}`  shows
 ///       one, or replaces the one with its key. The first asks the person whether OpenGarden may

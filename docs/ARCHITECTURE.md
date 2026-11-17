@@ -113,8 +113,10 @@ against PROTOCOL.md and docs/live-vectors.json.
 The notifications of what other devices do with this Mac come from a third, `mac/notices`:
 OpenGarden Notices, also nested in Contents/Helpers, called OpenGarden and with its icon but
 with a bundle id of its own, `dev.opengarden.mac.notices`. macOS won't take them in the app's own
-name: the JVM's menu bar mark (`java.awt.TrayIcon`) registers the app as an old-style
-notification client, and macOS refuses the new kind for it. `MacNotices` starts Notices with the
+name: the JVM's menu bar mark (`java.awt.TrayIcon`) registered the app as an old-style
+notification client, and macOS goes on refusing the new kind for it. (The app now keeps the
+mark from registering, `AppKit.noOldNotifications`, so it no longer asks a question of its own
+at first start or shows up twice in System Settings.) `MacNotices` starts Notices with the
 first notification and speaks the same JSON lines; Stop, Show in Finder and a press on a
 notification come back the same way.
 

@@ -53,7 +53,7 @@ cp "$app/Contents/Resources/OpenGarden.icns" "$media/Contents/Resources/OpenGard
 
 # OpenGarden Notices (mac/notices), the app inside the app that posts OpenGarden's notifications:
 # called OpenGarden, with its icon, under a bundle id of its own (macOS refuses them from the app
-# itself, whose menu bar mark makes it the old kind of notification client). The JVM starts it.
+# itself, whose menu bar mark made it the old kind of notification client). The JVM starts it.
 notices="$app/Contents/Helpers/OpenGarden Notices.app"
 ditto --norsrc --noextattr --noacl "mac/build/notices/OpenGarden Notices.app" "$notices"
 cp "$app/Contents/Resources/OpenGarden.icns" "$notices/Contents/Resources/OpenGarden.icns"

@@ -37,8 +37,9 @@ import java.io.File
  * They are posted by OpenGarden Notices (mac/notices), a small app of its own inside
  * OpenGarden.app (Contents/Helpers), called OpenGarden and with its icon, which asks the person
  * the first time. Not by the app or its native layer: the JVM's menu bar mark (java.awt.TrayIcon)
- * makes OpenGarden an old kind of notification client as it starts, and macOS then refuses the
- * new kind in its name ("Notifications are not allowed for this application").
+ * made OpenGarden an old kind of notification client as it started, and macOS goes on refusing
+ * the new kind in its name ("Notifications are not allowed for this application") on a Mac that
+ * has run it, even now that [AppKit.noOldNotifications] keeps the mark from registering.
  *
  * Notices is started with the first notification, and again if it has stopped (at most every few
  * seconds). What the person does with a notification goes to [answers]; why one couldn't be

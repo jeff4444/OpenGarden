@@ -129,6 +129,15 @@ class ActivityNoticesTest {
     }
 
     @Test
+    fun `the menu bar mark can't make OpenGarden an old-style notification client`() {
+        // NSUserNotificationCenter's default center is none from now on (in this process), and
+        // asking again changes nothing. (That the mark then registers nothing shows only in the
+        // signed app, in usernoted's log.)
+        assertTrue(AppKit.noOldNotifications())
+        assertTrue(AppKit.noOldNotifications())
+    }
+
+    @Test
     fun `outside its app OpenGarden Notices says notifications can't be posted, and goes on`() {
         // Its program alone, copied out of OpenGarden Notices.app: never run as the real one here,
         // which would ask macOS in its name.

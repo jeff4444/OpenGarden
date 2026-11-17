@@ -45,6 +45,8 @@ object MacHost : Host {
     override fun prepare() {
         // Lets the black mark in the menu bar turn white on a dark menu bar, like the system's own.
         System.setProperty("apple.awt.enableTemplateImages", "true")
+        // Before the mark is made: it would register OpenGarden with macOS's old notifications.
+        AppKit.noOldNotifications()
     }
 
     /** The app's native layer (the clipboard's, hand-off's), and this Mac's own: kept for OpenGarden Camera. */
