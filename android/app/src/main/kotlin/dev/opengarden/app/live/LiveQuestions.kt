@@ -54,6 +54,9 @@ internal class LiveQuestions(private val context: Context, live: Live) {
         })
     }
 
+    /** Debug builds' QuestionProbe: shows [questions] as if the garden had put them. */
+    internal fun showForProbe(questions: List<Question>) = shown(questions)
+
     @Synchronized
     private fun shown(questions: List<Question>) {
         val now = questions.map { it.id }.toSet()

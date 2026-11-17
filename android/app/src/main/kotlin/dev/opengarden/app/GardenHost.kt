@@ -188,7 +188,7 @@ class GardenHost(private val context: Context) {
     val live = LiveService(member, liveHost, File(context.noBackupFilesDir, "live"))
 
     /** Before another device sees or uses this phone, the person here is asked (a notification). */
-    private val liveQuestions = dev.opengarden.app.live.LiveQuestions(context, live)
+    internal val liveQuestions = dev.opengarden.app.live.LiveQuestions(context, live)
 
     /** The Camera feature's own camera, for sessions the helper can't send. */
     internal val appCamera = AppCamera(context, liveHost, services.pages).also(liveHost::addSender)
