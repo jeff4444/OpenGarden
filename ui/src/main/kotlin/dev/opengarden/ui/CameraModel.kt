@@ -310,6 +310,10 @@ class CameraView internal constructor(val session: String, val device: String, c
     var format by mutableStateOf<Format?>(null)
         internal set
 
+    /** How far the source says to turn its picture (`format.rotation`): it changes as the phone is turned. */
+    var rotation by mutableStateOf(0)
+        internal set
+
     /** The last photo asked for on this session, and what came of it. */
     var photo by mutableStateOf<Shot?>(null)
         internal set
@@ -446,7 +450,8 @@ class CameraDesk private constructor(private val live: Live) {
                 "format" -> {
                     val width = int("width") ?: return@withMutableSnapshot
                     val height = int("height") ?: return@withMutableSnapshot
-                    val turned = (int("rotation") ?: 0) % 180 != 0
+                    view.rotation = int("rotation") ?: 0
+                    val turned = view.rotation % 180 != 0
                     view.format = Format(if (turned) height else width, if (turned) width else height, int("fps") ?: view.format?.fps ?: 0)
                 }
             }

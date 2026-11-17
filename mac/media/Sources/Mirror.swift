@@ -452,10 +452,11 @@ final class MirrorView: NSView, NSTextInputClient, NSMenuItemValidation {
         let rotation = format?.rotation ?? 0
         video.bounds = rotation % 180 == 0 ? CGRect(origin: .zero, size: rect.size) : CGRect(x: 0, y: 0, width: rect.height, height: rect.width)
         video.position = CGPoint(x: rect.midX, y: rect.midY)
-        // Turned clockwise to stand upright, mirrored first if it says so (a front camera).
-        var transform = CGAffineTransform.identity
-        if format?.mirrored == true { transform = transform.scaledBy(x: -1, y: 1) }
-        transform = transform.concatenating(CGAffineTransform(rotationAngle: -CGFloat(rotation) * .pi / 180))
+        // Turned clockwise to stand upright, then mirrored left to right if it says so (a front
+        // camera), as live.format means it and position(_:) undoes it. Mirrored first, a front
+        // camera turned 90 or 270 stood upside down.
+        var transform = CGAffineTransform(rotationAngle: -CGFloat(rotation) * .pi / 180)
+        if format?.mirrored == true { transform = transform.concatenating(CGAffineTransform(scaleX: -1, y: 1)) }
         video.setAffineTransform(transform)
         CATransaction.commit()
     }

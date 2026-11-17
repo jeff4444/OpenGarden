@@ -218,9 +218,10 @@ final class PreviewOutput: VideoOutput {
         case (180, false): return 3
         case (270, false): return 8
         case (0, true): return 2
-        case (90, true): return 7
+        // Turned, then mirrored: 90 then mirrored is the transpose (5), 270 the transverse (7).
+        case (90, true): return 5
         case (180, true): return 4
-        case (270, true): return 5
+        case (270, true): return 7
         default: return 1
         }
     }

@@ -336,7 +336,9 @@ private fun Viewfinder(
     words: String?,
     desk: CameraDesk,
 ) {
-    var turns by remember { mutableIntStateOf(0) }
+    // A turn by hand, on top of the source's own; gone when the source turns its picture itself
+    // (the phone turned) or another session starts.
+    var turns by remember(view?.session, view?.rotation) { mutableIntStateOf(0) }
     Box(
         Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(20.dp)).background(look.colors.ink)
             .semantics { contentDescription = if (view != null) CameraWords.live(device) else words ?: "" },
