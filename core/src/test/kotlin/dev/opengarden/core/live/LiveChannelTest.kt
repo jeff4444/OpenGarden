@@ -62,10 +62,14 @@ class LiveChannelTest {
     fun `frames go both ways on every track, whole`() {
         val (source, watcher) = pair()
         val picture = Random(1).nextBytes(200_000)
-        source.sendJson(Track.CONTROL, """{"t":"format","width":1080,"height":2400,"rotation":0,"mirrored":false,"codec":"h264","fps":60}""")
-        source.send(Track.VIDEO, Flags.KEY or Flags.CONFIG, 16_666, picture)
-        source.send(Track.AUDIO, 0, 20_000, byteArrayOf(1, 2, 3), offset = 1, length = 2)
-        source.send(Track.INPUT, 0, 0, ByteArray(0))
+        // From a thread of its own: a picture bigger than the loopback's buffers waits for the
+        // watcher to read, as it would on a real connection.
+        val sending = thread {
+            source.sendJson(Track.CONTROL, """{"t":"format","width":1080,"height":2400,"rotation":0,"mirrored":false,"codec":"h264","fps":60}""")
+            source.send(Track.VIDEO, Flags.KEY or Flags.CONFIG, 16_666, picture)
+            source.send(Track.AUDIO, 0, 20_000, byteArrayOf(1, 2, 3), offset = 1, length = 2)
+            source.send(Track.INPUT, 0, 0, ByteArray(0))
+        }
         watcher.sendJson(Track.CONTROL, """{"t":"keyframe"}""")
         watcher.sendJson(Track.INPUT, """{"t":"touch","a":"down","id":0,"x":0.5,"y":0.25}""")
         watcher.send(Track.VIDEO, 0, 1, byteArrayOf(9))
@@ -86,6 +90,7 @@ class LiveChannelTest {
         val d = watcher.receive()
         assertEquals(Track.INPUT, d.track)
         assertEquals(0, d.payload.size)
+        sending.join()
 
         assertEquals("""{"t":"keyframe"}""", source.receive().payload.toString(Charsets.UTF_8))
         val touch = source.receive()

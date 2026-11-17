@@ -27,4 +27,6 @@ dependencies {
 
 tasks.test {
     useJUnitPlatform()
+    // A test that waits on a socket fails after this rather than holding a build for ever.
+    systemProperty("junit.jupiter.execution.timeout.default", "2m")
 }
