@@ -225,11 +225,11 @@ object ActivityWords {
 
     /** The live sessions' words: what [device] is doing with [here]. */
     fun showing(device: String, here: String, control: Boolean) =
-        if (control) "$device is showing and using $here" else "$device is showing $here's screen"
+        if (control) "$device is showing and using $here" else "$device is showing $here’s screen"
 
     fun playing(device: String) = "Playing on $device"
 
-    fun camera(device: String, here: String) = "$device is using $here's camera"
+    fun camera(device: String, here: String) = "$device is using $here’s camera"
 
     fun list(things: List<String>): String = when (things.size) {
         0 -> ""
