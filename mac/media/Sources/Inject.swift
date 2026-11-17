@@ -160,12 +160,6 @@ final class Injector {
         // The chord's own modifiers, beyond those already held: down before its key goes down,
         // up after it comes up.
         let chord = Keys.flags(message.strings("mods")).subtracting(mods)
-        // ⌃↑ and ⌃↓, a phone's three-finger swipes: macOS doesn't take its Mission Control
-        // shortcuts from posted keys, so Mission Control is opened as itself.
-        if mods.union(chord) == .maskControl, virtual == 0x7E || virtual == 0x7D {
-            if down { missionControl(appWindows: virtual == 0x7D) }
-            return
-        }
         if down { press(chord) }
         if let event = CGEvent(keyboardEventSource: source, virtualKey: virtual, keyDown: down) {
             event.flags = mods.union(chord).union(Self.own(virtual))
@@ -208,15 +202,6 @@ final class Injector {
         event.type = .flagsChanged
         event.flags = flags
         post(event)
-    }
-
-    /// Mission Control, or the front app's windows (App Exposé), as the trackpad's swipe shows them.
-    private func missionControl(appWindows: Bool) {
-        let program = URL(fileURLWithPath: "/System/Applications/Mission Control.app/Contents/MacOS/Mission Control")
-        let run = Process()
-        run.executableURL = program
-        if appWindows { run.arguments = ["2"] }
-        try? run.run()
     }
 
     /// The session ended: whatever the phone still held is let go, and any button.
