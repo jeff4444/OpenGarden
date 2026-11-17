@@ -33,7 +33,7 @@ if not exist "%OUT%\media" mkdir "%OUT%\media"
 cl /nologo /std:c++20 /EHsc /O2 /MT /W3 /permissive- /utf-8 /DUNICODE /D_UNICODE ^
     /Fo"%OUT%\media\\" media\*.cpp src\bridge.cpp /Fe"%OUT%\opengarden-media.exe" ^
     /link /SUBSYSTEM:WINDOWS /ENTRY:wmainCRTStartup ^
-    windowsapp.lib ws2_32.lib bcrypt.lib ole32.lib oleaut32.lib user32.lib gdi32.lib shell32.lib ^
+    windowsapp.lib ws2_32.lib bcrypt.lib advapi32.lib ole32.lib oleaut32.lib user32.lib gdi32.lib shell32.lib ^
     d3d11.lib dxgi.lib mfplat.lib mfuuid.lib mf.lib strmiids.lib propsys.lib winmm.lib dwmapi.lib d2d1.lib dwrite.lib mfsensorgroup.lib mfreadwrite.lib windowscodecs.lib shlwapi.lib crypt32.lib
 if errorlevel 1 exit /b 1
 del /q "%OUT%\media\*.obj" 2>nul
@@ -45,7 +45,7 @@ if not exist "%OUT%\camera" mkdir "%OUT%\camera"
 cl /nologo /std:c++20 /EHsc /O2 /MT /W3 /permissive- /utf-8 /DUNICODE /D_UNICODE /DNOMINMAX /Brepro /LD ^
     /Fo"%OUT%\camera\\" camera\*.cpp /Fe"%OUT%\opengarden-camera.dll" ^
     /link /Brepro /DEF:camera\camera.def ^
-    windowsapp.lib ole32.lib advapi32.lib mfplat.lib mfuuid.lib d2d1.lib dwrite.lib windowscodecs.lib
+    windowsapp.lib ole32.lib advapi32.lib cfgmgr32.lib mfplat.lib mfuuid.lib d2d1.lib dwrite.lib windowscodecs.lib
 if errorlevel 1 exit /b 1
 del /q "%OUT%\camera\*.obj" "%OUT%\opengarden-camera.exp" "%OUT%\opengarden-camera.lib" 2>nul
 rem OpenGarden Camera's setup: the only part that runs as an administrator (setup\setup.cpp says

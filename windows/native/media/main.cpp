@@ -285,6 +285,72 @@ int testPinch() {
     return good ? 0 : 1;
 }
 
+/**
+ * `--test-camera-others`: whether another person signed in at this PC could open this person's
+ * camera's meeting place (security #8). Another account is stood in for by this person's own token
+ * with their SID made deny-only (CreateRestrictedToken): it keeps everything else a signed-in
+ * person has (Interactive, Users, Everyone), which is what the place used to let in.
+ *
+ * - A place made as the camera makes it now (sddlFor this person) and one made as it was before
+ *   (Interactive users let in): this person opens both; the stand-in opens only the old.
+ * - The camera's own, if an app is reading it now (Global, under this person's SID): this person
+ *   opens it, the stand-in can't; and the old shared name isn't there.
+ */
+int testCameraOthers() {
+    std::wstring self = camera::processSid();
+    print("this person: " + std::string(camera::personSid(self) ? "a person's account" : "NOT a person's account"));
+    HANDLE token = nullptr, restricted = nullptr, stand = nullptr;
+    OpenProcessToken(GetCurrentProcess(), TOKEN_DUPLICATE | TOKEN_QUERY | TOKEN_ASSIGN_PRIMARY | TOKEN_IMPERSONATE, &token);
+    DWORD size = 0;
+    GetTokenInformation(token, TokenUser, nullptr, 0, &size);
+    std::string user(size, '\0');
+    GetTokenInformation(token, TokenUser, user.data(), size, &size);
+    SID_AND_ATTRIBUTES disable{reinterpret_cast<TOKEN_USER*>(user.data())->User.Sid, 0};
+    if (!CreateRestrictedToken(token, 0, 1, &disable, 0, nullptr, 0, nullptr, &restricted) ||
+        !DuplicateToken(restricted, SecurityImpersonation, &stand)) {
+        print("couldn't make the stand-in token");
+        return 2;
+    }
+    auto opens = [&](std::wstring const& name, bool asOther) {
+        if (asOther && !SetThreadToken(nullptr, stand)) return std::string("couldn't impersonate");
+        HANDLE section = OpenFileMappingW(FILE_MAP_READ | FILE_MAP_WRITE, FALSE, name.c_str());
+        DWORD error = GetLastError();
+        if (asOther) RevertToSelf();
+        if (section) {
+            CloseHandle(section);
+            return std::string("opens");
+        }
+        return error == ERROR_ACCESS_DENIED ? std::string("denied") : error == ERROR_FILE_NOT_FOUND ? std::string("not there") : "error " + std::to_string(error);
+    };
+    auto made = [](std::wstring const& name, std::wstring const& sddl) {
+        PSECURITY_DESCRIPTOR descriptor = nullptr;
+        ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl.c_str(), SDDL_REVISION_1, &descriptor, nullptr);
+        SECURITY_ATTRIBUTES security{sizeof(security), descriptor, FALSE};
+        HANDLE section = CreateFileMappingW(INVALID_HANDLE_VALUE, &security, PAGE_READWRITE, 0, 4096, name.c_str());
+        if (descriptor) LocalFree(descriptor);
+        return section;
+    };
+    wchar_t tag[32];
+    swprintf_s(tag, L"%lu", GetCurrentProcessId());
+    std::wstring now = std::wstring(L"Local\\OpenGardenCameraTestNow") + tag, before = std::wstring(L"Local\\OpenGardenCameraTestBefore") + tag;
+    HANDLE a = made(now, camera::sddlFor(self));
+    HANDLE b = made(before, L"D:(A;;GA;;;SY)(A;;GA;;;LS)(A;;GRGW;;;IU)S:(ML;;NWNR;;;ME)");
+    std::string nowSelf = opens(now, false), nowOther = opens(now, true), beforeSelf = opens(before, false), beforeOther = opens(before, true);
+    print("as the camera makes it now: this person " + nowSelf + ", another person " + nowOther);
+    print("as it was made before (interactive users let in): this person " + beforeSelf + ", another person " + beforeOther);
+    bool good = nowSelf == "opens" && nowOther == "denied" && beforeSelf == "opens" && beforeOther == "opens";
+    CloseHandle(a);
+    CloseHandle(b);
+    std::string realSelf = opens(camera::sectionName(self), false), realOther = opens(camera::sectionName(self), true);
+    std::string old = opens(L"Global\\OpenGardenCamera", false);
+    print("OpenGarden Camera's own (while an app reads it): this person " + realSelf + ", another person " + realOther + "; the old shared one: " + old);
+    if (realSelf == "opens") good = good && realOther == "denied";
+    CloseHandle(stand);
+    CloseHandle(restricted);
+    CloseHandle(token);
+    return good ? 0 : 1;
+}
+
 /** `--test-sizes`: this PC's encoder set up at sizes a window might have; which it takes. */
 int testSizes() {
     winrt::init_apartment(winrt::apartment_type::multi_threaded);
@@ -902,6 +968,7 @@ int wmain(int argc, wchar_t** argv) {
             return testDecodeFile(argv[i + 1], argv[i + 2], i + 4 < argc ? _wtoi(argv[i + 3]) : 0, i + 4 < argc ? _wtoi(argv[i + 4]) : 0,
                                   i + 5 < argc && std::wstring(argv[i + 5]) == L"turn");
         if (arg == L"--test-sizes") return testSizes();
+        if (arg == L"--test-camera-others") return testCameraOthers();
         if (arg == L"--test-release") return testRelease();
         if (arg == L"--test-pinch") return testPinch();
         if (arg == L"--test-forward" && i + 1 < argc) return testForward(argv[i + 1]);

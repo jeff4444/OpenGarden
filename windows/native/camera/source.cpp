@@ -3,11 +3,14 @@
 #include "source.h"
 #include "card.h"
 
+#include <cfgmgr32.h>
+#include <devpkey.h>
 #include <mferror.h>
 #include <sddl.h>
 
 #include <algorithm>
 #include <cstring>
+#include <vector>
 
 namespace camera {
 
@@ -77,24 +80,117 @@ void place(uint8_t const* from, int fw, int fh, uint8_t* to, LONG pitch, int tw,
 
 } // namespace
 
+// ---- Whose camera it is ---------------------------------------------------------------------------
+
+namespace {
+
+/** A line in Windows' Application log, for whoever looks into why the camera shows its card. Never anything private. */
+void note(std::wstring const& what, WORD type = EVENTLOG_WARNING_TYPE) {
+    HANDLE log = RegisterEventSourceW(nullptr, L"OpenGarden Camera");
+    if (!log) return;
+    wchar_t const* lines[] = {what.c_str()};
+    ReportEventW(log, type, 0, 1, nullptr, 1, 0, lines, nullptr);
+    DeregisterEventSource(log);
+}
+
+/**
+ * Where the device's security descriptor is kept: Windows' documented key first, then the one
+ * Windows' camera service writes for a virtual camera made for one person (seen on Windows 11
+ * 26100, where the documented one is empty).
+ */
+constexpr DEVPROPKEY DEVICE_SECURITY_KEYS[] = {
+    {{0xa45c254e, 0xdf1c, 0x4efd, {0x80, 0x20, 0x67, 0xd1, 0x46, 0xa8, 0x50, 0xe0}}, 25}, // DEVPKEY_Device_Security
+    {{0x8c439ff0, 0x9cf7, 0x43cd, {0x96, 0x1e, 0x92, 0x99, 0xa4, 0xc6, 0xc1, 0x57}}, 100},
+};
+
+/** DEVPKEY_Device_InstanceId (devpkey.h declares it; written here, so nothing more is linked). */
+constexpr DEVPROPKEY DEVICE_INSTANCE_ID = {{0x78c34fc8, 0x104a, 0x4aca, {0x9e, 0xa4, 0x52, 0x4d, 0x52, 0x99, 0x6e, 0x57}}, 256};
+
+/** The one person a security descriptor lets in (whatever else it lets in), or empty if none or more than one. */
+std::wstring personIn(PSECURITY_DESCRIPTOR descriptor) {
+    BOOL present = FALSE, defaulted = FALSE;
+    PACL dacl = nullptr;
+    if (!IsValidSecurityDescriptor(descriptor) || !GetSecurityDescriptorDacl(descriptor, &present, &dacl, &defaulted) || !present || !dacl) return L"";
+    std::wstring found;
+    for (DWORD i = 0; i < dacl->AceCount; i++) {
+        ACE_HEADER* ace = nullptr;
+        if (!GetAce(dacl, i, reinterpret_cast<void**>(&ace)) || ace->AceType != ACCESS_ALLOWED_ACE_TYPE) continue;
+        PSID sid = &reinterpret_cast<ACCESS_ALLOWED_ACE*>(ace)->SidStart;
+        wchar_t* text = nullptr;
+        if (!IsValidSid(sid) || !ConvertSidToStringSidW(sid, &text)) continue;
+        std::wstring one = text;
+        LocalFree(text);
+        if (!personSid(one) || one == found) continue;
+        if (!found.empty()) return L""; // two people: not one person's camera
+        found = one;
+    }
+    return found;
+}
+
+/**
+ * The person whose camera this is: from the device the Frame Server made this source for (its
+ * symbolic link, in [given]), the security descriptor Windows' camera service put on it when that
+ * person's Media made the virtual camera for them alone. Nobody but Windows sets it, so another
+ * person can't make their camera claim to be this one's. Empty, with a line in the log, if it
+ * can't be told.
+ */
+std::wstring ownerOf(IMFAttributes* given) {
+    wchar_t* link = nullptr;
+    UINT32 length = 0;
+    if (!given || FAILED(given->GetAllocatedString(MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_SYMBOLIC_LINK, &link, &length)) || !link) {
+        UINT32 count = 0;
+        if (given) given->GetCount(&count);
+        note(L"OpenGarden Camera: the Frame Server gave no symbolic link (" + std::to_wstring(count) + L" attributes), so whose camera this is can't be told; it shows its card.");
+        return L"";
+    }
+    std::wstring symbolic(link, length);
+    CoTaskMemFree(link);
+    DEVPROPTYPE type = 0;
+    wchar_t instance[512];
+    ULONG size = sizeof(instance);
+    if (CM_Get_Device_Interface_PropertyW(symbolic.c_str(), &DEVICE_INSTANCE_ID, &type, reinterpret_cast<PBYTE>(instance), &size, 0) != CR_SUCCESS ||
+        type != DEVPROP_TYPE_STRING) {
+        note(L"OpenGarden Camera: its device couldn't be found from its symbolic link; it shows its card.");
+        return L"";
+    }
+    DEVINST device = 0;
+    if (CM_Locate_DevNodeW(&device, instance, CM_LOCATE_DEVNODE_NORMAL) != CR_SUCCESS) {
+        note(L"OpenGarden Camera: its device isn't there; it shows its card.");
+        return L"";
+    }
+    for (auto const& key : DEVICE_SECURITY_KEYS) {
+        ULONG need = 0;
+        if (CM_Get_DevNode_PropertyW(device, &key, &type, nullptr, &need, 0) != CR_BUFFER_SMALL || need == 0 || need > 64 * 1024) continue;
+        std::vector<BYTE> buffer(need);
+        if (CM_Get_DevNode_PropertyW(device, &key, &type, buffer.data(), &need, 0) != CR_SUCCESS || type != DEVPROP_TYPE_SECURITY_DESCRIPTOR) continue;
+        std::wstring person = personIn(buffer.data());
+        if (!person.empty()) return person;
+    }
+    note(L"OpenGarden Camera: its device's security names no one person, so whose camera this is can't be told; it shows its card.");
+    return L"";
+}
+
+} // namespace
+
 // ---- The meeting place ---------------------------------------------------------------------------
 
-Meeting::Meeting() {
-    PSECURITY_DESCRIPTOR descriptor = nullptr;
-    SECURITY_ATTRIBUTES security{sizeof(security), nullptr, FALSE};
-    if (ConvertStringSecurityDescriptorToSecurityDescriptorW(SDDL, SDDL_REVISION_1, &descriptor, nullptr)) security.lpSecurityDescriptor = descriptor;
-    auto make = [&](wchar_t const* sectionName, wchar_t const* eventName) {
-        section = CreateFileMappingW(INVALID_HANDLE_VALUE, &security, PAGE_READWRITE, 0, static_cast<DWORD>(sizeof(Shared)), sectionName);
-        if (!section) return false;
-        frame = CreateEventW(&security, FALSE, FALSE, eventName);
-        return true;
-    };
-    // In the Global namespace, where the person's Media can find it from their own session; a test
-    // under a name of its own.
+void Meeting::open(IMFAttributes* given) {
+    if (section) return;
+    // A test (in its own process, under a name of its own) is the person running it; otherwise the
+    // camera's device says whose it is.
     auto test = testName();
-    if (!test.empty()) make(test.c_str(), (test + L"Frame").c_str());
-    else make(SECTION, FRAME_EVENT);
-    if (descriptor) LocalFree(descriptor);
+    std::wstring owner = test.empty() ? ownerOf(given) : processSid();
+    if (!personSid(owner)) return;
+    PSECURITY_DESCRIPTOR descriptor = nullptr;
+    if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(sddlFor(owner).c_str(), SDDL_REVISION_1, &descriptor, nullptr)) return;
+    SECURITY_ATTRIBUTES security{sizeof(security), descriptor, FALSE};
+    // In the Global namespace, under the person's SID, where their Media finds it from their own
+    // session; a test under a name of its own.
+    std::wstring sectionName = test.empty() ? camera::sectionName(owner) : test;
+    std::wstring eventName = test.empty() ? camera::frameEventName(owner) : test + L"Frame";
+    section = CreateFileMappingW(INVALID_HANDLE_VALUE, &security, PAGE_READWRITE, 0, static_cast<DWORD>(sizeof(Shared)), sectionName.c_str());
+    if (section) frame = CreateEventW(&security, FALSE, FALSE, eventName.c_str());
+    LocalFree(descriptor);
     if (!section) return;
     bool fresh = GetLastError() != ERROR_ALREADY_EXISTS;
     shared = static_cast<Shared*>(MapViewOfFile(section, FILE_MAP_ALL_ACCESS, 0, 0, sizeof(Shared)));
@@ -464,6 +560,7 @@ HRESULT Source::initialize(IMFAttributes* given) {
     HRESULT hr = MFCreateAttributes(sourceAttributes.put(), 8);
     if (FAILED(hr)) return hr;
     if (given) given->CopyAllItems(sourceAttributes.get());
+    meeting.open(given);
     stream = new Stream(this, 0);
     hr = stream->initialize();
     if (FAILED(hr)) return hr;
