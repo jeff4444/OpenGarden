@@ -114,8 +114,12 @@ bool Injector::moveTo(bridge::JsonObject const& message) {
     RECT r = area();
     double x = std::clamp(bridge::number(message, L"x"), 0.0, 1.0);
     double y = std::clamp(bridge::number(message, L"y"), 0.0, 1.0);
-    double px = r.left + x * std::max<LONG>(1, r.right - r.left - 1);
-    double py = r.top + y * std::max<LONG>(1, r.bottom - r.top - 1);
+    pointAt(r.left + x * std::max<LONG>(1, r.right - r.left - 1), r.top + y * std::max<LONG>(1, r.bottom - r.top - 1));
+    return true;
+}
+
+/** The pointer to (x, y), in the virtual desktop's pixels. */
+void Injector::pointAt(double px, double py) {
     // MOUSEEVENTF_VIRTUALDESK: 0 to 65535 across every display together.
     int vx = GetSystemMetrics(SM_XVIRTUALSCREEN), vy = GetSystemMetrics(SM_YVIRTUALSCREEN);
     int vw = std::max(2, GetSystemMetrics(SM_CXVIRTUALSCREEN)), vh = std::max(2, GetSystemMetrics(SM_CYVIRTUALSCREEN));
@@ -125,7 +129,19 @@ bool Injector::moveTo(bridge::JsonObject const& message) {
     input.mi.dy = static_cast<LONG>(std::lround((py - vy) * 65535.0 / (vh - 1)));
     input.mi.dwFlags = MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK;
     send(&input, 1);
-    return true;
+}
+
+/**
+ * The pointer into what the phone sees, if it is elsewhere: a press or a wheel without a place
+ * goes where the pointer is, and that must be the shared window (or display), not whatever is
+ * beside it on this PC's screen, which the phone doesn't show.
+ */
+void Injector::keepInside() {
+    RECT r = area();
+    if (r.right <= r.left || r.bottom <= r.top) return;
+    POINT at = cursor();
+    if (at.x >= r.left && at.x < r.right && at.y >= r.top && at.y < r.bottom) return;
+    pointAt(std::clamp<LONG>(at.x, r.left, r.right - 1), std::clamp<LONG>(at.y, r.top, r.bottom - 1));
 }
 
 void Injector::button(std::wstring const& which, bool down) {
@@ -141,13 +157,23 @@ void Injector::button(std::wstring const& which, bool down) {
 }
 
 void Injector::mouse(bridge::JsonObject const& message) {
-    if (!moveTo(message) && has(message, L"dx") && has(message, L"dy")) {
-        INPUT input{};
-        input.type = INPUT_MOUSE;
-        input.mi.dx = static_cast<LONG>(std::lround(bridge::number(message, L"dx")));
-        input.mi.dy = static_cast<LONG>(std::lround(bridge::number(message, L"dy")));
-        input.mi.dwFlags = MOUSEEVENTF_MOVE;
-        send(&input, 1);
+    if (moveTo(message)) {
+        // Placed: inside what the phone sees already.
+    } else if (has(message, L"dx") && has(message, L"dy")) {
+        // Moved by so much (a phone's trackpad): from where the pointer is, and kept inside what
+        // the phone sees, a picked window or a display; never out over the rest of this PC's
+        // screen, where a press would land on something the phone doesn't show. Put there exactly,
+        // so Windows' pointer speed doesn't change how far the phone's finger moves it.
+        RECT r = area();
+        POINT at = cursor();
+        double x = at.x + bridge::number(message, L"dx"), y = at.y + bridge::number(message, L"dy");
+        if (r.right > r.left && r.bottom > r.top) {
+            x = std::clamp<double>(x, r.left, r.right - 1);
+            y = std::clamp<double>(y, r.top, r.bottom - 1);
+        }
+        pointAt(x, y);
+    } else {
+        keepInside();
     }
     std::wstring a = bridge::text(message, L"a");
     if (a == L"down") button(bridge::text(message, L"b", L"left"), true);
@@ -164,7 +190,7 @@ void Injector::touch(bridge::JsonObject const& message) {
 
 /** Lines, fractions kept until they make a whole step of the wheel; dy > 0 scrolls down. */
 void Injector::scroll(bridge::JsonObject const& message) {
-    moveTo(message);
+    if (!moveTo(message)) keepInside();
     scrollY += bridge::number(message, L"dy") * WHEEL_DELTA;
     scrollX += bridge::number(message, L"dx") * WHEEL_DELTA;
     int y = static_cast<int>(scrollY);

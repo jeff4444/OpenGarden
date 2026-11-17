@@ -126,18 +126,46 @@ std::wstring registeredDll() {
     return path;
 }
 
-/** Each other file in the camera's folder goes: now, or when Windows restarts if one is still loaded. */
-void removeOthers(std::wstring const& folder, std::wstring const& keep) {
+/**
+ * Each other file in the camera's folder goes: now, or, if one is still loaded and [later] says so,
+ * when Windows restarts. Whether one was still loaded.
+ */
+bool removeOthers(std::wstring const& folder, std::wstring const& keep, bool later) {
     WIN32_FIND_DATAW found;
     HANDLE search = FindFirstFileW((folder + L"\\*").c_str(), &found);
-    if (search == INVALID_HANDLE_VALUE) return;
+    if (search == INVALID_HANDLE_VALUE) return false;
+    bool loaded = false;
     do {
         if (found.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
         std::wstring path = folder + L"\\" + found.cFileName;
         if (!keep.empty() && same(path, keep)) continue;
-        if (!DeleteFileW(path.c_str())) MoveFileExW(path.c_str(), nullptr, MOVEFILE_DELAY_UNTIL_REBOOT);
+        if (DeleteFileW(path.c_str())) continue;
+        loaded = true;
+        if (later) MoveFileExW(path.c_str(), nullptr, MOVEFILE_DELAY_UNTIL_REBOOT);
     } while (FindNextFileW(search, &found));
     FindClose(search);
+    return loaded;
+}
+
+/**
+ * Restarts Windows' Camera Frame Server, which keeps a camera it has loaded until it stops: so a
+ * camera installed over one still loaded is used now, not after Windows restarts. (The one before
+ * may not even meet this OpenGarden's Media: security #8 gave each person's camera a place of its
+ * own.) An app reading a camera this moment loses it for a second, as when the camera is unplugged.
+ */
+void restartFrameServer() {
+    SC_HANDLE manager = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT);
+    if (!manager) return;
+    SC_HANDLE service = OpenServiceW(manager, L"FrameServer", SERVICE_STOP | SERVICE_START | SERVICE_QUERY_STATUS);
+    if (service) {
+        SERVICE_STATUS status{};
+        if (ControlService(service, SERVICE_CONTROL_STOP, &status) || GetLastError() == ERROR_SERVICE_NOT_ACTIVE) {
+            for (int i = 0; i < 100 && QueryServiceStatus(service, &status) && status.dwCurrentState != SERVICE_STOPPED; i++) Sleep(100);
+        }
+        StartServiceW(service, 0, nullptr);
+        CloseServiceHandle(service);
+    }
+    CloseServiceHandle(manager);
 }
 
 int install(std::wstring const& given) {
@@ -166,7 +194,11 @@ int install(std::wstring const& given) {
         }
     }
     if (FAILED(callExport(to, "DllRegisterServer"))) return 5;
-    removeOthers(folder, to);
+    // The one before, if the Frame Server still has it loaded: it is let go of now.
+    if (removeOthers(folder, to, false)) {
+        restartFrameServer();
+        removeOthers(folder, to, true);
+    }
     return 0;
 }
 
@@ -180,7 +212,10 @@ int uninstall() {
     }
     RegDeleteTreeW(HKEY_LOCAL_MACHINE, clsidKey().c_str());
     if (!folder.empty()) {
-        removeOthers(folder, L"");
+        if (removeOthers(folder, L"", false)) {
+            restartFrameServer();
+            removeOthers(folder, L"", true);
+        }
         RemoveDirectoryW(folder.c_str());
     }
     return 0;

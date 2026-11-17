@@ -83,6 +83,12 @@ class WindowsLive(
     @Volatile var names: (String) -> String? = { null }
 
     @Volatile private var service: LiveService? = null
+
+    /** A line in [troubles] beside Media's own, for what went wrong here (never what a session carried). */
+    private fun note(what: String) {
+        runCatching { troubles?.appendText("opengarden: $what\n") }
+    }
+
     private val json = Json { encodeDefaults = true; ignoreUnknownKeys = true; explicitNulls = false }
     private val layer = MediaLayer()
 
@@ -301,6 +307,7 @@ class WindowsLive(
         val result = CompletableFuture<String>()
         val service = service
         if (!available || service == null) {
+            note("show this PC: " + if (!available) "OpenGarden Media is missing" else "live sessions haven't started")
             result.completeExceptionally(LiveError(LiveError.Code.NOT_OFFERED, "OpenGarden Media is missing from this copy of OpenGarden"))
             return result
         }
@@ -315,10 +322,12 @@ class WindowsLive(
                     picked.text("error") == "cancelled" -> "Nothing was chosen to show"
                     else -> "Windows didn't open its capture picker"
                 }
+                note("show this PC: $why")
                 result.completeExceptionally(LiveError(LiveError.Code.FAILED, why))
                 return@thread
             }
             val invitation = Invitation(choice, result)
+            result.whenComplete { _, error -> if (error != null) note("show this PC: ${error.message}") }
             invitations[phone] = invitation
             val request = Request(kind = Kind.COMPUTER, display = null, video = VideoWant(), audio = AudioWant(divert = false), control = true)
             service.invite(phone, request).whenComplete { _, error ->

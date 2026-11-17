@@ -119,6 +119,66 @@ int testForward(std::wstring const& title) {
 }
 
 /**
+ * `--test-confine`: a phone's trackpad (moves by so much, presses without a place) on a window
+ * shared from this PC: where the pointer is sent. Nothing reaches the PC's own input; what would is
+ * recorded, and the pointer is a made-up one, starting well outside the window.
+ */
+int testConfine() {
+    winrt::init_apartment(winrt::apartment_type::multi_threaded);
+    std::vector<INPUT> sent;
+    live::Injector::sendTo([&](std::vector<INPUT> const& inputs) { sent.insert(sent.end(), inputs.begin(), inputs.end()); });
+    int vx = GetSystemMetrics(SM_XVIRTUALSCREEN), vy = GetSystemMetrics(SM_YVIRTUALSCREEN);
+    int vw = std::max(2, GetSystemMetrics(SM_CXVIRTUALSCREEN)), vh = std::max(2, GetSystemMetrics(SM_CYVIRTUALSCREEN));
+    // The window: a quarter of the main display, somewhere in its middle.
+    RECT window{vx + vw / 4, vy + vh / 4, vx + vw / 2, vy + vh / 2};
+    POINT pointer{vx + 5, vy + 5};
+    live::Injector injector([&] { return window; }, nullptr, [&] { return pointer; });
+    // What the pointer is sent to, in pixels, from the last absolute move; it is then there.
+    auto landed = [&]() -> std::optional<POINT> {
+        for (auto it = sent.rbegin(); it != sent.rend(); ++it) {
+            if (it->type != INPUT_MOUSE || !(it->mi.dwFlags & MOUSEEVENTF_ABSOLUTE)) continue;
+            POINT at{static_cast<LONG>(std::lround(vx + it->mi.dx * (vw - 1) / 65535.0)), static_cast<LONG>(std::lround(vy + it->mi.dy * (vh - 1) / 65535.0))};
+            return at;
+        }
+        return std::nullopt;
+    };
+    auto inside = [&](POINT at) { return at.x >= window.left - 1 && at.x <= window.right && at.y >= window.top - 1 && at.y <= window.bottom; };
+    auto feed = [&](wchar_t const* json) {
+        bridge::JsonObject message;
+        bridge::JsonObject::TryParse(json, message);
+        injector.handle(message);
+        if (auto at = landed()) pointer = *at;
+    };
+    bool good = true;
+    // A small move with the pointer far outside: it comes to the window's edge, not 10 px on.
+    feed(LR"({"t":"mouse","a":"move","dx":10,"dy":10})");
+    auto first = landed();
+    bool relativeLeft = std::none_of(sent.begin(), sent.end(), [](INPUT const& i) { return i.type == INPUT_MOUSE && (i.mi.dwFlags & MOUSEEVENTF_MOVE) && !(i.mi.dwFlags & MOUSEEVENTF_ABSOLUTE); });
+    print(std::string("a move from outside: ") + (first && inside(*first) ? "into the window" : "NOT into the window") + (relativeLeft ? "" : ", and a relative move was sent"));
+    good = good && first && inside(*first) && relativeLeft;
+    // Moves inside go where they say; a long one stops at the far edge.
+    POINT before = pointer;
+    feed(LR"({"t":"mouse","a":"move","dx":40,"dy":30})");
+    auto second = landed();
+    bool exact = second && second->x == before.x + 40 && second->y == before.y + 30;
+    feed(LR"({"t":"mouse","a":"move","dx":100000,"dy":100000})");
+    auto third = landed();
+    print(std::string("a move inside: ") + (exact ? "exactly as far" : "NOT exactly as far") + "; a very long one: " + (third && inside(*third) ? "stops at the edge" : "LEAVES the window"));
+    good = good && exact && third && inside(*third);
+    // The person moves the PC's own pointer away; then a press without a place: brought back first.
+    pointer = POINT{vx + 3, vy + vh - 3};
+    size_t mark = sent.size();
+    feed(LR"({"t":"mouse","a":"down","b":"left"})");
+    feed(LR"({"t":"mouse","a":"up","b":"left"})");
+    bool movedFirst = sent.size() > mark && sent[mark].type == INPUT_MOUSE && (sent[mark].mi.dwFlags & MOUSEEVENTF_ABSOLUTE);
+    auto pressedAt = landed();
+    print(std::string("a press with the pointer away: ") + (movedFirst && pressedAt && inside(*pressedAt) ? "the pointer is brought into the window first" : "NOT brought in first"));
+    good = good && movedFirst && pressedAt && inside(*pressedAt);
+    live::Injector::sendTo(nullptr);
+    return good ? 0 : 1;
+}
+
+/**
  * `--test-release`: a phone's input cut off mid-shortcut and mid-drag, then the session ended:
  * what the injector lets go of. Nothing reaches the PC's own input; what would is recorded.
  */
@@ -282,6 +342,72 @@ int testPinch() {
     good = good && later.empty();
     mirror->close(std::nullopt);
     mirror.reset();
+    return good ? 0 : 1;
+}
+
+/**
+ * `--test-camera-others`: whether another person signed in at this PC could open this person's
+ * camera's meeting place (security #8). Another account is stood in for by this person's own token
+ * with their SID made deny-only (CreateRestrictedToken): it keeps everything else a signed-in
+ * person has (Interactive, Users, Everyone), which is what the place used to let in.
+ *
+ * - A place made as the camera makes it now (sddlFor this person) and one made as it was before
+ *   (Interactive users let in): this person opens both; the stand-in opens only the old.
+ * - The camera's own, if an app is reading it now (Global, under this person's SID): this person
+ *   opens it, the stand-in can't; and the old shared name isn't there.
+ */
+int testCameraOthers() {
+    std::wstring self = camera::processSid();
+    print("this person: " + std::string(camera::personSid(self) ? "a person's account" : "NOT a person's account"));
+    HANDLE token = nullptr, restricted = nullptr, stand = nullptr;
+    OpenProcessToken(GetCurrentProcess(), TOKEN_DUPLICATE | TOKEN_QUERY | TOKEN_ASSIGN_PRIMARY | TOKEN_IMPERSONATE, &token);
+    DWORD size = 0;
+    GetTokenInformation(token, TokenUser, nullptr, 0, &size);
+    std::string user(size, '\0');
+    GetTokenInformation(token, TokenUser, user.data(), size, &size);
+    SID_AND_ATTRIBUTES disable{reinterpret_cast<TOKEN_USER*>(user.data())->User.Sid, 0};
+    if (!CreateRestrictedToken(token, 0, 1, &disable, 0, nullptr, 0, nullptr, &restricted) ||
+        !DuplicateToken(restricted, SecurityImpersonation, &stand)) {
+        print("couldn't make the stand-in token");
+        return 2;
+    }
+    auto opens = [&](std::wstring const& name, bool asOther) {
+        if (asOther && !SetThreadToken(nullptr, stand)) return std::string("couldn't impersonate");
+        HANDLE section = OpenFileMappingW(FILE_MAP_READ | FILE_MAP_WRITE, FALSE, name.c_str());
+        DWORD error = GetLastError();
+        if (asOther) RevertToSelf();
+        if (section) {
+            CloseHandle(section);
+            return std::string("opens");
+        }
+        return error == ERROR_ACCESS_DENIED ? std::string("denied") : error == ERROR_FILE_NOT_FOUND ? std::string("not there") : "error " + std::to_string(error);
+    };
+    auto made = [](std::wstring const& name, std::wstring const& sddl) {
+        PSECURITY_DESCRIPTOR descriptor = nullptr;
+        ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl.c_str(), SDDL_REVISION_1, &descriptor, nullptr);
+        SECURITY_ATTRIBUTES security{sizeof(security), descriptor, FALSE};
+        HANDLE section = CreateFileMappingW(INVALID_HANDLE_VALUE, &security, PAGE_READWRITE, 0, 4096, name.c_str());
+        if (descriptor) LocalFree(descriptor);
+        return section;
+    };
+    wchar_t tag[32];
+    swprintf_s(tag, L"%lu", GetCurrentProcessId());
+    std::wstring now = std::wstring(L"Local\\OpenGardenCameraTestNow") + tag, before = std::wstring(L"Local\\OpenGardenCameraTestBefore") + tag;
+    HANDLE a = made(now, camera::sddlFor(self));
+    HANDLE b = made(before, L"D:(A;;GA;;;SY)(A;;GA;;;LS)(A;;GRGW;;;IU)S:(ML;;NWNR;;;ME)");
+    std::string nowSelf = opens(now, false), nowOther = opens(now, true), beforeSelf = opens(before, false), beforeOther = opens(before, true);
+    print("as the camera makes it now: this person " + nowSelf + ", another person " + nowOther);
+    print("as it was made before (interactive users let in): this person " + beforeSelf + ", another person " + beforeOther);
+    bool good = nowSelf == "opens" && nowOther == "denied" && beforeSelf == "opens" && beforeOther == "opens";
+    CloseHandle(a);
+    CloseHandle(b);
+    std::string realSelf = opens(camera::sectionName(self), false), realOther = opens(camera::sectionName(self), true);
+    std::string old = opens(L"Global\\OpenGardenCamera", false);
+    print("OpenGarden Camera's own (while an app reads it): this person " + realSelf + ", another person " + realOther + "; the old shared one: " + old);
+    if (realSelf == "opens") good = good && realOther == "denied";
+    CloseHandle(stand);
+    CloseHandle(restricted);
+    CloseHandle(token);
     return good ? 0 : 1;
 }
 
@@ -902,7 +1028,9 @@ int wmain(int argc, wchar_t** argv) {
             return testDecodeFile(argv[i + 1], argv[i + 2], i + 4 < argc ? _wtoi(argv[i + 3]) : 0, i + 4 < argc ? _wtoi(argv[i + 4]) : 0,
                                   i + 5 < argc && std::wstring(argv[i + 5]) == L"turn");
         if (arg == L"--test-sizes") return testSizes();
+        if (arg == L"--test-camera-others") return testCameraOthers();
         if (arg == L"--test-release") return testRelease();
+        if (arg == L"--test-confine") return testConfine();
         if (arg == L"--test-pinch") return testPinch();
         if (arg == L"--test-forward" && i + 1 < argc) return testForward(argv[i + 1]);
         if (arg == L"--test-decode") return testDecode(i + 1 < argc ? _wtoi(argv[i + 1]) : 3);

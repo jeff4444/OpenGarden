@@ -31,8 +31,15 @@ extern std::atomic<long> objects;
 /** The meeting place, from the camera's side: made when the source is, gone with it. */
 class Meeting {
 public:
-    Meeting();
+    Meeting() = default;
     ~Meeting();
+    /**
+     * Makes the meeting place of the person whose camera this is: [given] is what the Frame Server
+     * gave the source, which leads to the camera's device and so to its owner. Nothing is made
+     * when the owner can't be told (the camera shows its still card): it never falls back to a
+     * place any other person could open.
+     */
+    void open(IMFAttributes* given);
     Shared* shared = nullptr;
     /** Media sets it when it has put a picture. */
     HANDLE frame = nullptr;

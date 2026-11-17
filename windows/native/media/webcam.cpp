@@ -117,9 +117,13 @@ bool CameraMeeting::open() {
     ULONGLONG now = GetTickCount64();
     if (triedAt && now - triedAt < 500) return false;
     triedAt = now;
+    // This person's own camera's (security #8): the camera makes it under the SID of whoever made
+    // the virtual camera, and lets in only them. A test meets under a name of its own.
+    static std::wstring const self = camera::processSid();
     auto test = camera::testName();
-    std::wstring testFrame = test + L"Frame";
-    std::pair<wchar_t const*, wchar_t const*> names = test.empty() ? std::pair{camera::SECTION, camera::FRAME_EVENT} : std::pair{test.c_str(), testFrame.c_str()};
+    std::wstring sectionText = test.empty() ? camera::sectionName(self) : test;
+    std::wstring eventText = test.empty() ? camera::frameEventName(self) : test + L"Frame";
+    std::pair<wchar_t const*, wchar_t const*> names{sectionText.c_str(), eventText.c_str()};
     for (auto [sectionName, eventName] : {names}) {
         section = OpenFileMappingW(FILE_MAP_READ | FILE_MAP_WRITE, FALSE, sectionName);
         if (!section) continue;
