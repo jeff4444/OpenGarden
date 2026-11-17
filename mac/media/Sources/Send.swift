@@ -205,6 +205,12 @@ final class SendSession: NSObject, SCStreamOutput, SCStreamDelegate {
     private let choice: String?
     /// The watcher's name, for words ("Pixel 10 Pro didn't connect").
     private let watcher: String
+    /// The watcher may use this Mac: the person here allowed it (security #6). Otherwise its
+    /// touches and keys are dropped, whatever it sends.
+    private var mayUse: Bool { request.bool("control") ?? false }
+    /// It was asked for a whole display, not something the person picked: only then may the
+    /// watcher move it to another display. A window the person picked stays that window.
+    private var wholeDisplay: Bool { request.string("display") != nil }
 
     init(id: String, session: Data, key: Data, request: Message, video: VideoCodec, audio: String?, choice: String? = nil, watcher: String = "The phone") throws {
         self.id = id
@@ -457,6 +463,7 @@ final class SendSession: NSObject, SCStreamOutput, SCStreamDelegate {
                 let frame = try channel.receive()
                 guard let message = LiveChannel.json(frame) else { continue }
                 if frame.track == LiveWire.Track.input {
+                    guard mayUse else { continue }
                     inputs.async { [weak self] in self?.injector.handle(message) }
                 } else if frame.track == LiveWire.Track.control {
                     DispatchQueue.main.async { self.heard(message) }
@@ -483,7 +490,7 @@ final class SendSession: NSObject, SCStreamOutput, SCStreamDelegate {
         case "switch":
             if let side = message.int("maxSide") { maxSide = side }
             if let rate = message.int("fps") { fps = max(1, min(120, rate)) }
-            if let display = message.string("display"), Permissions.screenRecording {
+            if let display = message.string("display"), wholeDisplay, Permissions.screenRecording {
                 stream?.stopCapture(completionHandler: nil)
                 stream = nil
                 chooseDisplay(display)

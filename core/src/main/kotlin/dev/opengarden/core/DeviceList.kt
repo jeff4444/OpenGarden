@@ -44,10 +44,11 @@ class DeviceListSync(private val registry: Registry) {
     /** Tells the other end about records that changed here. */
     fun announce(records: List<DeviceRecord>): ByteArray = encode(Message(records = records))
 
-    fun received(body: ByteArray): Outcome {
+    /** A message from the other end of the link to [from] (see [RecordSource]). */
+    fun received(body: ByteArray, from: RecordSource? = null): Outcome {
         val message = runCatching { json.decodeFromString<Message>(body.toString(Charsets.UTF_8)) }.getOrNull()
             ?: return Outcome(emptyList(), null)
-        val changed = message.records?.let(registry::merge) ?: emptyList()
+        val changed = message.records?.let { registry.merge(it, from) } ?: emptyList()
         val reply = message.digest
             ?.takeIf { it != registry.digest() }
             ?.let { announce(registry.snapshot()) }

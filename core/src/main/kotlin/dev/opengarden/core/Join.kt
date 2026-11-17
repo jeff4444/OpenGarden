@@ -25,6 +25,7 @@ import java.io.IOException
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
+import kotlin.concurrent.thread
 
 /**
  * Joining the way a device without a handy camera does it (a Mac): the new device shows a
@@ -53,19 +54,147 @@ object Join {
         val creator: String? = null,
         val members: Map<String, String>? = null,
         val sig: String? = null,
+        /** Whether the key is [KeyEntry.sealed]; absent from versions before it. */
+        val s: Boolean? = null,
     ) {
         fun garden(device: DeviceRecord): Garden {
             val key = GardenKey(key.base64UrlToBytes())
             return when {
                 v == null -> Garden.open(key, device, records)
                 g == null -> Garden.welcomed(device, records, KeyEntry(0, key, null, null, null, confirmed = false), gardenId = null)
-                else -> Garden.welcomed(device, records, KeyEntry(g, key, creator, members, sig), garden)
+                else -> Garden.welcomed(device, records, KeyEntry(g, key, creator, members, sig, sealed = s == true), garden)
             }
         }
     }
 
     /** What the new device has after a member let it in. */
     class Joined(val garden: Garden, val memberHost: String, val memberPort: Int)
+
+    /** What a member sends a device it lets in: the key in use, the list, where its node listens, and what it knows of the key. */
+    private fun welcome(garden: Garden, nodePort: Int): Welcome {
+        val now = garden.keys.current
+        val known = now.confirmed && garden.keys.knownGardenId() != null
+        return Welcome(
+            now.key.export().toBase64Url(), garden.registry.snapshot(), nodePort,
+            v = 2,
+            garden = garden.keys.knownGardenId(),
+            g = now.generation.takeIf { known },
+            creator = now.creator,
+            members = now.members,
+            sig = now.signature,
+            s = now.sealed.takeIf { known },
+        )
+    }
+
+    /** What a device that scanned an invite says first: how it describes itself. */
+    @Serializable
+    private data class Hello(val device: DeviceRecord)
+
+    /**
+     * A member's invite (an `OG2.` code) and the listener behind it: one device may join through
+     * it, while it is kept ([keep]) and for [KEPT_MS] after, and then it is closed and its key
+     * forgotten (security #14). [admitted] is told who joined, once the device has the garden; it
+     * puts the device in the list. Only the key in the code opens the channel the garden is
+     * handed over, so whoever sees the code later has nothing.
+     */
+    class Hosting internal constructor(
+        private val garden: Garden,
+        private val nodePort: Int,
+        val hosts: List<String>,
+        private val admitted: (DeviceRecord) -> Unit,
+    ) : Closeable {
+        private val key = Crypto.randomBytes(GardenKey.SIZE)
+        private val server = ServerSocket(0)
+        @Volatile private var until = System.currentTimeMillis() + KEPT_MS
+
+        /** What to show, as a QR code. */
+        val code: String = Invite.oneTime(key, checkNotNull(garden.self) { "no record of this device" }, hosts, server.localPort).encode()
+
+        /** Whether a device may still join through it. */
+        val open: Boolean get() = !server.isClosed && System.currentTimeMillis() < until
+
+        init {
+            thread(name = "garden-hosting", isDaemon = true) { serve() }
+            thread(name = "garden-hosting-ends", isDaemon = true) {
+                while (!server.isClosed) {
+                    runCatching { Thread.sleep(1_000) }
+                    if (System.currentTimeMillis() >= until) close()
+                }
+            }
+        }
+
+        /** The code is still shown: it stays good for [KEPT_MS] more. */
+        fun keep() {
+            until = System.currentTimeMillis() + KEPT_MS
+        }
+
+        private fun serve() {
+            val oneTime = GardenKey(key)
+            while (!server.isClosed) {
+                val socket = runCatching { server.accept() }.getOrNull() ?: break
+                try {
+                    socket.soTimeout = TIMEOUT_MS
+                    val channel = SecureChannel.open(socket.getInputStream(), socket.getOutputStream(), oneTime, garden.selfId, initiator = false)
+                    val first = channel.receive()
+                    if (first.channel != CHANNEL) continue
+                    val hello = json.decodeFromString<Hello>(first.body.toString(Charsets.UTF_8))
+                    if (!hello.device.wellFormed() || hello.device.id == garden.selfId || garden.registry.removed(hello.device.id)) continue
+                    channel.send(CHANNEL, json.encodeToString(welcome(garden, nodePort)).toByteArray(Charsets.UTF_8))
+                    val answer = channel.receive()
+                    if (answer.channel != CHANNEL || !answer.body.contentEquals(OK)) continue
+                    // Used: nobody else joins with this code.
+                    close()
+                    admitted(hello.device.copy(details = emptyMap(), features = emptySet()))
+                } catch (e: Exception) {
+                    // Not a device holding the code; wait for one that does.
+                } finally {
+                    runCatching { socket.close() }
+                }
+            }
+        }
+
+        override fun close() {
+            runCatching { server.close() }
+            key.fill(0)
+        }
+    }
+
+    /** On a member: an invite another device can join through (see [Hosting]). */
+    fun host(garden: Garden, nodePort: Int, hosts: List<String>, admitted: (DeviceRecord) -> Unit): Hosting =
+        Hosting(garden, nodePort, hosts, admitted)
+
+    /**
+     * On the device that scanned [invite] (an `OG2.` code): connects to the member that shows it,
+     * says how it describes itself ([device]), and is handed the garden. Throws [IOException] if
+     * the member can't be reached or the code isn't good any more.
+     */
+    fun accept(invite: Invite, device: DeviceRecord, timeoutMs: Int = TIMEOUT_MS): Joined {
+        require(invite.oneTime) { "an invite with the garden key in it is joined as before" }
+        var last = IOException("the code has no address in it")
+        val oneTime = GardenKey(invite.key.base64UrlToBytes())
+        for (host in invite.hosts) {
+            val socket = Socket()
+            try {
+                socket.connect(InetSocketAddress(host, invite.port), timeoutMs)
+                socket.soTimeout = timeoutMs
+                val channel = SecureChannel.open(socket.getInputStream(), socket.getOutputStream(), oneTime, device.id, initiator = true)
+                channel.send(CHANNEL, json.encodeToString(Hello(device)).toByteArray(Charsets.UTF_8))
+                val frame = channel.receive()
+                if (frame.channel != CHANNEL) throw IOException("the member didn't welcome this device")
+                val welcome = json.decodeFromString<Welcome>(frame.body.toString(Charsets.UTF_8))
+                val garden = welcome.garden(device)
+                channel.send(CHANNEL, OK)
+                return Joined(garden, host, welcome.port)
+            } catch (e: IOException) {
+                last = e
+            } catch (e: Exception) {
+                last = IOException("the member's answer couldn't be read", e)
+            } finally {
+                runCatching { socket.close() }
+            }
+        }
+        throw last
+    }
 
     /** The new device, listening for the member that scans [request]. */
     class Waiting internal constructor(val request: JoinRequest, private val server: ServerSocket) : Closeable {
@@ -118,18 +247,7 @@ object Join {
                 socket.connect(InetSocketAddress(host, request.port), timeoutMs)
                 socket.soTimeout = timeoutMs
                 val channel = SecureChannel.open(socket.getInputStream(), socket.getOutputStream(), GardenKey(request.key()), garden.selfId, initiator = true)
-                val now = garden.keys.current
-                val known = now.confirmed && garden.keys.knownGardenId() != null
-                val welcome = Welcome(
-                    now.key.export().toBase64Url(), garden.registry.snapshot(), nodePort,
-                    v = 2,
-                    garden = garden.keys.knownGardenId(),
-                    g = now.generation.takeIf { known },
-                    creator = now.creator,
-                    members = now.members,
-                    sig = now.signature,
-                )
-                channel.send(CHANNEL, json.encodeToString(welcome).toByteArray(Charsets.UTF_8))
+                channel.send(CHANNEL, json.encodeToString(welcome(garden, nodePort)).toByteArray(Charsets.UTF_8))
                 val answer = channel.receive()
                 if (answer.channel != CHANNEL || !answer.body.contentEquals(OK)) throw IOException("the device didn't confirm")
                 return garden.registry.put(request.device)
@@ -143,6 +261,9 @@ object Join {
     }
 
     private const val TIMEOUT_MS = 5_000
+
+    /** How long an invite stays good after it was last shown (the screens ask again every few seconds). */
+    const val KEPT_MS = 60_000L
     private val OK = "ok".toByteArray(Charsets.US_ASCII)
     private val json = Json { ignoreUnknownKeys = true }
 }

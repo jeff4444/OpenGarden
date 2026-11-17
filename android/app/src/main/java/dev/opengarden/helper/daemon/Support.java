@@ -19,7 +19,6 @@
 package dev.opengarden.helper.daemon;
 
 import android.os.IBinder;
-import android.util.Base64;
 
 import org.json.JSONObject;
 
@@ -81,20 +80,52 @@ final class Log {
 }
 
 /** What the app's launch script left in config.json: who the app is, and the secret both hold. */
+/** Who signed an installed app, as the package manager says. */
+final class Signers {
+    private Signers() {
+    }
+
+    /** The SHA-256 (hex) of [pkg]'s signing certificate as installed now; null if it isn't installed or can't be told. */
+    static String of(String pkg) {
+        try {
+            Class<?> sm = Class.forName("android.os.ServiceManager");
+            IBinder b = (IBinder) sm.getMethod("getService", String.class).invoke(null, "package");
+            Object pm = Class.forName("android.content.pm.IPackageManager$Stub").getMethod("asInterface", IBinder.class).invoke(null, b);
+            Method get = pm.getClass().getMethod("getPackageInfo", String.class, long.class, int.class);
+            android.content.pm.PackageInfo info = (android.content.pm.PackageInfo) get.invoke(pm, pkg, (long) android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES, 0);
+            if (info == null || info.signingInfo == null) return null;
+            android.content.pm.Signature[] signers = info.signingInfo.getApkContentsSigners();
+            if (signers == null || signers.length == 0) return null;
+            byte[] digest = MessageDigest.getInstance("SHA-256").digest(signers[0].toByteArray());
+            StringBuilder hex = new StringBuilder();
+            for (byte d : digest) hex.append(String.format(Locale.ROOT, "%02x", d));
+            return hex.toString();
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+}
+
 final class Config {
-    /** 32 random bytes made by the app. Whoever holds them may use this helper. */
-    byte[] token;
     /** The app's package (it differs between debug and release builds). */
     String pkg;
-    /** The authority of the app's provider for received files. */
+    /**
+     * The SHA-256 of the app's signing certificate, as the app said when it started the helper;
+     * null when it didn't (helper-usb.sh). Only an app signed so is restarted into (security #25).
+     */
+    String signer;
+    /**
+     * The authority of the app's provider for received files. The helper also asks it for the
+     * token the app and this helper share ({@link AppToken}): the token is never in this file, or
+     * in the command that started the helper.
+     */
     String authority;
 
     static Config load(File f) throws Exception {
         JSONObject o = new JSONObject(new String(Io.readAll(f), StandardCharsets.UTF_8));
         Config c = new Config();
-        c.token = Base64.decode(o.getString("token"), Base64.DEFAULT);
-        if (c.token.length != 32) throw new IllegalArgumentException("the token must be 32 bytes");
         c.pkg = o.getString("package");
+        c.signer = o.optString("signer", "").isEmpty() ? null : o.getString("signer");
         c.authority = o.getString("authority");
         if (c.pkg.isEmpty() || c.authority.isEmpty()) throw new IllegalArgumentException("package or authority missing");
         return c;
@@ -224,13 +255,61 @@ final class ContentIo {
     private static final File DEV_NULL = new File("/dev/null");
 
     /** Copies the bytes behind a content:// URI into dest. Returns the size, or -1 on failure. */
-    static long readToFile(String uri, File dest) {
+    /**
+     * Providers of the phone's own personal data, which the shell may read and an ordinary app
+     * may not: an app could put one of their items on the clipboard to have the helper read it,
+     * as the shell, and send it to the garden (security #17). Never read. (Files are left alone:
+     * copying one in the Files app puts its storage's item on the clipboard.)
+     */
+    private static final java.util.Set<String> PRIVATE = new java.util.HashSet<>(java.util.Arrays.asList(
+            "contacts", "com.android.contacts", "call_log", "call_log_shadow", "sms", "mms", "mms-sms", "icc",
+            "telephony", "com.android.calendar", "calendar", "user_dictionary", "settings", "browser",
+            "com.android.voicemail", "com.android.blockednumber", "com.android.providers.contacts.documents"));
+
+    /** Whether the helper may read [uri] for the clipboard: not one of the phone's private providers. */
+    static boolean readable(String uri) {
+        String authority = android.net.Uri.parse(uri).getAuthority();
+        if (authority == null) return false;
+        for (String one : authority.split(";")) if (PRIVATE.contains(one.toLowerCase(java.util.Locale.ROOT))) return false;
+        return true;
+    }
+
+    /**
+     * Copies [uri] into [dest] as the shell user: its size, or -1 if it couldn't be read, is one of
+     * the phone's private providers, is larger than [max] bytes or takes longer than 30 seconds.
+     * Never more than [max] bytes are written, however much the provider would give.
+     */
+    static long readToFile(String uri, File dest, long max) {
+        if (!readable(uri)) {
+            Log.i("not read: a copied item of one of the phone's own providers");
+            return -1;
+        }
         Process p = null;
         try {
-            p = new ProcessBuilder("content", "read", "--uri", uri).redirectError(DEV_NULL).start();
-            long n;
+            final Process reading = new ProcessBuilder("content", "read", "--uri", uri).redirectError(DEV_NULL).start();
+            p = reading;
+            // A provider that never ends is stopped, whatever it is doing.
+            Thread limit = new Thread(() -> {
+                try {
+                    if (!reading.waitFor(30, TimeUnit.SECONDS)) reading.destroyForcibly();
+                } catch (InterruptedException ignored) {
+                }
+            }, "content-read-limit");
+            limit.setDaemon(true);
+            limit.start();
+            long n = 0;
             try (InputStream in = p.getInputStream(); OutputStream out = new FileOutputStream(dest)) {
-                n = Io.copy(in, out);
+                byte[] buf = new byte[64 * 1024];
+                int read;
+                while ((read = in.read(buf)) > 0) {
+                    n += read;
+                    if (n > max) {
+                        Log.i("copied item larger than " + max + " bytes: not read further");
+                        dest.delete();
+                        return -1;
+                    }
+                    out.write(buf, 0, read);
+                }
             }
             if (!p.waitFor(30, TimeUnit.SECONDS) || p.exitValue() != 0) return -1;
             return n;

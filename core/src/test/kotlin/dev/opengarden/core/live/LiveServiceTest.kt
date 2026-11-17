@@ -77,15 +77,23 @@ class LiveServiceTest {
         decodes = setOf(Codec.H264, Codec.H265, Codec.OPUS, Codec.AAC),
     )
 
-    private fun device(name: String, kind: DeviceKind, host: FakeHost?) =
-        LiveDevice(name, kind, host).also { closing += it; homes += it.device }.open()
+    /** A device; with [yes], a person at it who says yes to every question as it is put. */
+    private fun device(name: String, kind: DeviceKind, host: FakeHost?, yes: Boolean = true) =
+        LiveDevice(name, kind, host).also { closing += it; homes += it.device }.open().also { device ->
+            if (yes) closing += device.live.listen(object : LiveListener {
+                override fun questionsChanged(questions: List<Question>) {
+                    for (question in questions) device.live.answer(question.id, true)
+                }
+            })
+        }
 
-    private fun mac(host: FakeHost? = FakeHost(macOffers)) = device("Jeff's MacBook Pro", DeviceKind.MAC, host).also { it.member.start() }
-    private fun phone(host: FakeHost? = FakeHost(phoneOffers)) = device("Pixel 10 Pro", DeviceKind.PHONE, host)
+    private fun mac(host: FakeHost? = FakeHost(macOffers), yes: Boolean = true) = device("Jeff's MacBook Pro", DeviceKind.MAC, host, yes).also { it.member.start() }
+    private fun phone(host: FakeHost? = FakeHost(phoneOffers), yes: Boolean = true) = device("Pixel 10 Pro", DeviceKind.PHONE, host, yes)
 
     /** [joiner] joins [first]'s garden, through a proxy that can cut the link if asked, and they hear each other's offer. */
     private fun join(joiner: LiveDevice, first: LiveDevice, proxied: Boolean = false): Proxy? {
-        val invite = Invite.decode(first.member.invite()!!)!!
+        // Through a proxy, only a code with the garden key in it (an older device's) reaches the node itself.
+        val invite = Invite.decode((if (proxied) first.member.inviteWithKey() else first.member.invite())!!)!!
         val proxy = if (proxied) Proxy(invite.port).also { closing += it } else null
         joiner.member.join(if (proxy != null) invite.copy(port = proxy.port) else invite)
         eventually("${joiner.name} is linked to ${first.name}") { first.id in joiner.member.state.linked && joiner.id in first.member.state.linked }
@@ -212,6 +220,7 @@ class LiveServiceTest {
         join(phone, mac)
         val macHeard = heard(mac)
         val phoneHeard = heard(phone)
+        phone.live.controlAllowed = true
         val request = Request(Kind.SCREEN, display = Request.MAIN_DISPLAY, control = true)
         val id = mac.live.start(phone.id, request, Output.PREVIEW).await()
         // What the Mac asks for: its own codecs only, so PCM is cut from the sound.
@@ -408,6 +417,8 @@ class LiveServiceTest {
         val phone = phone()
         join(phone, mac)
         val macHeard = heard(mac)
+        // Several links one after another, on purpose (how often is tested below).
+        mac.live.openEveryMs = 0
         phone.live.open(mac.id, "https://www.youtube.com/watch?v=x", 42.5).await()
         assertEquals(listOf(Triple("https://www.youtube.com/watch?v=x", 42.5, phone.id)), mac.host!!.opened.toList())
         eventually("the Mac's screens hear it was opened") { macHeard.opened.toList() == listOf(phone.id to "https://www.youtube.com/watch?v=x") }
@@ -429,10 +440,26 @@ class LiveServiceTest {
     // ---- Invited to watch -------------------------------------------------------------------------
 
     @Test
+    fun `links, invitations and the system's questions can't be put to the person one after another`() {
+        val mac = mac()
+        val phone = phone()
+        join(phone, mac)
+        phone.live.open(mac.id, "https://example.com/1").await()
+        assertEquals(LiveError.Code.BUSY, phone.live.open(mac.id, "https://example.com/2").refused().code)
+        assertEquals(1, mac.host!!.opened.size)
+        // The system's question for what a kind needs: once a day, however often it is asked.
+        repeat(3) { phone.live.askToAllow(mac.id, Kind.COMPUTER).await() }
+        Thread.sleep(500)
+        assertEquals(listOf(Kind.COMPUTER), mac.host.allowAsked.toList())
+    }
+
+    @Test
     fun `a source invites a device to watch it, and the session starts from there`() {
         val mac = mac()
         val phone = phone()
         join(phone, mac)
+        // Several invitations one after another, on purpose (a minute apart, else).
+        mac.live.inviteEveryMs = 0
         // Sound alone, as the phone's "Play on" tile asks: it goes nowhere but the speakers.
         val sound = Request(Kind.APP, video = null, audio = AudioWant(divert = true))
         phone.live.invite(mac.id, sound).await()
@@ -496,6 +523,118 @@ class LiveServiceTest {
         assertEquals(listOf(Codec.PCM), asked.audio!!.codecs)
     }
 
+    // ---- Asking the person first (security #6) ----------------------------------------------------
+
+    /** Questions put to the person at [device], as they arrive, and a way to answer the next one. */
+    private class Person(val device: LiveDevice) : LiveListener {
+        val asked = CopyOnWriteArrayList<Question>()
+        override fun questionsChanged(questions: List<Question>) {
+            for (question in questions) if (asked.none { it.id == question.id }) asked += question
+        }
+        fun answer(allow: Boolean): Question {
+            eventually("${device.name} is asked") { device.live.questions.isNotEmpty() }
+            val question = device.live.questions.first()
+            device.live.answer(question.id, allow)
+            return question
+        }
+    }
+
+    private fun person(device: LiveDevice) = Person(device).also { closing += device.live.listen(it) }
+
+    @Test
+    fun `nobody sees a screen until the person at it says yes, and a no is said in words`() {
+        val mac = mac()
+        val phone = phone(yes = false)
+        join(phone, mac)
+        val person = person(phone)
+        // The Mac's ask waits for the person longer than an ordinary answer takes.
+        mac.live.answerMs = 300
+        val asking = mac.live.start(phone.id, Request(Kind.SCREEN, display = Request.MAIN_DISPLAY))
+        Thread.sleep(800)
+        assertFalse(asking.isDone)
+        assertTrue(phone.host!!.sending.isEmpty())
+        val question = person.answer(false)
+        assertEquals(mac.id, question.device)
+        assertEquals("Jeff's MacBook Pro", question.name)
+        assertEquals(Kind.SCREEN, question.kind)
+        assertFalse(question.control)
+        assertTrue(question.remember)
+        assertEquals("Pixel 10 Pro didn't allow it.", asking.refused().words)
+        assertTrue(phone.host!!.sending.isEmpty())
+        // Asked again at once: refused without a question, so a device can't put question after question.
+        assertEquals(LiveError.Code.BUSY, mac.live.start(phone.id, Request(Kind.SCREEN, display = Request.MAIN_DISPLAY)).refused().code)
+        assertEquals(1, person.asked.size)
+    }
+
+    @Test
+    fun `a yes is remembered for that device, unless the person asks to be asked every time`() {
+        val mac = mac()
+        val phone = phone(yes = false)
+        join(phone, mac)
+        val person = person(phone)
+        val first = mac.live.start(phone.id, Request(Kind.SCREEN, display = Request.MAIN_DISPLAY))
+        person.answer(true)
+        mac.live.stop(first.await())
+        assertEquals(setOf("see"), phone.live.allowedDevices()[mac.id])
+        // Again: no question.
+        mac.live.stop(watching(mac, phone))
+        assertEquals(1, person.asked.size)
+        // Every time, now: asked again, and the yes isn't remembered.
+        phone.live.askEveryTime = true
+        val again = mac.live.start(phone.id, Request(Kind.SCREEN, display = Request.MAIN_DISPLAY))
+        assertFalse(person.answer(true).remember)
+        mac.live.stop(again.await())
+        assertEquals(2, person.asked.size)
+        // Forgotten: asked again even when asked only once.
+        phone.live.askEveryTime = false
+        phone.live.forget(mac.id)
+        assertTrue(phone.live.allowedDevices().isEmpty())
+        val third = mac.live.start(phone.id, Request(Kind.SCREEN, display = Request.MAIN_DISPLAY))
+        person.answer(true)
+        third.await()
+        assertEquals(3, person.asked.size)
+    }
+
+    @Test
+    fun `a screen is used only where that is switched on and the person allowed it, else only watched`() {
+        val mac = mac()
+        val phone = phone(yes = false)
+        join(phone, mac)
+        val person = person(phone)
+        val wantsControl = Request(Kind.SCREEN, display = Request.MAIN_DISPLAY, control = true)
+        // Switched off (as at first): watched only, and the Mac is told so.
+        val watched = mac.live.start(phone.id, wantsControl)
+        assertFalse(person.answer(true).control)
+        val id = watched.await()
+        assertEquals(false, phone.host!!.requests[id]!!.control)
+        assertEquals(false, mac.host!!.grants[id]!!.control)
+        mac.live.stop(id)
+        // Switched on: the person is asked about using it too, even though watching was allowed.
+        phone.live.controlAllowed = true
+        val used = mac.live.start(phone.id, wantsControl)
+        assertTrue(person.answer(true).control)
+        val usedId = used.await()
+        assertEquals(true, phone.host!!.requests[usedId]!!.control)
+        assertEquals(true, mac.host!!.grants[usedId]!!.control)
+        assertEquals(setOf("see", "use"), phone.live.allowedDevices()[mac.id])
+        // Switched off while it is used: that session ends.
+        phone.live.controlAllowed = false
+        eventually("the session ends") { phone.live.sessions.isEmpty() && mac.live.sessions.isEmpty() }
+    }
+
+    @Test
+    fun `what the person here chose to show, by inviting a device, isn't asked about again`() {
+        val mac = mac(yes = false)
+        val phone = phone(yes = false)
+        join(phone, mac)
+        val person = person(phone)
+        // With control, as "Show the picture too" asks: the person chose it, so the switch doesn't take it away.
+        phone.live.invite(mac.id, Request(Kind.SCREEN, display = Request.MAIN_DISPLAY, control = true)).await()
+        eventually("the Mac watches the phone") { phone.live.sessions.size == 1 && mac.live.sessions.size == 1 }
+        assertTrue(person.asked.isEmpty())
+        assertEquals(true, phone.host!!.requests[phone.live.sessions.single().id]!!.control)
+    }
+
     @Test
     fun `a phone asks a Mac to allow being used, and the person at the Mac is asked`() {
         val mac = mac()
@@ -516,6 +655,7 @@ class LiveServiceTest {
         val activities = dev.opengarden.core.activity.Activities()
         val names = mapOf(mac.id to "Jeff's MacBook Pro")
         val following = activities.follow(phone.live, "this phone") { names[it] }
+        phone.live.controlAllowed = true
         val id = mac.live.start(phone.id, Request(Kind.SCREEN, display = Request.MAIN_DISPLAY, control = true)).await()
         eventually("the phone shows it") { activities.current.any { it.key == "live:$id" } }
         val shown = activities.current.single { it.key == "live:$id" }

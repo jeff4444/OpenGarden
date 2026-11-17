@@ -2,6 +2,12 @@
 
 #include "channel.h"
 
+#include <chrono>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <thread>
+
 #include <cstring>
 
 namespace live {
@@ -282,44 +288,75 @@ void Channel::Listener::close() {
 }
 
 std::unique_ptr<Channel> Channel::Listener::accept(int timeoutMs) {
+    // Who got in, and how many are being greeted now: shared with the threads that greet.
+    struct Door {
+        std::mutex lock;
+        std::unique_ptr<Channel> watcher;
+        int greeting = 0;
+        bool over = false;
+    };
+    auto door = std::make_shared<Door>();
     auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMs);
+    Id const wanted = session;
+    Bytes const sessionKey = key;
     while (true) {
-        SOCKET socket = listening.load();
-        if (socket == INVALID_SOCKET) throw SocketError("it stopped listening");
-        auto left = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now()).count();
-        if (left <= 0) {
-            close();
-            throw SocketError("no watcher came");
+        {
+            std::lock_guard<std::mutex> held(door->lock);
+            if (door->watcher) break;
         }
+        SOCKET socket = listening.load();
+        if (socket == INVALID_SOCKET) break;
+        auto left = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now()).count();
+        if (left <= 0) break;
         fd_set readable;
         FD_ZERO(&readable);
         FD_SET(socket, &readable);
-        long wait = static_cast<long>(std::min<long long>(left, 500));
+        long wait = static_cast<long>(std::min<long long>(left, 200));
         timeval tv{wait / 1000, (wait % 1000) * 1000};
         if (select(0, &readable, nullptr, nullptr, &tv) <= 0) continue;
         SOCKET came = ::accept(socket, nullptr, nullptr);
         if (came == INVALID_SOCKET) continue;
-        auto connection = std::make_unique<Socket>(came);
-        connection->readTimeout(5000);
-        std::optional<Greeting> theirs;
-        try {
-            Bytes heard = connection->read(GREETING_SIZE);
-            theirs = readGreeting(heard.data(), heard.size());
-        } catch (...) {
+        {
+            std::lock_guard<std::mutex> held(door->lock);
+            if (door->greeting >= 8) {
+                closesocket(came);
+                continue;
+            }
+            door->greeting++;
         }
-        if (!theirs || theirs->role != Role::WATCHER || theirs->session != session) {
-            // Someone else: hung up on before this end greets, and the wait goes on.
-            connection->close();
-            continue;
-        }
-        close();
-        Greeting mine{Role::SOURCE, session, {}};
-        Bytes nonce = random(16);
-        std::memcpy(mine.nonce.data(), nonce.data(), 16);
-        Bytes said = greeting(mine);
-        connection->write(said.data(), said.size());
-        return Channel::begin(std::move(connection), Role::SOURCE, key, mine, *theirs);
+        // Greeted side by side, so one that says nothing holds up nobody else (security #21):
+        // the first to prove it holds the key is the watcher.
+        std::thread([door, came, wanted, sessionKey] {
+            std::unique_ptr<Channel> channel;
+            try {
+                auto connection = std::make_unique<Socket>(came);
+                connection->readTimeout(5000);
+                Bytes heard = connection->read(GREETING_SIZE);
+                std::optional<Greeting> theirs = readGreeting(heard.data(), heard.size());
+                if (theirs && theirs->role == Role::WATCHER && theirs->session == wanted) {
+                    Greeting mine{Role::SOURCE, wanted, {}};
+                    Bytes nonce = random(16);
+                    std::memcpy(mine.nonce.data(), nonce.data(), 16);
+                    Bytes said = greeting(mine);
+                    connection->write(said.data(), said.size());
+                    channel = Channel::begin(std::move(connection), Role::SOURCE, sessionKey, mine, *theirs);
+                }
+                // Someone else (another session's watcher, not OpenGarden, nobody with the key):
+                // hung up on as the connection goes.
+            } catch (...) {
+            }
+            std::lock_guard<std::mutex> held(door->lock);
+            door->greeting--;
+            if (channel && !door->watcher && !door->over) door->watcher = std::move(channel);
+            // Any other channel closes here, as it goes.
+        }).detach();
     }
+    std::lock_guard<std::mutex> held(door->lock);
+    door->over = true;
+    close();
+    if (door->watcher) return std::move(door->watcher);
+    throw SocketError("no watcher came");
 }
+
 
 } // namespace live

@@ -16,6 +16,7 @@
     along with this program.  If not, see <https://www.gnu.org/licenses/>.
 */
 
+import CommonCrypto
 import Darwin
 import Foundation
 
@@ -39,9 +40,12 @@ struct Trouble: Error {
 
 /**
  * The extension's way to the app: a connection over this Mac's loopback (the sandbox lets an
- * extension connect out, and nothing else of the app's is in reach). It says the secret it keeps
- * in its own container first; the app reads the same file and answers nobody else. One line of
- * JSON each way; what is sent follows `send` as raw bytes. Blocking: call it off the main thread.
+ * extension connect out, and nothing else of the app's is in reach). Both hold a secret, kept in
+ * the extension's own container, which the app reads too; it never crosses the connection. Each
+ * end proves it holds it, the app first, with an HMAC over both ends' fresh nonces: so a program
+ * that took the app's port before the app learns nothing, and is sent nothing (security #9). One
+ * line of JSON each way; what is sent follows `send` as raw bytes. Blocking: call it off the main
+ * thread.
  */
 final class Link {
     /** Where the app listens: the first is almost always free (MacShareMenu.PORTS). */
@@ -54,7 +58,8 @@ final class Link {
 
     deinit { close(socket) }
 
-    /// Connects and says the secret. Throws when the app isn't there or doesn't know this extension.
+    /// Connects to the app, once it has proved it is the app, and proves this is the extension.
+    /// Throws when the app isn't there or doesn't know this extension.
     static func open() throws -> Link {
         let secret = try Secret.value()
         var refused = true
@@ -62,11 +67,18 @@ final class Link {
             guard let fd = connect(port: port) else { continue }
             refused = false
             let link = Link(socket: fd)
-            try link.say(["hello": 1, "secret": secret])
+            let mine = Secret.nonce()
+            try link.say(["hello": 2, "nonce": mine])
             let answer = try link.hear()
-            if answer["ok"] as? Bool == true { return link }
             // Another program on that port, or the app couldn't read the secret: try the next.
-            if let words = answer["words"] as? String, port == ports.last { throw Trouble(words: words) }
+            guard answer["ok"] as? Bool == true, let theirs = answer["nonce"] as? String, theirs.count >= 32,
+                  let proof = answer["proof"] as? String, Secret.same(proof, Secret.prove(secret, "app", mine, theirs)) else {
+                if let words = answer["words"] as? String, port == ports.last { throw Trouble(words: words) }
+                continue
+            }
+            try link.say(["proof": Secret.prove(secret, "extension", theirs, mine)])
+            let welcome = try link.hear()
+            if welcome["ok"] as? Bool == true { return link }
         }
         throw Trouble(words: refused ? "OpenGarden isn’t open." : "OpenGarden didn’t answer. Open it, then share again.", notRunning: refused)
     }
@@ -188,5 +200,31 @@ enum Secret {
         let value = bytes.map { String(format: "%02x", $0) }.joined()
         try value.write(to: file, atomically: true, encoding: .utf8)
         return value
+    }
+
+    /// 32 random bytes as hex, made for one connection.
+    static func nonce() -> String {
+        var bytes = [UInt8](repeating: 0, count: 32)
+        _ = SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes)
+        return bytes.map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// What [role] ("app" or "extension") says to prove it holds [secret]: HMAC-SHA256 over its
+    /// role and the two nonces, the other end's first, as hex (MacShareMenu.prove is the same).
+    static func prove(_ secret: String, _ role: String, _ theirs: String, _ mine: String) -> String {
+        let key = Array(secret.utf8)
+        let message = Array("opengarden share \(role)\n\(theirs)\n\(mine)".utf8)
+        var mac = [UInt8](repeating: 0, count: Int(CC_SHA256_DIGEST_LENGTH))
+        CCHmac(CCHmacAlgorithm(kCCHmacAlgSHA256), key, key.count, message, message.count, &mac)
+        return mac.map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// Whether two proofs are the same, in time that doesn't depend on where they differ.
+    static func same(_ a: String, _ b: String) -> Bool {
+        let x = Array(a.utf8), y = Array(b.utf8)
+        guard x.count == y.count else { return false }
+        var differ: UInt8 = 0
+        for i in 0..<x.count { differ |= x[i] ^ y[i] }
+        return differ == 0
     }
 }

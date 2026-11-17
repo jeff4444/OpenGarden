@@ -5,6 +5,8 @@ import java.nio.file.Files
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -52,6 +54,45 @@ class MemberTest {
         }
         assertEquals("AirPods Pro 3", second.state.devices.single { it.kind == DeviceKind.EARBUDS }.model)
         assertTrue(second.state.lastHere.containsKey(first.state.selfId))
+    }
+
+    @Test
+    fun `an invite holds a one-time key, never the garden key, and lets one device in`() {
+        val firstDevice = Device("Pixel 10 Pro", DeviceKind.PHONE)
+        val first = firstDevice.open()
+        eventually("the first knows it has no garden") { first.state.inGarden == false }
+        first.start()
+        val code = assertNotNull(first.invite())
+        assertTrue(code.startsWith(Invite.PREFIX))
+        // Asked again while it is shown: the same code.
+        assertEquals(code, first.invite())
+        val invite = assertNotNull(Invite.decode(code))
+        assertTrue(invite.oneTime)
+        val gardenKey = Garden.load(File(firstDevice.folder, "garden.json").readText())!!.key.export().toBase64Url()
+        assertFalse(gardenKey in code)
+        assertTrue(invite.key != gardenKey)
+
+        val second = Device("Pixel 6a", DeviceKind.PHONE).open()
+        second.join(invite)
+        eventually("the second is in, and linked") { second.state.inGarden == true && first.state.linked.size == 1 }
+        // Used: a third device with the same code (a photo of it) gets nothing.
+        val third = Device("Someone's phone", DeviceKind.PHONE).open()
+        assertFailsWith<java.io.IOException> { third.join(invite) }
+        assertEquals(false, third.state.inGarden)
+        // The next code is another.
+        assertTrue(first.invite() != code)
+    }
+
+    @Test
+    fun `a code from an older device, with the garden key in it, still joins`() {
+        val first = Device("MacBook Pro", DeviceKind.MAC).open()
+        eventually("the first knows it has no garden") { first.state.inGarden == false }
+        first.start()
+        val old = assertNotNull(Invite.decode(assertNotNull(first.inviteWithKey())))
+        assertFalse(old.oneTime)
+        val second = Device("Pixel 6a", DeviceKind.PHONE).open()
+        second.join(old)
+        eventually("both are linked") { first.state.linked.size == 1 && second.state.linked.size == 1 }
     }
 
     @Test
@@ -205,7 +246,9 @@ class MemberTest {
 
     @Test
     fun `a Mac's picture of itself reaches the phones, and through them a device the Mac isn't linked to`() {
-        val png = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A) + ByteArray(2_000) { it.toByte() }
+        // A PNG's signature and header (112 by 112), then made-up bytes.
+        val png = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A) +
+            java.nio.ByteBuffer.allocate(16).putInt(13).put("IHDR".toByteArray()).putInt(112).putInt(112).array() + ByteArray(2_000) { it.toByte() }
         fun pictures(device: Device, member: Member) = PictureShare(member, File(device.folder, "pictures")).also(member::add)
 
         val macDevice = Device("Mac", DeviceKind.MAC)

@@ -28,8 +28,11 @@ import java.util.UUID
  *
  * A beacon is one 128-bit service UUID and nothing else, because that is all macOS lets an app
  * broadcast. The UUID is made from a key derived from the garden key, the device that speaks,
- * the earbuds it speaks about and what it says. Members can work out every UUID they might hear;
- * to anyone else they are random numbers that say nothing about who or what.
+ * the earbuds it speaks about, what it says, and the five minutes it is said in ([window]).
+ * Members can work out every UUID they might hear; to anyone else they are random numbers that
+ * say nothing about who or what, and change every five minutes, so nobody can follow a device by
+ * its beacon, nor record one and play it back later than that (security #13). A listener takes
+ * the window before its own and the one after too, for clocks that differ by a little.
  */
 object Beacon {
     enum class State {
@@ -43,15 +46,28 @@ object Beacon {
         TAKING,
     }
 
-    /** The UUID with which device [deviceId] says [state] about the earbuds [earbudsId]. */
-    fun uuid(garden: GardenKey, deviceId: String, earbudsId: String, state: State): UUID {
+    /** How long one beacon lasts before the next one says the same. */
+    const val WINDOW_MS = 5 * 60 * 1000L
+
+    /** Which five minutes [atMs] is in. */
+    fun window(atMs: Long = System.currentTimeMillis()): Long = Math.floorDiv(atMs, WINDOW_MS)
+
+    /** The UUID with which device [deviceId] says [state] about the earbuds [earbudsId], in [window]. */
+    fun uuid(garden: GardenKey, deviceId: String, earbudsId: String, state: State, window: Long = window()): UUID {
         val key = garden.derive("beacon")
-        val mac = Crypto.hmac(key, "$deviceId/$earbudsId/${state.name}".toByteArray(Charsets.UTF_8))
+        val mac = Crypto.hmac(key, "v2/$window/$deviceId/$earbudsId/${state.name}".toByteArray(Charsets.UTF_8))
         val bytes = ByteBuffer.wrap(mac, 0, 16)
         return UUID(bytes.long, bytes.long)
     }
 
-    /** Every UUID that could be heard about [earbudsId] from the given devices, with its meaning. */
-    fun table(garden: GardenKey, deviceIds: Collection<String>, earbudsId: String): Map<UUID, Pair<String, State>> =
-        deviceIds.flatMap { device -> State.entries.map { uuid(garden, device, earbudsId, it) to (device to it) } }.toMap()
+    /**
+     * Every UUID that could be heard about [earbudsId] from the given devices around [atMs] (the
+     * windows before, at and after it), with its meaning.
+     */
+    fun table(garden: GardenKey, deviceIds: Collection<String>, earbudsId: String, atMs: Long = System.currentTimeMillis()): Map<UUID, Pair<String, State>> {
+        val now = window(atMs)
+        return (now - 1..now + 1).flatMap { window ->
+            deviceIds.flatMap { device -> State.entries.map { uuid(garden, device, earbudsId, it, window) to (device to it) } }
+        }.toMap()
+    }
 }

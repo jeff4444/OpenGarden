@@ -169,6 +169,11 @@ object WindowsHost : Host {
      * One copy at a time, for each garden folder: a second copy would be a second this-PC, fighting
      * the first for the network port and the clipboard. A later copy asks the running one, over
      * this PC's own loopback, to show its window, and stops.
+     *
+     * Any program on the PC, another person's too, can connect to a loopback port, so the running
+     * copy takes only what starts with the secret it wrote beside the port, in the person's own
+     * folder, which nobody else can read (security #18): a stranger's `send` can't make it send
+     * the person's files.
      */
     override fun claim(show: () -> Unit): Boolean {
         val folder = gardenFolder().apply { mkdirs() }
@@ -180,17 +185,22 @@ object WindowsHost : Host {
             val asked = WindowsSendTo.asked(args)
             val line = if (asked != null) (listOf("send", asked.first) + asked.second.map { it.absolutePath }).joinToString("\t") else "show"
             runCatching {
-                Socket(InetAddress.getLoopbackAddress(), portFile.readText().trim().toInt()).use { it.getOutputStream().write("$line\n".toByteArray(Charsets.UTF_8)) }
+                val (port, secret) = portFile.readText().trim().split(' ').let { it[0].toInt() to it.getOrElse(1) { "" } }
+                Socket(InetAddress.getLoopbackAddress(), port).use { it.getOutputStream().write("$secret\t$line\n".toByteArray(Charsets.UTF_8)) }
             }
             return false
         }
+        val secret = java.util.HexFormat.of().formatHex(ByteArray(32).also(java.security.SecureRandom()::nextBytes))
         val server = ServerSocket(0, 4, InetAddress.getLoopbackAddress())
-        portFile.writeText(server.localPort.toString())
+        portFile.writeText("${server.localPort} $secret")
         thread(name = "show-again", isDaemon = true) {
             while (true) {
                 runCatching {
                     server.accept().use { socket ->
-                        val line = socket.getInputStream().bufferedReader(Charsets.UTF_8).readLine() ?: return@use
+                        socket.soTimeout = 5_000
+                        val said = socket.getInputStream().bufferedReader(Charsets.UTF_8).readLine() ?: return@use
+                        val line = said.substringAfter('\t', "")
+                        if (!java.security.MessageDigest.isEqual(said.substringBefore('\t').toByteArray(), secret.toByteArray())) return@use
                         when {
                             line == "show" -> show()
                             line.startsWith("send\t") -> line.split('\t').let { parts -> if (parts.size >= 3) sendHere(parts[1], parts.drop(2).map(::File)) }

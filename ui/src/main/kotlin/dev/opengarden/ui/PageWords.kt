@@ -332,6 +332,39 @@ object PageWords {
     /** After "Ask on Jeff's MacBook Pro": what happens there. */
     fun askedToAllow(device: String): String = "Asked on $device: switch on OpenGarden there, then come back"
 
+    /** Whether other devices may use this one: the line under its switch. */
+    fun controlLine(on: Boolean, self: String, phone: Boolean): String = when {
+        !on -> "They can only watch ${whose(self)} screen"
+        phone -> "They can use ${self} by touch, once you allow it"
+        else -> "They can use the mouse and keyboard of ${self}, once you allow it"
+    }
+
+    /** Asking first: the line under the switch. */
+    fun askLine(every: Boolean, allowed: Int): String = when {
+        every -> "You’re asked each time a device wants to see or use it"
+        allowed == 0 -> "You’re asked the first time each device wants to see or use it"
+        allowed == 1 -> "You’re asked once for each device; 1 device allowed so far"
+        else -> "You’re asked once for each device; $allowed devices allowed so far"
+    }
+
+    /**
+     * The question put to the person before another device sees this one: "Let Jeff’s MacBook
+     * Pro see this phone’s screen?", "… see and use …", "… use this phone’s camera?".
+     */
+    fun question(question: dev.opengarden.core.live.Question, self: String): String {
+        val what = when (question.kind) {
+            dev.opengarden.core.live.Kind.CAMERA -> "use ${whose(self)} camera"
+            dev.opengarden.core.live.Kind.APP -> "play an app from $self"
+            else -> if (question.control) "see and use ${whose(self)} screen" else "see ${whose(self)} screen"
+        }
+        return "Let ${question.name} $what?"
+    }
+
+    /** Under the question: whether a yes holds from now on. */
+    fun questionLine(question: dev.opengarden.core.live.Question): String =
+        if (question.remember) "If you allow it, ${question.name} won’t need to ask again. You can change this under Shared with your garden."
+        else "Only this time: you’re asked every time."
+
     fun screenLine(on: Boolean, self: String, phone: Boolean): String = when {
         !on -> "Not shared: your other devices can’t show ${whose(self)} screen"
         phone -> "Your computers can show ${whose(self)} screen and play its sound"

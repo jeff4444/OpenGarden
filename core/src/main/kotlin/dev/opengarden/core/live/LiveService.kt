@@ -97,6 +97,10 @@ class LiveService(
     /** How long an asked device has to answer. For tests. */
     internal var answerMs = ANSWER_MS
 
+    /** How often a device may open a link here, or a window by inviting this one (security #23). For tests. */
+    internal var openEveryMs = OPEN_EVERY_MS
+    internal var inviteEveryMs = INVITE_EVERY_MS
+
     private sealed class Ask(val device: String) {
         var timeout: ScheduledFuture<*>? = null
         abstract fun fail(error: LiveError)
@@ -122,6 +126,20 @@ class LiveService(
     @Serializable private data class Done(val id: Long)
     @Serializable private data class Inviting(val id: Long, val request: Request)
     @Serializable private data class Allowing(val kind: Kind)
+    @Serializable private data class Holding(val id: Long, val ms: Long)
+
+    /** A request the person here is being asked about ([Question]), and what to do on a yes. */
+    private class Pending(val question: Question, val id: Long, val then: () -> Unit) {
+        var timeout: ScheduledFuture<*>? = null
+    }
+
+    /** The questions waiting for the person here, by id. The turn's alone. */
+    private val pending = LinkedHashMap<String, Pending>()
+    @Volatile private var questionsNow: List<Question> = emptyList()
+    /** What this device invited each device to watch, and when: the request that comes back isn't asked about. */
+    private val invitations = HashMap<Pair<String, Kind>, Pair<Long, Boolean>>()
+    /** When the person here last said no to each device: it isn't asked again for a moment. */
+    private val saidNo = HashMap<String, Long>()
 
     init {
         folder.mkdirs()
@@ -164,7 +182,8 @@ class LiveService(
             OPEN -> read(text, Opener.serializer())?.let { opening(from, it) }
             DONE -> read(text, Done.serializer())?.let { done(from, it) }
             INVITE -> read(text, Inviting.serializer())?.let { invited(from, it) }
-            ALLOW -> read(text, Allowing.serializer())?.let { allowAsked(it) }
+            ALLOW -> read(text, Allowing.serializer())?.let { allowAsked(from, it) }
+            WAIT -> read(text, Holding.serializer())?.let { holding(from, it) }
             // A message from a newer version: nothing to do with it.
             else -> Unit
         }
@@ -194,6 +213,13 @@ class LiveService(
             ask.timeout?.cancel(false)
             fail(ask, LiveError(LiveError.Code.AWAY, away))
         }
+        // A question for a device that has gone answers itself.
+        val unasked = pending.values.filter { it.question.device == device }
+        for (waiting in unasked) {
+            pending.remove(waiting.question.id)
+            waiting.timeout?.cancel(false)
+        }
+        if (unasked.isNotEmpty()) questionsPublished()
     }
 
     // ---- Sending: a device asks this one ----------------------------------------------------------
@@ -202,8 +228,84 @@ class LiveService(
         val message = runCatching { Wire.json.parseToJsonElement(text) as? JsonObject }.getOrNull() ?: return
         val id = (message["id"] as? JsonPrimitive)?.contentOrNull?.toLongOrNull() ?: return
         // A kind or a codec from a newer version is something this device doesn't send.
-        val request = runCatching { Live17.json.decodeFromJsonElement(Asking.serializer(), message).request }.getOrNull()
+        val asked = runCatching { Live17.json.decodeFromJsonElement(Asking.serializer(), message).request }.getOrNull()
             ?: return refuse(from, id, LiveError(LiveError.Code.NOT_OFFERED, "$selfName can't send that."))
+        problem(asked)?.let { return refuse(from, id, it) }
+        if (host == null) return
+        // What the person here chose to show, by inviting [from] to it a moment ago, is theirs to have.
+        val invited = invitations[from to asked.kind]?.takeIf { System.currentTimeMillis() - it.first < INVITED_MS && (!asked.control || it.second) } != null
+        if (invited) return begin(from, id, asked)
+        // Used, not only watched, only where the person here switched that on: else it is watched.
+        val request = if (asked.control && !switches.control) asked.copy(control = false) else asked
+        consent(from, id, request) { begin(from, id, request) }
+    }
+
+    /**
+     * Asks the person here whether [from] may have [request], unless there is no need: the kind
+     * shows nothing of this device, or the person allowed [from] before and asked to be asked only
+     * once. On a yes, [then]; on a no, or none in [ASKED_MS], [from] is refused. [from] is told to
+     * wait meanwhile.
+     */
+    private fun consent(from: String, id: Long, request: Request, then: () -> Unit) {
+        if (request.kind !in ASKED) return then()
+        val now = System.currentTimeMillis()
+        if (!switches.askEvery && switches.allows(from, request.control)) return then()
+        // One question at a time from a device, and none for a moment after a no.
+        if (pending.values.any { it.question.device == from } || (saidNo[from]?.let { now - it < QUIET_AFTER_NO_MS } == true)) {
+            return refuse(from, id, LiveError(LiveError.Code.BUSY, "$selfName is already asking, or said no a moment ago."))
+        }
+        val question = Question(Crypto.randomBytes(9).toBase64Url(), from, name(from), request.kind, request.control, remember = !switches.askEvery, since = now)
+        val waiting = Pending(question, id, then)
+        pending[question.id] = waiting
+        waiting.timeout = turn.schedule({ answered(question.id, false) }, ASKED_MS, TimeUnit.MILLISECONDS)
+        send(from, WAIT, Holding.serializer(), Holding(id, ASKED_MS))
+        questionsPublished()
+    }
+
+    private fun answered(question: String, allow: Boolean) {
+        val waiting = pending.remove(question) ?: return
+        waiting.timeout?.cancel(false)
+        questionsPublished()
+        val asked = waiting.question
+        if (!allow) {
+            saidNo[asked.device] = System.currentTimeMillis()
+            return refuse(asked.device, waiting.id, LiveError(LiveError.Code.NOT_OFFERED, "$selfName didn't allow it."))
+        }
+        if (asked.remember) switches.allow(asked.device, asked.control)
+        if (isLinked(asked.device)) waiting.then()
+    }
+
+    private fun questionsPublished() {
+        val now = pending.values.map { it.question }
+        questionsNow = now
+        tell { it.questionsChanged(now) }
+    }
+
+    /** When each thing that puts something in front of the person here last happened, by who and what. */
+    private val lastAt = HashMap<Pair<String, String>, Long>()
+
+    /** Whether [what] may happen now: not within [everyMs] of the last time. Notes it if so. */
+    private fun seldom(what: Pair<String, String>, everyMs: Long): Boolean {
+        val now = System.currentTimeMillis()
+        val last = lastAt[what]
+        if (last != null && now - last < everyMs) return false
+        lastAt[what] = now
+        return true
+    }
+
+    /** The source is asking its person: the ask is given that long, and a little more, to be answered. */
+    private fun holding(from: String, message: Holding) {
+        val ask = asks[message.id] ?: return
+        if (ask.device != from) return
+        ask.timeout?.cancel(false)
+        val id = message.id
+        ask.timeout = turn.schedule({
+            if (asks.remove(id) === ask) fail(ask, LiveError(LiveError.Code.FAILED, "Nobody answered on ${name(from)}."))
+        }, message.ms.coerceIn(0, ASKED_MS) + answerMs, TimeUnit.MILLISECONDS)
+    }
+
+    /** Starts sending [request] to [from], who asked for it as [id]: everything is allowed by now. */
+    private fun begin(from: String, id: Long, request: Request) {
         problem(request)?.let { return refuse(from, id, it) }
         val host = host ?: return
         val session = Crypto.randomBytes(16).toBase64Url()
@@ -226,7 +328,7 @@ class LiveService(
                     problem(request)?.let { refuse(from, id, it) }
                     return@later
                 }
-                val grant = Grant(session, hosts(from), sending.port, key.toBase64Url(), sending.video, sending.audio)
+                val grant = Grant(session, hosts(from), sending.port, key.toBase64Url(), sending.video, sending.audio, control = request.control)
                 // The host's listener holds its own copy until the watcher is in; this one is done.
                 key.fill(0)
                 val started = Session(session, from, request.kind, sending = true, request = request, since = System.currentTimeMillis())
@@ -432,6 +534,8 @@ class LiveService(
         val host = host ?: return refuse(from, message.id, LiveError(LiveError.Code.NOT_OFFERED, "$selfName can't open links."))
         // Never a file, an app's own scheme or a script: only what a browser shows.
         if (!web(message.url)) return refuse(from, message.id, LiveError(LiveError.Code.NOT_OFFERED, "$selfName opens only web links."))
+        // Not one link after another (security #23).
+        if (!seldom(from to "open", openEveryMs)) return refuse(from, message.id, LiveError(LiveError.Code.BUSY, "$selfName opened a link a moment ago."))
         hostTurn.execute {
             val failure = try {
                 host.open(message.url, message.at, from)
@@ -470,9 +574,14 @@ class LiveService(
         return allowed
     }
 
-    /** Another device of the garden asked for what [message]'s kind needs here: the person here is asked. */
-    private fun allowAsked(message: Allowing) {
+    /**
+     * Another device of the garden asked for what [message]'s kind needs here: the person here is
+     * asked. At most once a day for each kind, whoever asks (security #23): someone tired of the
+     * system's question could allow it just to make it stop.
+     */
+    private fun allowAsked(from: String, message: Allowing) {
         val host = host ?: return
+        if (!seldom("any" to "allow ${message.kind}", ALLOW_EVERY_MS)) return
         hostTurn.execute {
             runCatching { host.allow(message.kind) }
             offerChanged()
@@ -489,6 +598,8 @@ class LiveService(
             future.completeExceptionally(LiveError(LiveError.Code.NOT_OFFERED, switchedOff(request.kind)))
             return future
         }
+        // The person here chose this: when [device] asks for it back, they aren't asked again.
+        later { invitations[device to request.kind] = System.currentTimeMillis() to request.control }
         ask(Opening(device, future)) { id -> encode(INVITE, Inviting.serializer(), Inviting(id, request)) }
         return future
     }
@@ -502,6 +613,8 @@ class LiveService(
         if (host == null || request.kind !in ownOffer().shows) {
             return refuse(from, message.id, LiveError(LiveError.Code.NOT_OFFERED, "$selfName can't show ${thing(request.kind).replace("its ", "")} from ${name(from)}."))
         }
+        // A window opens here for it: not one after another (security #23).
+        if (!seldom(from to "invite", inviteEveryMs)) return refuse(from, message.id, LiveError(LiveError.Code.BUSY, "$selfName was asked a moment ago. Try again in a minute."))
         send(from, DONE, Done.serializer(), Done(message.id))
         val output = if (request.video == null) Output.NONE else Output.WINDOW
         start(from, request, output)
@@ -554,6 +667,34 @@ class LiveService(
             }
         }
 
+    override var controlAllowed: Boolean
+        get() = switches.control
+        set(value) {
+            if (!switches.control(value)) return
+            // Switched off: whoever is using this device now stops.
+            if (!value) later {
+                for (session in live.values.filter { it.sending && it.request.control }) {
+                    finish(session, "Using $selfName from another device is switched off there.", peer = true, host = true)
+                }
+            }
+        }
+
+    override var askEveryTime: Boolean
+        get() = switches.askEvery
+        set(value) {
+            switches.askEvery(value)
+        }
+
+    override fun allowedDevices(): Map<String, Set<String>> = switches.allowed()
+
+    override fun forget(device: String?) = switches.forget(device)
+
+    override val questions: List<Question> get() = questionsNow
+
+    override fun answer(question: String, allow: Boolean) {
+        later { answered(question, allow) }
+    }
+
     /** The host's offer changed (a permission given, the helper set up): tells the garden. */
     fun offerChanged() {
         later { broadcast() }
@@ -603,6 +744,9 @@ class LiveService(
                     fail(ask, LiveError(LiveError.Code.FAILED, "OpenGarden is closing."))
                 }
                 asks.clear()
+                for (waiting in pending.values) waiting.timeout?.cancel(false)
+                pending.clear()
+                questionsPublished()
             }.get(3, TimeUnit.SECONDS)
         }
         turn.shutdownNow()
@@ -680,6 +824,28 @@ class LiveService(
         private const val DONE = 7
         private const val INVITE = 8
         private const val ALLOW = 9
+        private const val WAIT = 10
+
+        /** What is shown of this device, and so asked about first: its screen, an app's picture, its camera. */
+        private val ASKED = setOf(Kind.SCREEN, Kind.COMPUTER, Kind.APP, Kind.CAMERA)
+
+        /** How long the person here has to answer a question; then it is a no. */
+        const val ASKED_MS = 60_000L
+
+        /** How long after this device invites another, the request that comes back needs no question. */
+        private const val INVITED_MS = 60_000L
+
+        /** After a no, the same device isn't asked again for this long (no question after question). */
+        private const val QUIET_AFTER_NO_MS = 15_000L
+
+        /** How often another device may bring up the system's question for what a kind needs here. */
+        private const val ALLOW_EVERY_MS = 24 * 60 * 60 * 1000L
+
+        /** How often a device may open a window here by inviting this one to watch. */
+        private const val INVITE_EVERY_MS = 60_000L
+
+        /** How often a device may open a link here. */
+        private const val OPEN_EVERY_MS = 5_000L
 
         private const val ANSWER_MS = 20_000L
         private const val RECONCILE_S = 3L
@@ -744,8 +910,22 @@ class LiveService(
 
     /** This device's switches, kept in [folder] between runs. */
     private class Switches(folder: File) {
+        companion object {
+            const val SEE = "see"
+            const val USE = "use"
+        }
+
         @Serializable
-        private data class Saved(val shared: Map<Kind, Boolean> = emptyMap(), val separate: Boolean = false)
+        private data class Saved(
+            val shared: Map<Kind, Boolean> = emptyMap(),
+            val separate: Boolean = false,
+            /** Other devices may use this one (Live.controlAllowed). */
+            val control: Boolean = false,
+            /** Ask every time (Live.askEveryTime). */
+            val askEvery: Boolean = false,
+            /** Devices allowed without asking again: "see", and "use" if also to use it. */
+            val allowed: Map<String, Set<String>> = emptyMap(),
+        )
 
         private val file = File(folder, "switches.json")
         private var saved: Saved = runCatching { Wire.json.decodeFromString(Saved.serializer(), file.readText()) }.getOrDefault(Saved())
@@ -763,6 +943,49 @@ class LiveService(
         }
 
         val separate: Boolean @Synchronized get() = saved.separate
+
+        val control: Boolean @Synchronized get() = saved.control
+
+        /** True if that was a change. */
+        @Synchronized
+        fun control(on: Boolean): Boolean {
+            if (saved.control == on) return false
+            saved = saved.copy(control = on)
+            save()
+            return true
+        }
+
+        val askEvery: Boolean @Synchronized get() = saved.askEvery
+
+        @Synchronized
+        fun askEvery(on: Boolean) {
+            if (saved.askEvery == on) return
+            saved = saved.copy(askEvery = on)
+            save()
+        }
+
+        /** Whether [device] was allowed to see this device, and to use it if [use]. */
+        @Synchronized
+        fun allows(device: String, use: Boolean): Boolean {
+            val scopes = saved.allowed[device] ?: return false
+            return SEE in scopes && (!use || USE in scopes)
+        }
+
+        @Synchronized
+        fun allow(device: String, use: Boolean) {
+            val scopes = saved.allowed[device].orEmpty() + SEE + (if (use) setOf(USE) else emptySet())
+            saved = saved.copy(allowed = saved.allowed + (device to scopes))
+            save()
+        }
+
+        @Synchronized
+        fun allowed(): Map<String, Set<String>> = saved.allowed
+
+        @Synchronized
+        fun forget(device: String?) {
+            saved = saved.copy(allowed = if (device == null) emptyMap() else saved.allowed - device)
+            save()
+        }
 
         @Synchronized
         fun separate(on: Boolean): Boolean {

@@ -235,8 +235,11 @@ final class Displays {
 
     /**
      * Android 14 moved the physical display calls into services.jar (DisplayControl), which this
-     * process doesn't load: load it, and its native library, the way scrcpy does.
+     * process doesn't load: load it, and its native library, the way scrcpy does. (This is the
+     * helper, run by the shell with app_process, not the app, so the app's limits on private
+     * interfaces, which lint checks for, don't apply.)
      */
+    @android.annotation.SuppressLint("BlockedPrivateApi")
     private static synchronized Class<?> displayControl() {
         if (displayControlTried) return displayControl;
         displayControlTried = true;

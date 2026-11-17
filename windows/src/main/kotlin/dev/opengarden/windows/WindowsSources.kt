@@ -108,14 +108,46 @@ class UserFolders(
     /** Every folder to watch: the roots and the photo roots, none inside another. */
     val watched: List<Path> = outermost(rootPaths + photoRoots)
 
-    /** [path] as this PC's own, if it lies inside one of [within]: its real path, so no link leads out. Null if not, or not there. */
+    /**
+     * [path] as this PC's own, if it lies inside one of [within]: its real path, so no link leads
+     * out. Null if not, or not there, or hidden.
+     *
+     * Another device's word is checked before anything is looked up (security #10): only a plain
+     * path on a drive of this PC ([local]), and inside [within] as written. Looking up a network
+     * path (`\\host\share\...`) would make Windows connect to that host and hand it the person's
+     * sign-in (their NTLM hash). Only then is it resolved, and checked again where it really is.
+     * A hidden or system file or folder on the way is refused as if it weren't there, as listings
+     * leave them out (security #19).
+     */
     fun inside(path: String, within: List<Path>): Path? {
-        val asked = runCatching { Paths.get(path) }.getOrNull()?.takeIf { it.isAbsolute } ?: return null
+        if (!local(path)) return null
+        val asked = runCatching { Paths.get(path) }.getOrNull()?.takeIf { it.isAbsolute }?.normalize() ?: return null
+        val root = within.firstOrNull { asked.startsWith(it) } ?: return null
         val real = runCatching { asked.toRealPath() }.getOrNull() ?: return null
-        return real.takeIf { found -> within.any { found.startsWith(it) } }
+        val inside = within.firstOrNull { real.startsWith(it) } ?: return null
+        var step: Path? = real
+        while (step != null && step != inside) {
+            val attributes = runCatching { Files.readAttributes(step, BasicFileAttributes::class.java, java.nio.file.LinkOption.NOFOLLOW_LINKS) }.getOrNull() ?: return null
+            if (hidden(step, attributes)) return null
+            step = step.parent
+        }
+        return real.takeIf { root.root == it.root }
     }
 
     companion object {
+        /**
+         * Whether [path], as another device sent it, is a plain path on one of this PC's drives:
+         * `C:\...`, no network or device path (`\\server\share`, `//server`, `\\?\`, `\\.\`), no
+         * alternate data stream (`file:stream`), no characters Windows doesn't allow in names.
+         */
+        fun local(path: String): Boolean {
+            if (path.length < 3 || path.length > 32_000) return false
+            val p = path.replace('/', '\\')
+            if (!p[0].isLetter() || p[0].code > 127 || p[1] != ':' || p[2] != '\\') return false
+            if (p.indexOf(':', 2) >= 0) return false
+            return p.none { it < ' ' || it in "<>\"|?*" }
+        }
+
         private val CAMERA_ROLL = Guid.GUID.fromString("{AB5FB87B-7CE2-4F83-915D-550846C9537B}")
         private val SCREENSHOTS = Guid.GUID.fromString("{B7BEDE81-DF94-4682-A7D8-57A52620B86F}")
 

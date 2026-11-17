@@ -51,13 +51,44 @@ class GardenTest {
     fun aMemberWithASlowClockStillWins() {
         val a = Registry("aa")
         val b = Registry("bb")
-        // b's record is stamped far in the future, as if its clock were wrong.
-        b.merge(listOf(phone("p1", "From the future").copy(updatedAt = System.currentTimeMillis() + 86_400_000, updatedBy = "bb")))
+        // b's record is stamped hours ahead, as if its clock were wrong.
+        b.merge(listOf(phone("p1", "From the future").copy(updatedAt = System.currentTimeMillis() + 3_600_000, updatedBy = "bb")))
         a.merge(b.snapshot())
         // a changes it afterwards; a's change must still be the later one.
         a.put(phone("p1", "Changed after"))
         b.merge(a.snapshot())
         assertEquals("Changed after", b.find("p1")?.name)
+    }
+
+    @Test
+    fun aChangeCantWinForever() {
+        val a = Registry("aa")
+        // Stamped further ahead than any clock is wrong by: refused, so it can't beat every later change.
+        assertTrue(a.merge(listOf(phone("p1", "Forever").copy(updatedAt = Long.MAX_VALUE, updatedBy = "bb"))).isEmpty())
+        assertTrue(a.merge(listOf(phone("p1", "Days ahead").copy(updatedAt = System.currentTimeMillis() + 2 * Registry.AHEAD_MS, updatedBy = "bb"))).isEmpty())
+        a.restore(listOf(phone("p2", "Forever").copy(updatedAt = Long.MAX_VALUE, updatedBy = "bb")))
+        assertNull(a.find("p2"))
+        // The clock goes on counting normally.
+        assertTrue(a.put(phone("p3")).updatedAt < System.currentTimeMillis() + 1_000)
+    }
+
+    @Test
+    fun aNameIsOnlyWords() {
+        val a = Registry("aa")
+        // Another member's record whose name hides more lines, or turns text around: not kept.
+        assertTrue(a.merge(listOf(phone("p1", "Pixel\r\nC:\\evil.lnk\tcmd.exe").copy(updatedAt = 5, updatedBy = "bb"))).isEmpty())
+        assertTrue(a.merge(listOf(phone("p2", "Pixel\u202Eexe.gpj").copy(updatedAt = 5, updatedBy = "bb"))).isEmpty())
+        assertTrue(a.merge(listOf(phone("p3", "x".repeat(DeviceText.LONGEST + 1)).copy(updatedAt = 5, updatedBy = "bb"))).isEmpty())
+        // Nor an id that isn't one devices make.
+        assertTrue(a.merge(listOf(phone("..\\x y", "Pixel").copy(updatedAt = 5, updatedBy = "bb"))).isEmpty())
+        assertTrue(a.devices().isEmpty())
+        // A long name or an emoji is fine.
+        assertEquals(1, a.merge(listOf(phone("p4", "Jeff’s Pixel 👨‍👩‍👧 " + "x".repeat(100)).copy(updatedAt = 5, updatedBy = "bb"))).size)
+        // What this member writes is made fit: one line, not too long.
+        val mine = a.put(phone("aa", "My\nPhone\u202E " + "y".repeat(200)))
+        assertTrue(mine.wellFormed())
+        assertEquals(DeviceText.NAME, mine.name.length)
+        assertTrue(mine.name.startsWith("My Phone y"))
     }
 
     @Test

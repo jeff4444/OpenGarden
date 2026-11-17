@@ -25,6 +25,7 @@ import android.database.Cursor;
 import android.database.MatrixCursor;
 import android.net.Uri;
 import android.os.Binder;
+import android.os.Bundle;
 import android.os.ParcelFileDescriptor;
 import android.os.Process;
 import android.provider.OpenableColumns;
@@ -43,6 +44,10 @@ import java.util.List;
  * Exported because the clip is placed on the clipboard by the shell-user helper, which cannot hand
  * out per-app URI grants for this provider. URIs carry a random 64-bit id, only the last few clips
  * are kept, and only the helper (via `content write`) may write; everything else may only read.
+ *
+ * It is also how the helper learns the token it and the app share ({@link #call}, "helper-token"):
+ * only the shell user is answered, and Android vouches to the helper that this provider is the
+ * app's. The token is never in the command that starts the helper (see WirelessHelper).
  */
 public final class ClipProvider extends ContentProvider {
     private static final int SHELL_UID = 2000;
@@ -142,6 +147,16 @@ public final class ClipProvider extends ContentProvider {
             if (files != null) for (File x : files) x.delete();
             d.delete();
         }
+    }
+
+    @Override
+    public Bundle call(String method, String arg, Bundle extras) {
+        if (!"helper-token".equals(method)) return null;
+        // The helper runs as the shell user; nothing else is told.
+        if (Binder.getCallingUid() != SHELL_UID) throw new SecurityException("only OpenGarden's helper may ask");
+        Bundle out = new Bundle();
+        out.putByteArray("token", HelperStore.token(getContext()));
+        return out;
     }
 
     @Override

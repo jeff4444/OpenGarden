@@ -208,7 +208,7 @@ class TestDevice(
     }
 
     /** The port its node listens on. */
-    val port: Int get() = Invite.decode(member.invite()!!)!!.port
+    val port: Int get() = member.nodePort
 
     /** Links to [other] at [port] (its own, or a proxy's in front of it). */
     fun reach(other: TestDevice, port: Int = other.port) {

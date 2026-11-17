@@ -107,6 +107,10 @@ internal object ReadableRecords : KSerializer<List<DeviceRecord>> {
  *   let a member recognise their broadcasts ("irk", "enc").
  * @param updatedAt when this record was last changed, on the garden's own clock (see [Registry]).
  * @param removed the device was taken out of the garden; kept so the removal reaches everyone.
+ * @param sig the signature of the member that made this change ([updatedBy]) with its identity
+ *   key, over every field above ([signedBytes]); null from versions before records were signed
+ *   (1.0.0-beta.2 and earlier). A field added later goes in [details], never beside it, or
+ *   versions that don't know it can't check the signature.
  */
 @Serializable
 data class DeviceRecord(
@@ -121,13 +125,86 @@ data class DeviceRecord(
     val updatedAt: Long = 0,
     val updatedBy: String = "",
     val removed: Boolean = false,
-)
+    val sig: String? = null,
+) {
+    /** What [updatedBy] signs: every field but [sig], in one fixed order, sets and maps sorted. */
+    internal fun signedBytes(): ByteArray = signing.encodeToString(
+        Signed.serializer(),
+        Signed(id = id, kind = kind.name, name = name, model = model, system = system, bluetoothAddress = bluetoothAddress,
+            features = features.sorted(), details = details.toSortedMap(), updatedAt = updatedAt, updatedBy = updatedBy, removed = removed),
+    ).toByteArray(Charsets.UTF_8)
+
+    @Serializable
+    private data class Signed(
+        val what: String = "opengarden v1 record",
+        val id: String,
+        val kind: String,
+        val name: String,
+        val model: String,
+        val system: String,
+        val bluetoothAddress: String?,
+        val features: List<String>,
+        val details: Map<String, String>,
+        val updatedAt: Long,
+        val updatedBy: String,
+        val removed: Boolean,
+    )
+
+    /** This record with its words as a member may write them (see [DeviceText]). */
+    fun tidied(): DeviceRecord {
+        val name = DeviceText.clean(name, DeviceText.NAME)
+        val model = DeviceText.clean(model, DeviceText.OTHER)
+        val system = DeviceText.clean(system, DeviceText.OTHER)
+        return if (name == this.name && model == this.model && system == this.system) this else copy(name = name, model = model, system = system)
+    }
+
+    /**
+     * Whether a record another member sent is fit to keep: an id of the kind devices make, and
+     * words without control characters or ones that turn text around. Names end up in places
+     * that read them as more than words (a Windows shortcut, a file name), and look-alike names
+     * mislead the person.
+     */
+    fun wellFormed(): Boolean =
+        DeviceText.ID.matches(id) && DeviceText.fine(name) && DeviceText.fine(model) && DeviceText.fine(system) &&
+            (bluetoothAddress == null || DeviceText.ID.matches(bluetoothAddress)) && DeviceText.ID.matches(updatedBy.ifEmpty { "-" })
+}
+
+/** How a record is written down to be signed: every field, always. */
+private val signing = Json { encodeDefaults = true; explicitNulls = true }
+
+/** Where records another member sent came from: the link to [peer], and the identity it proved there (null if none). */
+class RecordSource(val peer: String, val identity: String?)
+
+/** What the words in a [DeviceRecord] may be. */
+object DeviceText {
+    /** How long a name this version gives a device; what it accepts from others is [LONGEST]. */
+    const val NAME = 64
+    const val OTHER = 128
+    const val LONGEST = 256
+
+    /** A device id (16 bytes as hex) or a Bluetooth address. */
+    internal val ID = Regex("[0-9A-Za-z:_-]{1,64}")
+
+    // Control characters, and the ones that change which way text runs or hide in it.
+    private val unwanted = Regex("[\\p{Cc}\\u200B\\u2028\\u2029\\u202A-\\u202E\\u2060\\u2066-\\u2069\\uFEFF]")
+
+    fun clean(text: String, max: Int): String {
+        val clean = text.replace(unwanted, " ").replace(Regex(" {2,}"), " ").trim()
+        if (clean.length <= max) return clean
+        // Never half of a character made of two.
+        val end = if (Character.isHighSurrogate(clean[max - 1])) max - 1 else max
+        return clean.take(end).trim()
+    }
+
+    fun fine(text: String): Boolean = text.length <= LONGEST && !unwanted.containsMatchIn(text)
+}
 
 /**
  * The garden's list of devices, kept the same on every member without anyone being in charge.
  *
  * Each record carries when it was last changed and by whom; when two members compare lists, the
- * later change to a record wins (ties go to the larger device id, so both pick the same one).
+ * later change to a record wins (ties go to the larger device id, so both pick the same one),
+ * except that a device's own description of itself beats one the member that let it in wrote.
  * "When" is not the wall clock but a counter that only moves forward and jumps past any time it
  * sees, so a member whose clock is wrong can't make its changes lose, or win forever.
  *
@@ -135,10 +212,27 @@ data class DeviceRecord(
  * record, whenever each was made, so a device that was away when it was removed can't put itself
  * back by describing itself again. It finds out when it next links, and leaves; to come back it
  * joins afresh, as a new device. Earbuds are different: they can be added again.
+ *
+ * Every change is signed by the member that made it, with its [Identity], and a change is taken
+ * only from a member allowed to make it: a phone, Mac or PC's record from that device alone (or,
+ * while the list doesn't know it yet, from the member that let it in); earbuds' records and
+ * removals from any member. A change stamped more than [AHEAD_MS] ahead of this device's clock is
+ * refused, so none can win forever. Records from versions that didn't sign (1.0.0-beta.2 and
+ * before) are taken only about the device that sends them, over its own link, and never with an
+ * identity other than the one it proved there.
  */
-class Registry(private val selfId: String) {
+class Registry(private val selfId: String, private val signer: Identity? = null) {
     private val records = HashMap<String, DeviceRecord>()
     private var clock = 0L
+
+    /** Who may sign for whom: the garden's keys, which know each member's identity. Set once the garden is put together. */
+    @Volatile internal var authority: Authority? = null
+
+    /** What a registry asks the garden's keys. */
+    internal fun interface Authority {
+        /** The identity key [device] is known by, if this device knows one it trusts. */
+        fun identityOf(device: String): String?
+    }
 
     /** Everything, removals included: what members exchange. */
     @Synchronized
@@ -159,7 +253,7 @@ class Registry(private val selfId: String) {
     @Synchronized
     fun put(record: DeviceRecord): DeviceRecord {
         records[record.id]?.let { if (it.removed && it.kind != DeviceKind.EARBUDS) return it }
-        val stamped = record.copy(updatedAt = tick(), updatedBy = selfId, removed = false)
+        val stamped = signed(record.tidied().copy(updatedAt = tick(), updatedBy = selfId, removed = false))
         records[record.id] = stamped
         return stamped
     }
@@ -169,16 +263,67 @@ class Registry(private val selfId: String) {
     fun remove(id: String): DeviceRecord? {
         val old = records[id] ?: return null
         // Keep only what identifies it: its details may hold keys.
-        val gone = DeviceRecord(id = old.id, kind = old.kind, name = old.name, updatedAt = tick(), updatedBy = selfId, removed = true)
+        val gone = signed(DeviceRecord(id = old.id, kind = old.kind, name = old.name, updatedAt = tick(), updatedBy = selfId, removed = true))
         records[id] = gone
         return gone
     }
 
-    /** Takes in another member's records. Returns the ones that changed here. */
+    /**
+     * Takes in records another member sent over its link ([from]). Returns the ones that changed
+     * here. Each is taken only if it is signed by a member allowed to make it (see the class).
+     */
+    fun merge(theirs: Collection<DeviceRecord>, from: RecordSource? = null): List<DeviceRecord> {
+        // Devices describing themselves first: a member's identity is then known for the rest.
+        val (own, others) = theirs.partition { it.id == it.updatedBy && it.kind != DeviceKind.EARBUDS }
+        // Checked without holding this registry: the keys are asked, and they ask this in turn.
+        return apply(own.filter { acceptable(it, from) }) + apply(others.filter { acceptable(it, from) })
+    }
+
+    /**
+     * Takes in records this device trusts as they are: its own garden file, or what the member
+     * that let it in sent. Only what is malformed, or stamped far ahead (only an attack does
+     * that), is left out.
+     */
     @Synchronized
-    fun merge(theirs: Collection<DeviceRecord>): List<DeviceRecord> {
+    fun restore(trusted: Collection<DeviceRecord>) {
+        val latest = System.currentTimeMillis() + AHEAD_MS
+        for (record in trusted) {
+            if (!record.wellFormed() || record.updatedAt !in 0..latest) continue
+            clock = maxOf(clock, record.updatedAt)
+            val mine = records[record.id]
+            if (mine == null || newer(record, mine)) records[record.id] = record
+        }
+    }
+
+    /**
+     * Signs, as this member, the records no member signed (made before records were signed) that
+     * any member may make: removals and earbuds. Members that sign take only signed ones of
+     * those, so a removal made before keeps reaching everyone. Returns the records it signed.
+     */
+    @Synchronized
+    fun signUnsigned(): List<DeviceRecord> {
+        if (signer == null) return emptyList()
+        val unsigned = records.values.filter { it.sig == null && (it.removed || it.kind == DeviceKind.EARBUDS) }
+        return unsigned.map { old ->
+            signed(old.copy(updatedAt = tick(), updatedBy = selfId)).also { records[it.id] = it }
+        }
+    }
+
+    private fun signed(record: DeviceRecord): DeviceRecord {
+        val signer = signer ?: return record.copy(sig = null)
+        val unsigned = record.copy(sig = null)
+        return unsigned.copy(sig = signer.sign(unsigned.signedBytes()).toBase64Url())
+    }
+
+    @Synchronized
+    private fun known(id: String): Boolean = id in records
+
+    @Synchronized
+    private fun apply(checked: List<DeviceRecord>): List<DeviceRecord> {
         val changed = ArrayList<DeviceRecord>()
-        for (record in theirs) {
+        for (record in checked) {
+            // A member that let a device in describes it only while the list doesn't know it.
+            if (authority != null && introduced(record) && record.id in records) continue
             clock = maxOf(clock, record.updatedAt)
             val mine = records[record.id]
             if (mine == null || newer(record, mine)) {
@@ -187,6 +332,41 @@ class Registry(private val selfId: String) {
             }
         }
         return changed
+    }
+
+    private fun introduced(record: DeviceRecord) =
+        record.sig != null && !record.removed && record.kind != DeviceKind.EARBUDS && record.updatedBy != record.id
+
+    /** Whether to take [record], from [from]: see the class. Never called holding this registry's lock. */
+    private fun acceptable(record: DeviceRecord, from: RecordSource?): Boolean {
+        if (!record.wellFormed()) return false
+        if (record.updatedAt < 0 || record.updatedAt > System.currentTimeMillis() + AHEAD_MS) return false
+        val authority = authority ?: return true
+        val by = record.updatedBy
+        val member = record.kind != DeviceKind.EARBUDS
+        val signature = record.sig ?: return unsignedFromItself(record, from)
+        val bytes = runCatching { signature.base64UrlToBytes() }.getOrNull() ?: return false
+        if (by.isEmpty() || (by != record.id && removed(by))) return false
+        val key = when {
+            by == selfId -> signer?.publicKey
+            else -> authority.identityOf(by)
+                // A device describing itself whose identity this one doesn't know yet: its own key.
+                ?: record.details[Identity.DETAIL]?.takeIf { by == record.id && member && !record.removed }
+        } ?: return false
+        if (!Identity.verify(key, bytes, record.signedBytes())) return false
+        // Its own record, a removal, earbuds; or a device just let in, described by who let it in.
+        return by == record.id || record.removed || !member || !known(record.id)
+    }
+
+    /**
+     * A record from a version that didn't sign: only the sending device's own, over its own link,
+     * with the identity it proved there, and not about a device taken out.
+     */
+    private fun unsignedFromItself(record: DeviceRecord, from: RecordSource?): Boolean {
+        from ?: return false
+        val proven = from.identity ?: return false
+        return record.id == from.peer && record.updatedBy == from.peer && record.kind != DeviceKind.EARBUDS &&
+            record.details[Identity.DETAIL] == proven && !removed(record.id)
     }
 
     /** The same on two members exactly when their lists are the same. */
@@ -198,6 +378,8 @@ class Registry(private val selfId: String) {
 
     private fun newer(a: DeviceRecord, b: DeviceRecord): Boolean {
         if (a.removed != b.removed && a.kind != DeviceKind.EARBUDS) return a.removed
+        // A device's own word about itself beats what the member that let it in said of it.
+        if (a.kind != DeviceKind.EARBUDS && !a.removed && (a.updatedBy == a.id) != (b.updatedBy == b.id)) return a.updatedBy == a.id
         return a.updatedAt > b.updatedAt || (a.updatedAt == b.updatedAt && a.updatedBy > b.updatedBy)
     }
 
@@ -207,6 +389,9 @@ class Registry(private val selfId: String) {
     }
 
     companion object {
+        /** How far ahead of this device's clock a change may be stamped: clocks differ, but not by days. */
+        const val AHEAD_MS = 24 * 60 * 60 * 1000L
+
         private val json = Json { ignoreUnknownKeys = true }
 
         fun decode(text: String): List<DeviceRecord> = json.decodeFromString(ReadableRecords, text)
@@ -223,6 +408,10 @@ class Registry(private val selfId: String) {
  */
 class Garden private constructor(val selfId: String, val registry: Registry, val keys: GardenKeys) {
 
+    init {
+        registry.authority = Registry.Authority(keys::identityOf)
+    }
+
     /** The garden key in use now. It changes when a device is taken out (see [GardenKeys]). */
     val key: GardenKey get() = keys.current.key
 
@@ -238,8 +427,12 @@ class Garden private constructor(val selfId: String, val registry: Registry, val
     /** Changes how this device describes itself, keeping its id and its identity. */
     fun describe(self: DeviceRecord): DeviceRecord = registry.put(withIdentity(self.copy(id = selfId)))
 
-    /** [record] as this device describes itself: with its public identity key among its details. */
-    internal fun withIdentity(record: DeviceRecord): DeviceRecord = record.copy(details = record.details + (Identity.DETAIL to identity.publicKey))
+    /**
+     * [record] as this device describes itself: with its public identity key among its details,
+     * and saying it signs its changes ([SIGNS]).
+     */
+    internal fun withIdentity(record: DeviceRecord): DeviceRecord =
+        record.copy(details = record.details + (Identity.DETAIL to identity.publicKey), features = record.features + SIGNS)
 
     /**
      * Everything needed to open the garden again, as text. Holds the keys: store it privately.
@@ -283,11 +476,18 @@ class Garden private constructor(val selfId: String, val registry: Registry, val
     )
 
     companion object {
+        /**
+         * The feature of a device whose changes to the device list are signed (1.0.0-beta.3 and
+         * later). Once every phone, Mac and PC has it, the garden moves to a key no older version
+         * ever put in an invite (see [GardenKeys.needsNew]).
+         */
+        const val SIGNS = "signs"
+
         private const val VERSION = 1
         private val json = Json { ignoreUnknownKeys = true }
 
-        /** The first device makes the garden. */
-        fun start(self: DeviceRecord): Garden = open(GardenKey.create(), self)
+        /** The first device makes the garden. Its key was never in an older version's invite. */
+        fun start(self: DeviceRecord): Garden = create(self, emptyList(), KeyEntry(0, GardenKey.create(), null, null, null, sealed = true), gardenId = null)
 
         /**
          * A device that scanned an [Invite] is in the garden from that moment: it holds the key.
@@ -305,9 +505,11 @@ class Garden private constructor(val selfId: String, val registry: Registry, val
             create(self, known, entry, gardenId)
 
         private fun create(self: DeviceRecord, known: Collection<DeviceRecord>, entry: KeyEntry, gardenId: String?): Garden {
-            val registry = Registry(self.id)
-            registry.merge(known)
-            val keys = GardenKeys(registry, self.id, Identity.create(), gardenId, listOf(entry), emptyMap(), provisional = gardenId == null && !entry.confirmed)
+            val identity = Identity.create()
+            val registry = Registry(self.id, identity)
+            // From the member that let this device in, which it trusts as it trusts the key.
+            registry.restore(known)
+            val keys = GardenKeys(registry, self.id, identity, gardenId, listOf(entry), emptyMap(), provisional = gardenId == null && !entry.confirmed)
             return Garden(self.id, registry, keys).also { it.describe(self) }
         }
 
@@ -319,24 +521,26 @@ class Garden private constructor(val selfId: String, val registry: Registry, val
         fun load(text: String, keyFile: String? = null): Garden? = runCatching {
             val saved = json.decodeFromString<Saved>(text)
             if (saved.v != VERSION) return null
-            val registry = Registry(saved.selfId)
-            registry.merge(saved.records)
             val current = GardenKey(saved.key.base64UrlToBytes())
             val beside = keyFile?.let { runCatching { json.decodeFromString<SavedKeys>(it) }.getOrNull() }?.takeIf { it.selfId == saved.selfId }
+            val identity = (saved.identity ?: beside?.identity)?.let(Identity::load) ?: Identity.create()
+            val registry = Registry(saved.selfId, identity)
+            registry.restore(saved.records)
             val savedKeys = saved.keys ?: beside?.keys
             // The keys up to the one in use; a garden saved before keys could change is on its first.
             val entries = savedKeys?.mapNotNull { it.entry() }
                 ?.let { all -> all.take(all.indexOfLast { it.key == current } + 1) }
                 ?.takeIf { it.isNotEmpty() }
                 ?: listOf(KeyEntry(0, current, null, null, null))
-            val identity = (saved.identity ?: beside?.identity)?.let(Identity::load) ?: Identity.create()
             val gardenId = saved.garden ?: beside?.garden
             val provisional = gardenId == null && !entries.first().confirmed
             val joiners = saved.joiners ?: beside?.joiners.orEmpty()
             val keys = GardenKeys(registry, saved.selfId, identity, gardenId, entries, joiners, provisional)
             val garden = Garden(saved.selfId, registry, keys)
-            // Opened by this version for the first time: this device has only now made its identity.
-            garden.self?.let { if (it.details[Identity.DETAIL] != identity.publicKey) garden.describe(it) }
+            // Opened by this version for the first time: this device has only now made its identity,
+            // or signs its own record, and the removals and earbuds no member signed, only now.
+            garden.self?.let { if (it.details[Identity.DETAIL] != identity.publicKey || it.sig == null || SIGNS !in it.features) garden.describe(it) }
+            registry.signUnsigned()
             garden
         }.getOrNull()
     }

@@ -26,6 +26,7 @@
  * arguments made here, so it goes straight back to the library with them.
  */
 
+#include <Security/Security.h>
 #include <dlfcn.h>
 #include <limits.h>
 #include <mach-o/dyld.h>
@@ -54,6 +55,25 @@ static char *joined(const char *a, const char *b) {
     if (out == NULL) exit(1);
     snprintf(out, length, "%s%s", a, b);
     return out;
+}
+
+/**
+ * True when this program is signed with a Developer ID, as every build people install is. Such a
+ * build takes no runtime options from the environment: macOS treats whatever the runtime then runs
+ * as OpenGarden, with everything the person allowed OpenGarden (Full Disk Access, Photos,
+ * Contacts, Screen Recording...), so a program that could set them could borrow all of that. When
+ * it can't tell, it says yes. Only a build for this Mac alone (signed ad hoc) takes them.
+ */
+static int signedWithTeam(void) {
+    SecCodeRef self = NULL;
+    if (SecCodeCopySelf(kSecCSDefaultFlags, &self) != errSecSuccess || self == NULL) return 1;
+    CFDictionaryRef info = NULL;
+    OSStatus status = SecCodeCopySigningInformation((SecStaticCodeRef) self, kSecCSSigningInformation, &info);
+    CFRelease(self);
+    if (status != errSecSuccess || info == NULL) return 1;
+    int team = CFDictionaryGetValue(info, kSecCodeInfoTeamIdentifier) != NULL;
+    CFRelease(info);
+    return team;
 }
 
 static int go(void) {
@@ -90,8 +110,13 @@ int main(int argc, char **argv) {
         return 1;
     }
 
-    // Extra runtime options for trying things out, split at spaces (as the old launch script did).
-    char *extra = getenv("OPENGARDEN_JVM_ARGS");
+    // The runtime reads options of its own from these, whatever is passed to it: never in this app.
+    unsetenv("JAVA_TOOL_OPTIONS");
+    unsetenv("_JAVA_OPTIONS");
+    unsetenv("JDK_JAVA_OPTIONS");
+    // Extra runtime options for trying things out, split at spaces (as the old launch script did):
+    // only in a build for this Mac alone (see signedWithTeam).
+    char *extra = signedWithTeam() ? NULL : getenv("OPENGARDEN_JVM_ARGS");
     extra = extra ? strdup(extra) : NULL;
     int extras = 0;
     char *words[64];

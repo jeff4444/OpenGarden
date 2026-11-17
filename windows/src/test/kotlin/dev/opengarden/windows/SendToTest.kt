@@ -24,7 +24,13 @@ import java.nio.ByteOrder
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 
 /** Explorer's Send to: entry names Windows allows, icons holding the device's picture, and what an entry asks. */
 class SendToTest {
@@ -50,6 +56,33 @@ class SendToTest {
         assertEquals(png.size, header.getInt(14))
         assertEquals(22, header.getInt(18))
         assertContentEquals(png, ico.copyOfRange(22, ico.size))
+    }
+
+    @Test
+    fun aNameCanOnlyBeWords() {
+        // A name that once added a shortcut of its own: a new line, then fields of its choosing.
+        val evil = "Phone\r\nC:\\Users\\x\\Startup\\a.lnk\tC:\\Windows\\System32\\cmd.exe\t/c calc\tx\ty"
+        val name = WindowsSendTo.fileName(evil)
+        assertFalse(name.any { it < ' ' }, name)
+        assertFalse('\\' in name || ':' in name, name)
+        val description = WindowsSendTo.description(evil)
+        assertFalse(description.any { it < ' ' }, description)
+        val list = WindowsSendTo.json(listOf(WindowsSendTo.Shortcut("C:\\SendTo\\$name.lnk", "C:\\OpenGarden.exe", "--send-to abc", "C:\\i.ico", description)))
+        val read = Json.parseToJsonElement(list.toString()).jsonArray
+        assertEquals(1, read.size)
+        assertEquals("C:\\SendTo\\$name.lnk", read[0].jsonObject["link"]!!.jsonPrimitive.content)
+        assertEquals(description, read[0].jsonObject["description"]!!.jsonPrimitive.content)
+        // Text that turns around how a name reads goes too.
+        assertEquals("Mac exe.gpj", WindowsSendTo.fileName("Mac\u202Eexe.gpj"))
+    }
+
+    @Test
+    fun onlyIdsAsDevicesMakeThem() {
+        assertTrue(WindowsSendTo.idFits("0123456789abcdef0123456789abcdef"))
+        assertFalse(WindowsSendTo.idFits("abc --hidden"))
+        assertFalse(WindowsSendTo.idFits("..\\..\\Startup\\x"))
+        assertFalse(WindowsSendTo.idFits("abc\"x"))
+        assertFalse(WindowsSendTo.idFits(""))
     }
 
     @Test

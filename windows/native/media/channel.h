@@ -99,9 +99,10 @@ public:
         int port() const { return listeningPort; }
 
         /**
-         * Waits for the watcher. Someone who greets for another session (or doesn't greet as a
-         * watcher) is hung up on before this end greets, and the wait goes on until [timeoutMs];
-         * one whose hello doesn't open hasn't the key, and the session ends.
+         * Waits for the watcher, until [timeoutMs]. Connections are greeted side by side, a few at
+         * a time, and the first to prove it holds the key is the watcher (security #21): one that
+         * says nothing, greets for another session (or not as a watcher), or whose hello doesn't
+         * open (it hasn't the key) is hung up on, and holds up nobody else.
          */
         std::unique_ptr<Channel> accept(int timeoutMs = 30000);
 

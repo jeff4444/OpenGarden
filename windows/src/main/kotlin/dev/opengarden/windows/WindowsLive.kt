@@ -280,8 +280,11 @@ class WindowsLive(
      */
     override fun installCamera(): Boolean {
         val dll = cameraDll()?.takeIf { it.isFile } ?: return false
-        val program = media?.takeIf { it.canExecute() } ?: return false
-        val done = Elevated.run(program, "--install-camera \"${dll.absolutePath}\"")
+        // Its own small setup, never Media: it is what runs as an administrator, from a folder the
+        // person's programs may write to, so it loads nothing from there and copies only the camera
+        // it was built with (windows/native/setup).
+        val program = media?.parentFile?.let { File(it, "opengarden-camera-setup.exe") }?.takeIf { it.isFile } ?: return false
+        val done = Elevated.run(program, "--install \"${dll.absolutePath}\"")
         if (done != 0) return false
         return layer.ask("camera.start", 15)?.bool("on") == true
     }

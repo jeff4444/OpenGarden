@@ -29,6 +29,7 @@ import CoreMediaIO
 import CoreMedia
 import CoreVideo
 import Foundation
+import Security
 import IOKit.audio
 import VideoToolbox
 import os.log
@@ -281,8 +282,43 @@ final class SinkSource: NSObject, CMIOExtensionStreamSource {
     }
 
     func authorizedToStartStream(for client: CMIOExtensionClient) -> Bool {
+        // Only OpenGarden Media puts pictures here, never another program (security #24).
+        guard Self.isMedia(client) else {
+            log.info("sink: refused a client that isn't OpenGarden Media (\(client.signingID ?? "unsigned", privacy: .public))")
+            return false
+        }
         self.client = client
         return true
+    }
+
+    /// OpenGarden Media's signing identifier.
+    private static let media = "dev.opengarden.mac.media"
+
+    /// Whether [client] is OpenGarden Media, signed by the same team as this camera. Where macOS
+    /// won't let the camera look at the client's signature, its signing identifier alone.
+    static func isMedia(_ client: CMIOExtensionClient) -> Bool {
+        guard client.signingID == media else { return false }
+        guard let team = ownTeam() else { return true }
+        var guest: SecCode?
+        let attributes = [kSecGuestAttributePid: NSNumber(value: client.pid)] as CFDictionary
+        guard SecCodeCopyGuestWithAttributes(nil, attributes, [], &guest) == errSecSuccess, let guest else {
+            log.info("sink: couldn't look at the client's signature; its identifier is OpenGarden Media's")
+            return true
+        }
+        var requirement: SecRequirement?
+        let text = "identifier \"\(media)\" and anchor apple generic and certificate leaf[subject.OU] = \"\(team)\"" as CFString
+        guard SecRequirementCreateWithString(text, [], &requirement) == errSecSuccess, let requirement else { return false }
+        return SecCodeCheckValidity(guest, [], requirement) == errSecSuccess
+    }
+
+    /// This camera's own team, from its signature; nil if it has none (an ad hoc build).
+    private static func ownTeam() -> String? {
+        var me: SecCode?
+        guard SecCodeCopySelf([], &me) == errSecSuccess, let me else { return nil }
+        var information: CFDictionary?
+        guard SecCodeCopySigningInformation(me as! SecStaticCode, SecCSFlags(rawValue: kSecCSSigningInformation), &information) == errSecSuccess,
+              let info = information as? [String: Any] else { return nil }
+        return info[kSecCodeInfoTeamIdentifier as String] as? String
     }
 
     func startStream() throws {

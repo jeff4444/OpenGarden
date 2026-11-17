@@ -114,13 +114,32 @@ class LiveChannelTest {
     }
 
     @Test
-    fun `a watcher without the key is refused, and the source stops listening`() {
+    fun `a watcher without the key is refused, and the one with it still gets in`() {
         val listener = LiveChannel.Listener(session, key).also { open += it }
-        val accepted = CompletableFuture.supplyAsync { runCatching { listener.accept(5_000) } }
+        val accepted = CompletableFuture.supplyAsync { listener.accept(5_000) }
         assertFailsWith<IOException> { LiveChannel.connect(listOf("127.0.0.1"), listener.port, session, Crypto.randomBytes(32)) }
-        assertTrue(accepted.get(5, TimeUnit.SECONDS).exceptionOrNull() is IOException)
+        val watcher = LiveChannel.connect(listOf("127.0.0.1"), listener.port, session, key).also { open += it }
+        accepted.get(5, TimeUnit.SECONDS).also { open += it }.sendJson(Track.CONTROL, """{"t":"pause","on":true}""")
+        assertEquals(Track.CONTROL, watcher.receive().track)
         // Nobody else gets in on that session, key or no key.
         assertFailsWith<IOException> { LiveChannel.connect(listOf("127.0.0.1"), listener.port, session, key, timeoutMs = 1_000) }
+    }
+
+    @Test
+    fun `silent connections don't keep the watcher out`() {
+        val listener = LiveChannel.Listener(session, key).also { open += it }
+        val accepted = CompletableFuture.supplyAsync { listener.accept(5_000) }
+        // Someone on the network opens connections and says nothing (security #21).
+        val silent = List(5) { java.net.Socket("127.0.0.1", listener.port) }
+        try {
+            val started = System.currentTimeMillis()
+            val watcher = LiveChannel.connect(listOf("127.0.0.1"), listener.port, session, key).also { open += it }
+            accepted.get(5, TimeUnit.SECONDS).also { open += it }.sendJson(Track.CONTROL, """{"t":"pause","on":true}""")
+            assertEquals(Track.CONTROL, watcher.receive().track)
+            assertTrue(System.currentTimeMillis() - started < 3_000)
+        } finally {
+            silent.forEach { runCatching { it.close() } }
+        }
     }
 
     @Test

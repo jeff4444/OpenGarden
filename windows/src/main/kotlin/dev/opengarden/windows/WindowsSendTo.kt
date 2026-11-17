@@ -18,7 +18,12 @@
 
 package dev.opengarden.windows
 
+import dev.opengarden.core.DeviceText
 import dev.opengarden.desktop.DesktopShare
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.nio.ByteBuffer
@@ -68,10 +73,12 @@ internal class WindowsSendTo(
         if (wanted == shown) return
         val before = runCatching { made.readLines().filter { it.isNotBlank() } }.getOrDefault(emptyList())
         icons.mkdirs()
-        val lines = mutableListOf<String>()
+        val shortcuts = mutableListOf<Shortcut>()
         val names = mutableListOf<String>()
         val taken = HashSet<String>()
         for (target in targets) {
+            // It goes into the entry's arguments and an icon's file name: only an id as devices make them.
+            if (!idFits(target.id)) continue
             var name = fileName(target.name)
             var n = 2
             while (!taken.add(name.lowercase())) name = "${fileName(target.name)} ${n++}"
@@ -80,32 +87,36 @@ internal class WindowsSendTo(
             if (link.exists() && "$name.lnk" !in before) continue
             val icon = File(icons, "${target.id.take(16)}.ico")
             share.picture(target, dark = false)?.let { png -> runCatching { icon.writeBytes(ico(png)) } }
-            lines += listOf(link.absolutePath, app.absolutePath, "--send-to ${target.id}", if (icon.isFile) icon.absolutePath else app.absolutePath, "Send with OpenGarden to ${target.name}").joinToString("\t")
+            shortcuts += Shortcut(link.absolutePath, app.absolutePath, "--send-to ${target.id}", if (icon.isFile) icon.absolutePath else app.absolutePath, description(target.name))
             names += "$name.lnk"
         }
         for (old in before - names.toSet()) File(sendTo, old).takeIf { it.name.endsWith(".lnk") }?.delete()
-        if (lines.isNotEmpty() && !write(lines)) return
+        if (shortcuts.isNotEmpty() && !write(shortcuts)) return
         made.writeText(names.joinToString("\n", postfix = "\n"))
         shown = wanted
     }
 
-    /** Makes the shortcuts, through Windows' own scripting (one PowerShell for them all). */
-    private fun write(lines: List<String>): Boolean {
-        val list = File.createTempFile("opengarden-send-to", ".txt")
+    /** One entry: where its shortcut goes, what it starts and with what, its icon and its tooltip. */
+    internal data class Shortcut(val link: String, val target: String, val arguments: String, val icon: String, val description: String)
+
+    /**
+     * Makes the shortcuts, through Windows' own scripting (one PowerShell for them all). They go
+     * to it as JSON, so nothing in a device's name can become another field or another shortcut.
+     */
+    private fun write(shortcuts: List<Shortcut>): Boolean {
+        val list = File.createTempFile("opengarden-send-to", ".json")
         return try {
-            list.writeText(lines.joinToString("\r\n"), Charsets.UTF_8)
+            list.writeText(json(shortcuts).toString(), Charsets.UTF_8)
             val script = """
                 ${'$'}shell = New-Object -ComObject WScript.Shell
-                Get-Content -LiteralPath ${'$'}env:OG_SEND_TO -Encoding UTF8 | ForEach-Object {
-                    ${'$'}f = ${'$'}_ -split "`t"
-                    if (${'$'}f.Length -ge 5) {
-                        ${'$'}s = ${'$'}shell.CreateShortcut(${'$'}f[0])
-                        ${'$'}s.TargetPath = ${'$'}f[1]
-                        ${'$'}s.Arguments = ${'$'}f[2]
-                        ${'$'}s.IconLocation = ${'$'}f[3] + ",0"
-                        ${'$'}s.Description = ${'$'}f[4]
-                        ${'$'}s.Save()
-                    }
+                ${'$'}list = Get-Content -LiteralPath ${'$'}env:OG_SEND_TO -Raw -Encoding UTF8 | ConvertFrom-Json
+                foreach (${'$'}e in ${'$'}list) {
+                    ${'$'}s = ${'$'}shell.CreateShortcut([string] ${'$'}e.link)
+                    ${'$'}s.TargetPath = [string] ${'$'}e.target
+                    ${'$'}s.Arguments = [string] ${'$'}e.arguments
+                    ${'$'}s.IconLocation = [string] ${'$'}e.icon + ",0"
+                    ${'$'}s.Description = [string] ${'$'}e.description
+                    ${'$'}s.Save()
                 }
             """.trimIndent()
             val encoded = Base64.getEncoder().encodeToString(script.toByteArray(Charsets.UTF_16LE))
@@ -123,9 +134,28 @@ internal class WindowsSendTo(
     }
 
     companion object {
+        /** Whether [id] is a device id as devices make them, fit for a command line and a file name. */
+        fun idFits(id: String): Boolean = Regex("[0-9A-Za-z_-]{1,64}").matches(id)
+
+        /** An entry's tooltip: one line, whatever the device calls itself. */
+        fun description(name: String): String = "Send with OpenGarden to " + DeviceText.clean(name, DeviceText.NAME)
+
+        /** What the PowerShell that makes the entries reads. */
+        internal fun json(shortcuts: List<Shortcut>): JsonArray = buildJsonArray {
+            for (s in shortcuts) add(
+                buildJsonObject {
+                    put("link", JsonPrimitive(s.link))
+                    put("target", JsonPrimitive(s.target))
+                    put("arguments", JsonPrimitive(s.arguments))
+                    put("icon", JsonPrimitive(s.icon))
+                    put("description", JsonPrimitive(s.description))
+                },
+            )
+        }
+
         /** A name Windows allows for a file: the device's, without the characters it refuses. */
         fun fileName(name: String): String =
-            name.replace(Regex("[\\\\/:*?\"<>|\\u0000-\\u001f]"), "").trim().trimEnd('.').take(80).ifEmpty { "Device" }
+            DeviceText.clean(name, 200).replace(Regex("[\\\\/:*?\"<>|]"), "").trim().trimEnd('.').take(80).trim().ifEmpty { "Device" }
 
         /** An icon file holding [png] as it is (Windows reads PNG inside .ico since Vista). */
         fun ico(png: ByteArray): ByteArray {

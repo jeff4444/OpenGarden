@@ -167,12 +167,14 @@
             android:name=".presentation.activities.NoiseControlWidgetConfigurationActivity"
             android:exported="false" />
 
+        <!-- The earbuds' service: started and bound only by the app's own parts (its screens,
+             widgets and tiles), so no other app may (security #25: before, any app with the
+             Nearby devices permission could change noise control or connect the earbuds). -->
         <service
             android:name=".services.LibrePodsService"
             android:enabled="true"
-            android:exported="true"
-            android:foregroundServiceType="connectedDevice"
-            android:permission="android.permission.BLUETOOTH_CONNECT" />
+            android:exported="false"
+            android:foregroundServiceType="connectedDevice" />
         <service
             android:name=".services.AirPodsQSService"
             android:exported="true"
@@ -318,6 +320,12 @@
              photos): its notification swiped away, or its Stop. -->
         <receiver
             android:name="dev.opengarden.app.activity.ActivityActions"
+            android:exported="false" />
+
+        <!-- Allow or Don't allow, on the question asked before another device sees or uses this
+             phone (LiveQuestions). Only the app's own notifications reach it. -->
+        <receiver
+            android:name="dev.opengarden.app.live.LiveQuestionAnswers"
             android:exported="false" />
 
         <!-- Live sessions: a computer's screen here, the notification while this phone sends or

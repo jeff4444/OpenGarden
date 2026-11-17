@@ -38,9 +38,14 @@ import java.net.Socket
 import java.net.SocketTimeoutException
 import java.nio.ByteBuffer
 import java.util.Base64
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.locks.ReentrantLock
 import javax.crypto.Cipher
+import kotlin.concurrent.thread
 import kotlin.concurrent.withLock
 
 /**
@@ -179,37 +184,53 @@ class LiveChannel private constructor(
         val port: Int get() = bound
 
         /**
-         * Waits for the watcher; throws after [timeoutMs] or if someone without the key connects.
-         * A connection for another session, or that isn't OpenGarden at all, is hung up on and the
-         * wait goes on. Either way it listens no more after this: a second watcher finds nobody.
+         * Waits for the watcher; throws after [timeoutMs]. Connections are greeted side by side, a
+         * few at a time, and the first to prove it holds the key is the watcher (security #21):
+         * one that says nothing, is for another session, isn't OpenGarden, or doesn't hold the key
+         * is hung up on, and holds up nobody else. Either way it listens no more after this: a
+         * second watcher finds nobody.
          */
         @Throws(IOException::class)
         fun accept(timeoutMs: Int = ACCEPT_MS): LiveChannel {
             if (over) throw IOException("this session has had its watcher")
-            val until = System.currentTimeMillis() + timeoutMs
-            try {
-                while (true) {
-                    val left = until - System.currentTimeMillis()
-                    if (left <= 0) throw SocketTimeoutException("no watcher came")
-                    server.soTimeout = left.toInt()
-                    val socket = server.accept()
-                    try {
-                        tune(socket)
-                        socket.soTimeout = minOf(left, HANDSHAKE_MS.toLong()).toInt()
-                        val channel = handshake(socket, socket.getInputStream(), socket.getOutputStream(), Role.SOURCE, id, key, Crypto.randomBytes(NONCE), app)
-                        socket.soTimeout = 0
-                        return channel
-                    } catch (e: WrongKey) {
+            val watcher = CompletableFuture<LiveChannel>()
+            val greeting = AtomicInteger()
+            thread(name = "live-accept", isDaemon = true) {
+                while (!watcher.isDone && !server.isClosed) {
+                    val socket = runCatching { server.accept() }.getOrNull() ?: break
+                    if (greeting.incrementAndGet() > GREETING_AT_ONCE) {
+                        greeting.decrementAndGet()
                         runCatching { socket.close() }
-                        throw e
-                    } catch (e: IOException) {
-                        // Another session's watcher at the wrong door, a port scan, a watcher that
-                        // gave up part way (it may try this device's next address).
-                        runCatching { socket.close() }
+                        continue
+                    }
+                    thread(name = "live-greet", isDaemon = true) {
+                        try {
+                            tune(socket)
+                            socket.soTimeout = HANDSHAKE_MS
+                            val channel = handshake(socket, socket.getInputStream(), socket.getOutputStream(), Role.SOURCE, id, key, Crypto.randomBytes(NONCE), app)
+                            socket.soTimeout = 0
+                            if (!watcher.complete(channel)) channel.close()
+                        } catch (e: Exception) {
+                            // Another session's watcher at the wrong door, a port scan, someone
+                            // without the key, a watcher that gave up part way (it may try this
+                            // device's next address).
+                            runCatching { socket.close() }
+                        } finally {
+                            greeting.decrementAndGet()
+                        }
                     }
                 }
+            }
+            try {
+                return watcher.get(timeoutMs.toLong(), TimeUnit.MILLISECONDS)
+            } catch (e: TimeoutException) {
+                throw SocketTimeoutException("no watcher came")
+            } catch (e: ExecutionException) {
+                throw IOException("no watcher came", e.cause)
             } finally {
                 close()
+                // One greeted just as the wait ended is let go.
+                if (!watcher.isDone) watcher.cancel(false)
             }
         }
 
@@ -247,6 +268,9 @@ class LiveChannel private constructor(
 
         /** How long a source waits for its watcher to connect. */
         const val ACCEPT_MS = 30_000
+
+        /** How many connections a source greets at once while it waits for its watcher. */
+        private const val GREETING_AT_ONCE = 8
 
         /** What this end calls itself in its `hello`: a platform sets it once ("OpenGarden 0.2.0 Android"). */
         @Volatile var app: String = "OpenGarden"

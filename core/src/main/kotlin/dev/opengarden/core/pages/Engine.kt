@@ -446,6 +446,8 @@ internal class Engine(
         } catch (e: ExecutionException) {
             throw e.cause ?: e
         }
+        // From another device: marked as downloaded before it is anywhere it can be opened.
+        Downloaded.mark(partial.toPath())
         // In place, under a name nothing else has.
         while (true) {
             val final = Names.free(into, job.name)

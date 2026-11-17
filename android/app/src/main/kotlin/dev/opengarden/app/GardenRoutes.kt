@@ -197,8 +197,10 @@ fun JoinScanRoute(onJoined: () -> Unit, onBack: () -> Unit) {
                 scanning = when {
                     invite != null -> {
                         scope.launch {
-                            host.join(invite)
-                            onJoined()
+                            // An invite is good once, while it is shown, from a device on this network.
+                            val joined = runCatching { host.join(invite) }
+                            if (joined.isSuccess) onJoined()
+                            else scanning = Scanning.Problem("Couldn’t reach ${invite.fromName}. Keep its code on screen, check both are on the same Wi-Fi, and scan it again.")
                         }
                         Scanning.Working("Joining your garden…")
                     }

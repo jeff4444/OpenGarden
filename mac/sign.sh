@@ -58,8 +58,10 @@ for jar in "$app"/Contents/app/skiko-awt-runtime-macos-*.jar; do
 done
 
 # What each part may do under the hardened runtime. The app runs Java, whose compiler writes code
-# as it goes and which loads Skia's library; the native layer reads Photos and Contacts and sends
-# iMessages through Messages.
+# as it goes; the native layer reads Photos and Contacts and sends iMessages through Messages. The
+# app keeps library validation: every library it loads (the runtime's, Skia's, the drag library)
+# is signed here, and a library signed by anyone else, which could then act as OpenGarden with
+# everything the person allowed it, is refused.
 entitlements() {
     printf '<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0">\n<dict>\n'
     for key in "$@"; do
@@ -72,7 +74,7 @@ entitlements() {
 }
 private="com.apple.security.personal-information.photos-library com.apple.security.personal-information.addressbook com.apple.security.automation.apple-events"
 # shellcheck disable=SC2086
-entitlements com.apple.security.cs.allow-jit com.apple.security.cs.allow-unsigned-executable-memory com.apple.security.cs.disable-library-validation $private > "$work/app.plist"
+entitlements com.apple.security.cs.allow-jit com.apple.security.cs.allow-unsigned-executable-memory $private > "$work/app.plist"
 # shellcheck disable=SC2086
 entitlements $private com.apple.security.device.camera > "$work/native.plist"
 # OpenGarden Media writes a phone's camera into OpenGarden Camera, a camera device.
@@ -84,7 +86,7 @@ if [ -f "$profiles/app.provisionprofile" ] && [ -f "$profiles/camera.provisionpr
     cp "$profiles/app.provisionprofile" "$app/Contents/embedded.provisionprofile"
     cp "$profiles/camera.provisionprofile" "$camera/Contents/embedded.provisionprofile"
     # shellcheck disable=SC2086
-    entitlements com.apple.security.cs.allow-jit com.apple.security.cs.allow-unsigned-executable-memory com.apple.security.cs.disable-library-validation $private \
+    entitlements com.apple.security.cs.allow-jit com.apple.security.cs.allow-unsigned-executable-memory $private \
         com.apple.developer.system-extension.install "com.apple.application-identifier=$team.dev.opengarden.mac" "com.apple.developer.team-identifier=$team" > "$work/app.plist"
     entitlements com.apple.security.app-sandbox "com.apple.application-identifier=$team.dev.opengarden.mac.camera" "com.apple.developer.team-identifier=$team" > "$work/camera.plist"
     # The app group the camera's service name starts with.

@@ -65,8 +65,10 @@ SendSession::SendSession(std::wstring id, Id const& session, Bytes const& key, b
         cap = static_cast<int>(video.GetNamedNumber(L"bitrate"));
     }
     bitrate = std::min(cap.value_or(8'000'000), 8'000'000);
-    // Made once, before any thread uses it; it asks where the picture is at each touch.
-    injector = std::make_unique<Injector>(
+    // Made once, before any thread uses it; it asks where the picture is at each touch. Only when
+    // the person here allowed the watcher to use this PC (security #6): otherwise there is none,
+    // and the watcher's touches and keys are dropped, whatever it sends.
+    if (bridge::flag(request, L"control", false)) injector = std::make_unique<Injector>(
         [this] {
             std::lock_guard<std::mutex> held(areaLock);
             return area ? area() : RECT{};
@@ -530,6 +532,9 @@ void SendSession::heard(bridge::JsonObject const& message) {
         if (message.HasKey(L"maxSide")) maxSide = static_cast<int>(bridge::number(message, L"maxSide", maxSide));
         if (message.HasKey(L"fps")) fps = std::clamp(static_cast<int>(bridge::number(message, L"fps", fps)), 1, 120);
         std::wstring display = bridge::text(message, L"display");
+        // Only a session asked for as a whole display may move to another: a window the person
+        // picked stays that window.
+        if (!display.empty() && bridge::text(request, L"display").empty()) display.clear();
         // The picture starts again, same session: the watcher hears its new format, then a key frame.
         stopCapture();
         {

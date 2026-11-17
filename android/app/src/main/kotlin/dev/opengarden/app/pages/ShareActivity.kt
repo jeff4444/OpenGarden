@@ -71,10 +71,15 @@ import java.util.concurrent.ConcurrentHashMap
 /**
  * OpenGarden in Android's share sheet: any app can send files to a device in the garden.
  *
- * Each device that takes files is its own target at the top of the sheet (see [ShareShortcuts]):
- * choosing one sends straight to it, with no screen of OpenGarden's. Choosing OpenGarden itself
- * lists those devices (the ones here first, an away one saying it gets it when it's back). Either
- * way [ShareService] does the sending in the background, with a notification, and this closes.
+ * Each device that takes files is its own target at the top of the sheet (see [ShareShortcuts]).
+ * Either way OpenGarden's screen lists those devices (the ones here first, an away one saying it
+ * gets it when it's back; a device chosen in the sheet comes first), and nothing goes until the
+ * person chooses one there: any app may hand things to this screen, so it never sends on an app's
+ * word alone (security #11). [ShareService] then does the sending in the background, with a
+ * notification, and this closes.
+ *
+ * Only what the sharing app could hand over goes: never a `file://` path (read as OpenGarden, it
+ * could be one of OpenGarden's own private files) nor an item of OpenGarden's own providers.
  */
 class ShareActivity : ComponentActivity() {
 
@@ -93,27 +98,25 @@ class ShareActivity : ComponentActivity() {
             choose.launch(arrayOf("*/*"))
             return
         }
-        val shared = shared(intent)
+        val shared = shared(intent).filter { it !is Shared.Stream || Shared.allowed(this, it.uri) }
         if (shared.isEmpty()) {
+            Toast.makeText(this, "There’s nothing OpenGarden can send in what was shared.", Toast.LENGTH_LONG).show()
             finish()
             return
         }
-        // A device's own target: straight to it.
-        ShareShortcuts.device(intent.getStringExtra(Intent.EXTRA_SHORTCUT_ID))?.let { device ->
-            send(shared, device)
-            getSystemService(android.content.pm.ShortcutManager::class.java)?.reportShortcutUsed(ShareShortcuts.ID + device)
-            finish()
-            return
-        }
+        // A device's own target in the sheet: first in the list, still to be chosen here.
+        val chosen = ShareShortcuts.device(intent.getStringExtra(Intent.EXTRA_SHORTCUT_ID))
+        chosen?.let { getSystemService(android.content.pm.ShortcutManager::class.java)?.reportShortcutUsed(ShareShortcuts.ID + it) }
         setContent {
             GardenSurface {
-                SendTo(shared, onClose = ::finish)
+                SendTo(shared, chosen, onClose = ::finish)
             }
         }
     }
 
     private val choose = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         val device = intent.getStringExtra(DEVICE)
+        // Chosen by the person in the system's own file chooser, just now.
         if (uris.isNotEmpty() && device != null) send(uris.map { Shared.Stream(it) }, device)
         finish()
     }
@@ -146,10 +149,10 @@ class ShareActivity : ComponentActivity() {
     }
 
     @Composable
-    private fun SendTo(shared: List<Shared>, onClose: () -> Unit) {
+    private fun SendTo(shared: List<Shared>, chosen: String?, onClose: () -> Unit) {
         val look = LocalLook.current
         val state by garden.state.collectAsState()
-        val devices = remember(state) { ShareTargets.of(state, garden.services.pages) }
+        val devices = remember(state) { ShareTargets.of(state, garden.services.pages).sortedByDescending { it.id == chosen } }
         val what = if (shared.size == 1) shared.single().describe(contentResolver) else "${shared.size} files"
 
         Column(Modifier.fillMaxSize().background(look.colors.ground).windowInsetsPadding(WindowInsets.safeDrawing)) {
@@ -196,6 +199,19 @@ internal sealed interface Shared {
     }
 
     companion object {
+        /**
+         * Whether [uri], handed over by another app, is something OpenGarden may read for it: a
+         * `content://` item of another app's provider. Never a `file://` path, which OpenGarden
+         * would read as itself (its own private files, its helper's key), nor an item of one of
+         * OpenGarden's own providers, which the other app couldn't read itself.
+         */
+        fun allowed(context: Context, uri: Uri): Boolean {
+            if (uri.scheme != android.content.ContentResolver.SCHEME_CONTENT) return false
+            val authority = uri.authority ?: return false
+            val owner = runCatching { context.packageManager.resolveContentProvider(authority, 0)?.packageName }.getOrNull()
+            return owner != null && owner != context.packageName && !authority.startsWith(context.packageName + ".")
+        }
+
         fun nameOf(resolver: ContentResolver, uri: Uri): String? = runCatching {
             resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
                 if (c.moveToFirst()) c.getString(0) else null
@@ -208,7 +224,7 @@ internal sealed interface Shared {
  * Copies of what other apps shared, in OpenGarden's own folder until they have gone: each is
  * deleted once its transfer is done or cancelled, and any left over after a week regardless.
  */
-internal class ShareCopies(context: Context) {
+internal class ShareCopies(private val context: Context) {
 
     private val folder = File(context.filesDir, "shared")
 
@@ -223,6 +239,8 @@ internal class ShareCopies(context: Context) {
     }
 
     fun copy(shared: List<Shared>, resolver: ContentResolver): List<File> = shared.mapNotNull { item ->
+        // Checked where it was shared; again here, where it is read as OpenGarden.
+        if (item is Shared.Stream && !Shared.allowed(context, item.uri)) return@mapNotNull null
         val into = File(folder, UUID.randomUUID().toString()).apply { mkdirs() }
         runCatching {
             when (item) {

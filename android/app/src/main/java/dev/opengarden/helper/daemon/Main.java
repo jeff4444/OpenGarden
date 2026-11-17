@@ -66,8 +66,9 @@ import dev.opengarden.core.SecureChannel;
  * It listens for clipboard changes and reads and writes the clipboard, which an ordinary app
  * cannot do in the background. It decides nothing and talks to no other device: the app holds the
  * links to the garden, and this serves the app over one local connection (127.0.0.1), which is
- * authenticated and encrypted with core's SecureChannel under a token only the app and this hold.
- * Nothing is ever sent outside that channel. It has no UI and no Android Context.
+ * authenticated and encrypted with core's SecureChannel under a token only the app and this hold
+ * (asked of the app itself, see {@link AppToken}). Nothing is ever sent outside that channel. It
+ * has no UI and no Android Context.
  *
  * On the channel, channel 1 carries one JSON object per frame and channel 2 raw item bytes:
  *
@@ -121,6 +122,12 @@ public final class Main {
     static final String APK = System.getenv("CLASSPATH");
     /** Where the app connects. Binding it is also the single-instance lock. (ClipBridge's own helper has 47824.) */
     static final int PORT = 47826;
+    /**
+     * Where it listens, in order: the first unless an app took it first (security #16). Another
+     * helper on one of them (the shell's own uid) means this one isn't needed. HelperStore.PORTS
+     * is the same list, which the app tries in turn.
+     */
+    static final int[] PORTS = {PORT, 47836, 47846};
     /** This end's name on the channel; the app is ...02. */
     static final String SELF_ID = "00000000000000000000000000000001";
     static final int CH_JSON = 1;
@@ -204,7 +211,7 @@ public final class Main {
     private final File tmp;
     private final File configFile;
     private Config config;
-    private GardenKey key;
+    private AppToken token;
     private ShellClipboard clipboard;
     private Power power;
 
@@ -254,13 +261,27 @@ public final class Main {
     }
 
     private void run() throws Exception {
-        // The port doubles as a single-instance lock.
-        ServerSocket server;
-        try {
-            server = new ServerSocket(PORT, 8, InetAddress.getByName("127.0.0.1"));
-        } catch (IOException e) {
-            Log.i("another instance is already running; exiting");
-            System.exit(0);
+        // The port doubles as a single-instance lock: another helper (the shell's uid) holding
+        // one means this one isn't needed. An app holding one doesn't stop it: the next is taken.
+        ServerSocket server = null;
+        for (int port : PORTS) {
+            try {
+                server = new ServerSocket(port, 8, InetAddress.getByName("127.0.0.1"));
+                break;
+            } catch (IOException e) {
+                int holder = PeerUid.listening(port);
+                if (holder == android.os.Process.SHELL_UID || (holder < 0 && port == PORT)) {
+                    Log.i("another instance is already running; exiting");
+                    System.exit(0);
+                    return;
+                }
+                Log.i("port " + port + " is held by another app (uid " + holder + "); trying the next");
+            }
+        }
+        if (server == null) {
+            // Every one taken by apps: the wrapper tries again in a moment.
+            Log.i("no port free; trying again later");
+            System.exit(1);
             return;
         }
         Io.writeString(new File(dir, "pid"), String.valueOf(android.os.Process.myPid()));
@@ -268,7 +289,7 @@ public final class Main {
         tmp.mkdirs();
         try {
             config = Config.load(configFile);
-            key = new GardenKey(config.token);
+            token = new AppToken(config.pkg, config.authority);
         } catch (Throwable t) {
             // Nothing here can mend it, and restarting every few seconds would only drain the
             // battery: stop for good (exit 0 ends the wrapper loop). The app writes a fresh config
@@ -291,7 +312,8 @@ public final class Main {
         current = initial;
 
         clipboard.listen(this::onClipboardChanged);
-        Thread accept = new Thread(() -> acceptLoop(server), "accept");
+        final ServerSocket listening = server;
+        Thread accept = new Thread(() -> acceptLoop(listening), "accept");
         accept.setDaemon(true);
         accept.start();
 
@@ -310,11 +332,22 @@ public final class Main {
             long now = SystemClock.uptimeMillis();
 
             // An app update replaces the file this code was loaded from. Stop with a non-zero code
-            // so the wrapper loop starts the new version (or ends, if the app was uninstalled).
+            // so the wrapper loop starts the new version; but only an app signed as the one that
+            // started the helper (security #25): one installed under its name by someone else, or
+            // none, and the helper stops for good (code 0 ends the wrapper loop).
             if (apk != null && now - lastApkCheck > 5000) {
                 lastApkCheck = now;
                 if (!apk.exists()) {
-                    Log.i("the app was updated or removed; restarting from the installed copy");
+                    String signer = Signers.of(config.pkg);
+                    if (signer == null) {
+                        Log.i("the app was removed; stopping");
+                        System.exit(0);
+                    }
+                    if (config.signer != null && !config.signer.equals(signer)) {
+                        Log.i("an app signed by someone else is installed under the app's name; stopping");
+                        System.exit(0);
+                    }
+                    Log.i("the app was updated; restarting from the installed copy");
                     System.exit(3);
                 }
             }
@@ -413,8 +446,17 @@ public final class Main {
                 }
                 continue;
             }
-            // Anything on the phone can connect; only the app can get past the handshake. Each
-            // gets a thread and three seconds, and only a few at a time.
+            // Anything on the phone can connect; only the app can get past the handshake. Another
+            // app is turned away at once, by its uid, so it can't hold the few handshakes there
+            // are (security #16); the shell's own tools may try. Each gets a thread and three
+            // seconds, and only a few at a time.
+            int from = PeerUid.of(socket);
+            int app = token != null ? token.uid() : -1;
+            if (from >= 0 && app >= 0 && from != app && from != android.os.Process.SHELL_UID) {
+                Io.closeQuietly(socket);
+                noteRefused();
+                continue;
+            }
             if (handshakes.incrementAndGet() > MAX_HANDSHAKES) {
                 handshakes.decrementAndGet();
                 Io.closeQuietly(socket);
@@ -431,6 +473,7 @@ public final class Main {
         try {
             socket.setTcpNoDelay(true);
             socket.setSoTimeout(3000);
+            GardenKey key = token.key();
             SecureChannel channel = SecureChannel.Companion.open(
                     new BufferedInputStream(socket.getInputStream(), 64 * 1024), socket.getOutputStream(),
                     key, SELF_ID, false);
@@ -702,7 +745,8 @@ public final class Main {
                 Uri uri = cd.getItemAt(i).getUri();
                 if (uri == null || !"content".equals(uri.getScheme())) continue;
                 File f = new File(tmp, "out-" + clip.id + "-" + i);
-                long size = ContentIo.readToFile(uri.toString(), f);
+                // At most what may still go with this copy: never more is read.
+                long size = ContentIo.readToFile(uri.toString(), f, MAX_BYTES - clip.total());
                 if (size <= 0) {
                     f.delete();
                     Log.i("could not read copied item " + i + " (" + uri.getAuthority() + ")");

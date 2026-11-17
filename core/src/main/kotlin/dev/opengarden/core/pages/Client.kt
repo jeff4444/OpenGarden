@@ -111,10 +111,31 @@ internal class Client(
     private inner class Pending(val device: String, timeoutMs: Long, val onAnswer: ((Wire.Frame) -> Unit)?) {
         val future = CompletableFuture<Reply>()
         @Volatile var deadline = if (timeoutMs > 0) System.currentTimeMillis() + timeoutMs else Long.MAX_VALUE
+        /** What has come of a long answer, grown as it arrives (never ahead of it), up to [expected]. */
         var buffer: ByteArray? = null
+        var expected = 0
         var filled = 0
         var bin = false
+
+        init {
+            // However it ends, what it held back of the budget is given back.
+            future.whenComplete { _, _ -> release() }
+        }
+
+        /** Gives back what this answer held of [budget]. */
+        fun release() {
+            val held = expected
+            expected = 0
+            if (held > 0) budget.addAndGet(-held.toLong())
+        }
     }
+
+    /**
+     * What long answers coming in may say they will need, together (security #22): a device that
+     * says every answer will be 32 MiB can't make this one keep more than this in waiting. And
+     * memory is taken only as the bytes arrive, never on a header's word alone.
+     */
+    private val budget = java.util.concurrent.atomic.AtomicLong()
 
     private val ids = AtomicLong(1)
     private val pending = ConcurrentHashMap<Long, Pending>()
@@ -162,12 +183,14 @@ internal class Client(
         }
         val size = frame.int("size")
         if (size != null && size > frame.length) {
-            if (size > Wire.ANSWER_MAX) {
+            if (size > Wire.ANSWER_MAX || budget.addAndGet(size.toLong()) > ANSWERS_BUDGET) {
+                if (size <= Wire.ANSWER_MAX) budget.addAndGet(-size.toLong())
                 pending.remove(id)
                 answers.execute { waiting.future.completeExceptionally(ServiceError(ServiceError.Code.TOO_LARGE, "That is too large to fetch from ${link.name(from)}.")) }
                 return
             }
-            waiting.buffer = ByteArray(size).also { frame.copyTo(it, 0) }
+            waiting.expected = size
+            waiting.buffer = ByteArray(minOf(size, maxOf(frame.length * 2, FIRST_BUFFER))).also { frame.copyTo(it, 0) }
             waiting.filled = frame.length
             waiting.bin = frame.bool("bin")
             waiting.deadline = maxOf(waiting.deadline, System.currentTimeMillis() + ASK_MS)
@@ -186,19 +209,25 @@ internal class Client(
     fun more(from: String, frame: Wire.Frame) {
         val id = frame.long("id") ?: return
         val waiting = pending[id]?.takeIf { it.device == from } ?: return
-        val buffer = waiting.buffer ?: return
+        var buffer = waiting.buffer ?: return
         val at = frame.int("at") ?: return
-        if (at != waiting.filled || at + frame.length > buffer.size) {
+        if (at != waiting.filled || at + frame.length > waiting.expected) {
             pending.remove(id)
             answers.execute { waiting.future.completeExceptionally(ServiceError(ServiceError.Code.FAILED, "${link.name(from)} sent something that didn't fit together.")) }
             return
         }
+        // Grown as the bytes come, by doubling, up to what was said.
+        if (at + frame.length > buffer.size) {
+            buffer = buffer.copyOf(minOf(waiting.expected, maxOf(buffer.size * 2, at + frame.length)))
+            waiting.buffer = buffer
+        }
         frame.copyTo(buffer, at)
         waiting.filled += frame.length
         waiting.deadline = maxOf(waiting.deadline, System.currentTimeMillis() + ASK_MS)
-        if (waiting.filled == buffer.size) {
+        if (waiting.filled == waiting.expected) {
             pending.remove(id)
-            val reply = Reply(buffer, waiting.bin, false)
+            val whole = if (buffer.size == waiting.expected) buffer else buffer.copyOf(waiting.expected)
+            val reply = Reply(whole, waiting.bin, false)
             answers.execute { waiting.future.complete(reply) }
         }
     }
@@ -710,6 +739,12 @@ internal class Client(
         private val EMPTY = JsonObject(emptyMap())
         private val random = SecureRandom()
         const val ASK_MS = 20_000L
+
+        /** What long answers may say they need, all together (see [budget]): room for a few of the largest. */
+        internal const val ANSWERS_BUDGET = 3L * Wire.ANSWER_MAX
+
+        /** A long answer's first buffer: it grows from there as the bytes come. */
+        private const val FIRST_BUFFER = 256 * 1024
         /** How long a conversation list waits for the garden's names the first time ([GardenBook]). */
         const val NAMES_WAIT_MS = 3_000L
         private const val THUMB_MS = 30_000L

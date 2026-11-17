@@ -284,29 +284,70 @@ final class LiveChannel {
             self.key = key
         }
 
-        /// Waits for the watcher. Someone who greets for another session (or doesn't greet as a
-        /// watcher) is hung up on before this end greets, and the wait goes on until `timeoutMs`;
-        /// one whose hello doesn't open hasn't the key, and the session ends.
+        /// Who got in, and how many are being greeted now: shared by the threads that greet.
+        private final class Door: @unchecked Sendable {
+            let lock = NSLock()
+            let came = DispatchSemaphore(value: 0)
+            var watcher: LiveChannel?
+            var greeting = 0
+            /// The wait is over: one greeted after this is let go.
+            var over = false
+        }
+
+        /// Waits for the watcher, until `timeoutMs`. Connections are greeted side by side, a few
+        /// at a time, and the first to prove it holds the key is the watcher (security #21): one
+        /// that says nothing, greets for another session (or not as a watcher), or whose hello
+        /// doesn't open (it hasn't the key) is hung up on, and holds up nobody else.
         func accept(timeoutMs: Int = 30_000) throws -> LiveChannel {
             let deadline = Date().addingTimeInterval(Double(timeoutMs) / 1000)
-            defer { listening.close() }
-            while let socket = listening.accept(until: deadline) {
-                socket.readTimeout(5)
-                guard let heard = try? socket.read(LiveWire.greetingSize), let theirs = LiveWire.readGreeting(heard),
-                      theirs.role == .watcher, theirs.session == session else {
-                    socket.close()
-                    continue
-                }
-                do {
-                    let mine = LiveWire.Greeting(role: .source, session: session, nonce: LiveWire.random(16))
-                    try socket.write(LiveWire.greeting(mine))
-                    return try LiveChannel.begin(socket, role: .source, sessionKey: key, mine: mine, theirs: theirs)
-                } catch {
-                    socket.close()
-                    throw error
+            let door = Door()
+            let listening = self.listening, session = self.session, key = self.key
+            Thread.detachNewThread {
+                while let socket = listening.accept(until: deadline) {
+                    door.lock.lock()
+                    let done = door.watcher != nil
+                    let full = door.greeting >= 8
+                    if !done && !full { door.greeting += 1 }
+                    door.lock.unlock()
+                    if done || full {
+                        socket.close()
+                        if done { break } else { continue }
+                    }
+                    Thread.detachNewThread {
+                        defer {
+                            door.lock.lock()
+                            door.greeting -= 1
+                            door.lock.unlock()
+                        }
+                        socket.readTimeout(5)
+                        guard let heard = try? socket.read(LiveWire.greetingSize), let theirs = LiveWire.readGreeting(heard),
+                              theirs.role == .watcher, theirs.session == session else {
+                            socket.close()
+                            return
+                        }
+                        do {
+                            let mine = LiveWire.Greeting(role: .source, session: session, nonce: LiveWire.random(16))
+                            try socket.write(LiveWire.greeting(mine))
+                            let channel = try LiveChannel.begin(socket, role: .source, sessionKey: key, mine: mine, theirs: theirs)
+                            door.lock.lock()
+                            let first = door.watcher == nil && !door.over
+                            if first { door.watcher = channel }
+                            door.lock.unlock()
+                            if first { door.came.signal() } else { channel.close() }
+                        } catch {
+                            socket.close()
+                        }
+                    }
                 }
             }
-            throw SocketError("no watcher came")
+            _ = door.came.wait(timeout: .now() + max(0, deadline.timeIntervalSinceNow))
+            listening.close()
+            door.lock.lock()
+            door.over = true
+            let watcher = door.watcher
+            door.lock.unlock()
+            guard let watcher else { throw SocketError("no watcher came") }
+            return watcher
         }
 
         func close() { listening.close() }

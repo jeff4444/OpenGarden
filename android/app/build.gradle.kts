@@ -22,12 +22,29 @@ val props = Properties().apply {
     }
 }
 
-val releaseSigningAvailable = listOf(
-    "RELEASE_STORE_FILE",
-    "RELEASE_STORE_PASSWORD",
-    "RELEASE_KEY_ALIAS",
-    "RELEASE_KEY_PASSWORD"
-).all { props[it]?.toString()?.isNotBlank() == true }
+// The release key, which every published phone app is signed with: given in local.properties
+// (RELEASE_STORE_FILE, RELEASE_STORE_PASSWORD, RELEASE_KEY_ALIAS, RELEASE_KEY_PASSWORD), or on a
+// Mac kept in ~/.opengarden/signing/release.jks with its password in the Keychain, as "OpenGarden
+// release key" (read only when a release build is asked for). Debug builds keep the computer's
+// own debug key, so they never carry the release key.
+class ReleaseKey(val file: File, val storePassword: String, val alias: String, val keyPassword: String)
+
+val releaseKey: ReleaseKey? = run {
+    val fromProps = listOf("RELEASE_STORE_FILE", "RELEASE_STORE_PASSWORD", "RELEASE_KEY_ALIAS", "RELEASE_KEY_PASSWORD")
+        .all { props[it]?.toString()?.isNotBlank() == true }
+    if (fromProps) {
+        return@run ReleaseKey(file(props["RELEASE_STORE_FILE"] as String), props["RELEASE_STORE_PASSWORD"] as String, props["RELEASE_KEY_ALIAS"] as String, props["RELEASE_KEY_PASSWORD"] as String)
+    }
+    val keystore = File(System.getProperty("user.home"), ".opengarden/signing/release.jks")
+    val wanted = gradle.startParameter.taskNames.any { it.contains("Release") }
+    if (!wanted || !keystore.isFile || !File("/usr/bin/security").canExecute()) return@run null
+    val password = providers.exec {
+        commandLine("/usr/bin/security", "find-generic-password", "-a", "opengarden", "-s", "OpenGarden release key", "-w")
+        isIgnoreExitValue = true
+    }.standardOutput.asText.get().trim()
+    if (password.isEmpty()) null else ReleaseKey(keystore, password, "opengarden", password)
+}
+val releaseSigningAvailable = releaseKey != null
 
 room3 {
     schemaDirectory("$projectDir/schemas")
@@ -64,12 +81,12 @@ kotlin {
 
 android {
     signingConfigs {
-        if (releaseSigningAvailable) {
+        releaseKey?.let { key ->
             create("release") {
-                storeFile = file(props["RELEASE_STORE_FILE"] as String)
-                storePassword = props["RELEASE_STORE_PASSWORD"] as String
-                keyAlias = props["RELEASE_KEY_ALIAS"] as String
-                keyPassword = props["RELEASE_KEY_PASSWORD"] as String
+                storeFile = key.file
+                storePassword = key.storePassword
+                keyAlias = key.alias
+                keyPassword = key.keyPassword
             }
         }
     }
@@ -104,9 +121,6 @@ android {
             }
         }
         debug {
-            if (releaseSigningAvailable) {
-                signingConfig = signingConfigs.getByName("release")
-            }
             versionNameSuffix = "-debug"
             // Its own app ID, so it installs beside a release build.
             applicationIdSuffix = ".dev"

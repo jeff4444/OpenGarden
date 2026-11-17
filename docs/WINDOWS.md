@@ -201,14 +201,17 @@ closes it; with nothing feeding it, apps see a still card. It is a media source 
 Frame Server loads (`opengarden-camera.dll`, `windows/native/camera`), so it has to be installed
 for the whole PC, once: the first time *Use as this PC's camera* is switched on (the Camera tab of
 a device that shares its camera), Windows asks to let OpenGarden make a change, and
-`opengarden-media.exe --install-camera` copies it to `C:\Program Files\OpenGarden Camera` (where a
-service may read it) and registers it in HKLM. An updated OpenGarden carrying a newer camera
+`opengarden-camera-setup.exe --install` copies it to `C:\Program Files\OpenGarden Camera` (where a
+service may read it) and registers it in HKLM. The setup is the only part of OpenGarden ever run as
+an administrator, and since it runs from the person's own folder it trusts nothing there: it loads
+only Windows' own known DLLs (its C runtime is built in), and copies only the camera it was built
+with, checking the bytes it read against a SHA-256 built into it and writing those same bytes. An updated OpenGarden carrying a newer camera
 installs it again the same way. Media makes the camera (MFCreateVirtualCamera, for this session
 and this person) whenever it runs, so apps list it while OpenGarden runs. The pictures pass through
 a section of memory the camera makes, which only the signed-in person's programs at medium
 integrity may open. Removing OpenGarden in Settings leaves the camera installed (the installer is
-the person's own and can't touch Program Files): `opengarden-media.exe --uninstall-camera`, run as
-administrator, removes it. `--test-camera <dll>` reads the camera made from the DLL in that one
+the person's own and can't touch Program Files): `opengarden-camera-setup.exe --uninstall`, run
+as administrator, removes it. `--test-camera <dll>` reads the camera made from the DLL in that one
 process, and `--test-camera-device` reads the installed one as an app would.
 
 **Where it keeps things.** `%LOCALAPPDATA%\OpenGarden`, which Windows never copies to another PC

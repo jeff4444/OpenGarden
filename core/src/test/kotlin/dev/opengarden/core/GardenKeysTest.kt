@@ -87,9 +87,9 @@ class GardenKeysTest {
         // On the first key, as before: any member that proves the identity in its record.
         assertEquals(GardenKeys.Admission.MEMBER, g.a.keys.admit(g.b.selfId, g.b.identity.publicKey, first))
         assertEquals(GardenKeys.Admission.REFUSED, g.a.keys.admit(g.b.selfId, Identity.create().publicKey, first))
-        // An older app can't prove one: let in only for a device whose record has none.
+        // An app from before identities can't prove one: never let in, whoever it says it is.
         assertEquals(GardenKeys.Admission.REFUSED, g.a.keys.admit(g.b.selfId, null, first))
-        assertEquals(GardenKeys.Admission.OLDER_APP, g.a.keys.admit(Registry.newDeviceId(), null, first))
+        assertEquals(GardenKeys.Admission.REFUSED, g.a.keys.admit(Registry.newDeviceId(), null, first))
 
         g.a.registry.remove(g.r.selfId)
         g.a.keys.rotate()
@@ -101,7 +101,6 @@ class GardenKeysTest {
         assertEquals(GardenKeys.Admission.REFUSED, g.a.keys.admit(g.r.selfId, g.r.identity.publicKey, first))
         assertEquals(GardenKeys.Admission.REFUSED, g.a.keys.admit(Registry.newDeviceId(), g.r.identity.publicKey, first))
         assertEquals(GardenKeys.Admission.REFUSED, g.a.keys.admit(Registry.newDeviceId(), null, first))
-        assertFalse(g.a.keys.takesOlderApps())
         // A device unknown to the key, holding the newest one, joined since: it is on the next key's list.
         val tablet = Registry.newDeviceId()
         val tabletIdentity = Identity.create()
@@ -113,7 +112,7 @@ class GardenKeysTest {
     }
 
     @Test
-    fun `while a device runs an older app, the garden keeps its first key`() {
+    fun `while an app from before identities is in the list, the garden keeps its key`() {
         val a = Garden.start(phone("A"))
         val old = DeviceRecord(id = Registry.newDeviceId(), kind = DeviceKind.MAC, name = "Old Mac")
         a.registry.put(old)
@@ -133,6 +132,33 @@ class GardenKeysTest {
     }
 
     @Test
+    fun `once every device signs, a key an older version may have shown in an invite is replaced, once`() {
+        // A garden from before: its key isn't sealed, and B (beta 2) doesn't sign.
+        val a = Garden.open(GardenKey.create(), phone("A"))
+        val b = Garden.open(a.key, phone("B"))
+        a.registry.merge(b.registry.snapshot())
+        val older = b.self!!.copy(features = emptySet(), sig = null)
+        a.registry.restore(listOf(older.copy(updatedAt = older.updatedAt + 1)))
+        assertFalse(a.keys.current.sealed)
+        assertFalse(a.keys.needsNew())
+        // B updates and signs its own record: now the garden moves, to a sealed key.
+        a.registry.merge(b.registry.snapshot())
+        Thread.sleep(5)
+        b.describe(b.self!!)
+        a.registry.merge(b.registry.snapshot())
+        assertTrue(a.keys.needsNew() && a.keys.mayMakeNew())
+        val made = a.keys.rotate()
+        assertTrue(made.sealed)
+        assertFalse(a.keys.needsNew())
+        // B takes it, and knows it is sealed.
+        assertTrue(take(b, gift(a)))
+        assertTrue(b.keys.current.sealed)
+        assertFalse(b.keys.needsNew())
+        // A new garden's first key was never in an older invite.
+        assertTrue(Garden.start(phone("C")).keys.current.sealed)
+    }
+
+    @Test
     fun `a device that joined by an invite learns which key it holds from the first member it links to`() {
         val a = Garden.start(phone("A"))
         a.keys.rotate()
@@ -140,7 +166,15 @@ class GardenKeysTest {
         assertFalse(joined.keys.current.confirmed)
         assertNull(joined.keys.state())
         assertNotEquals(a.id, joined.id)
-        assertTrue(joined.keys.confirm(a.keys.state()!!))
+        // Details altered on the way, or signed by someone the list doesn't name as the maker: not taken.
+        val state = a.keys.state()!!
+        val stranger = Identity.create()
+        assertFalse(joined.keys.confirm(state.copy(members = state.members!! + (Registry.newDeviceId() to stranger.publicKey))))
+        assertFalse(joined.keys.confirm(state.copy(g = 5)))
+        assertFalse(joined.keys.confirm(state.copy(sig = null)))
+        assertFalse(joined.keys.confirm(state.copy(members = state.members!! + (state.creator!! to stranger.publicKey))))
+        assertFalse(joined.keys.current.confirmed)
+        assertTrue(joined.keys.confirm(state))
         assertEquals(a.id, joined.id)
         assertEquals(1, joined.keys.current.generation)
         assertEquals(a.keys.current.members, joined.keys.current.members)

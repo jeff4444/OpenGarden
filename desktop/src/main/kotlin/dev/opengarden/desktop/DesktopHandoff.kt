@@ -152,12 +152,13 @@ class DesktopHandoff(
         val address = message["address"]!!.jsonPrimitive.content
         val name = message["name"]!!.jsonPrimitive.content
         val members = garden.devices.filter { it.kind != DeviceKind.EARBUDS }.map { it.id }.toSet()
-        // A new garden key makes new beacons: say this computer's again, and listen for the others' new ones.
-        val rekeyed = garden.keyId != knownKey
+        // A new garden key, or the next five minutes, makes new beacons: say this computer's again,
+        // and listen for the others' new ones.
+        val rekeyed = garden.keyId + "/" + Beacon.window() != knownKey
         if (address != earbuds || members != knownMembers || rekeyed) {
             earbuds = address
             knownMembers = members
-            knownKey = garden.keyId
+            knownKey = garden.keyId + "/" + Beacon.window()
             if (rekeyed) engine.sayAgain()
             // The garden should know these earbuds, and this computer should know every other member's beacons for them.
             member.earbuds(listOf(Member.Earbuds(address, name, model = "")))

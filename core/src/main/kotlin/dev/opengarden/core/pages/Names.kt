@@ -30,12 +30,29 @@ object Names {
     fun safe(name: String): String {
         val last = name.replace('\\', '/').substringAfterLast('/')
         val cleaned = last.filter { it >= ' ' && it != ':' && it != '*' && it != '?' && it != '"' && it != '<' && it != '>' && it != '|' }.trim()
-        return when {
+        val safe = when {
             cleaned.isEmpty() || cleaned.all { it == '.' } -> "file"
             cleaned.length > 200 -> cleaned.take(160) + cleaned.takeLast(40)
             else -> cleaned
         }
+        return if (windows) inert(safe) else safe
     }
+
+    private val windows = System.getProperty("os.name").orEmpty().startsWith("Windows")
+
+    /**
+     * On Windows, a name Explorer reads by itself, just by showing the folder it is in, ends in
+     * ".txt": a shortcut, an Internet shortcut, a folder's desktop.ini, a library or search
+     * connector can name an icon on another computer, and Explorer would then hand that computer
+     * the person's sign-in (security #12). As text it is shown, never followed.
+     */
+    fun inert(name: String): String {
+        val lower = name.lowercase().trimEnd('.', ' ')
+        val read = lower == "desktop.ini" || lower.substringAfterLast('.', "") in EXPLORER_READS
+        return if (read) "$name.txt" else name
+    }
+
+    private val EXPLORER_READS = setOf("url", "lnk", "scf", "library-ms", "searchconnector-ms", "website", "appref-ms")
 
     /** A free place for [name] in [folder]: the name itself if nothing has it, else "name (2).ext", "name (3).ext" and so on. */
     fun free(folder: File, name: String): File {

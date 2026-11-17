@@ -64,17 +64,21 @@ class DesktopClipboard(private val native: Native, member: Member, folder: File)
         }
     }
 
-    override fun write(clip: Clipboard.Clip, files: List<File>): Boolean = native.ask("pasteboard.write", seconds = 30) {
-        put("sensitive", clip.sensitive)
-        putJsonArray("items") {
-            clip.items.forEachIndexed { index, item ->
-                addJsonObject {
-                    put("kind", item.kind.name)
-                    put("mime", item.mime)
-                    put("name", item.name)
-                    put("path", files[index].absolutePath)
+    override fun write(clip: Clipboard.Clip, files: List<File>): Boolean {
+        // Copied on another device: marked as downloaded, so a copy pasted anywhere keeps the mark (security #12).
+        for (file in files) dev.opengarden.core.pages.Downloaded.mark(file.toPath())
+        return native.ask("pasteboard.write", seconds = 30) {
+            put("sensitive", clip.sensitive)
+            putJsonArray("items") {
+                clip.items.forEachIndexed { index, item ->
+                    addJsonObject {
+                        put("kind", item.kind.name)
+                        put("mime", item.mime)
+                        put("name", item.name)
+                        put("path", files[index].absolutePath)
+                    }
                 }
             }
-        }
-    } != null
+        } != null
+    }
 }

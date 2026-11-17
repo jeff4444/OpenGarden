@@ -30,7 +30,23 @@ class BeaconTest {
     fun theTableNamesWhoSaidWhat() {
         val key = GardenKey.create()
         val table = Beacon.table(key, listOf(phone, mac), airPods)
-        assertEquals(2 * Beacon.State.entries.size, table.size)
+        // The windows before, at and after now.
+        assertEquals(3 * 2 * Beacon.State.entries.size, table.size)
         assertEquals(mac to Beacon.State.TAKING, table[Beacon.uuid(key, mac, airPods, Beacon.State.TAKING)])
+    }
+
+    @Test
+    fun aBeaconChangesEveryFiveMinutesAndAnOldOneIsntTaken() {
+        val key = GardenKey.create()
+        val at = 1_794_900_000_000L
+        val now = Beacon.window(at)
+        val said = Beacon.uuid(key, phone, airPods, Beacon.State.TAKING, now)
+        // Five minutes on, the same thing is said with another UUID: nobody can follow the device by it.
+        assertNotEquals(said, Beacon.uuid(key, phone, airPods, Beacon.State.TAKING, now + 1))
+        // Heard a moment later, or by a clock a little behind or ahead: taken.
+        assertEquals(phone to Beacon.State.TAKING, Beacon.table(key, listOf(phone), airPods, at + Beacon.WINDOW_MS)[said])
+        assertEquals(phone to Beacon.State.TAKING, Beacon.table(key, listOf(phone), airPods, at - Beacon.WINDOW_MS)[said])
+        // Recorded and played back ten minutes later: not.
+        assertEquals(null, Beacon.table(key, listOf(phone), airPods, at + 2 * Beacon.WINDOW_MS)[said])
     }
 }

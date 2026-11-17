@@ -580,7 +580,12 @@ class DesktopPageHost(
 ) : PageHost {
     override val here: String get() = desktop.self
 
-    override fun image(bytes: ByteArray): ImageBitmap? = runCatching { org.jetbrains.skia.Image.makeFromEncoded(bytes).toComposeImageBitmap() }.getOrNull()
+    override fun image(bytes: ByteArray): ImageBitmap? = runCatching {
+        // From another device: its size first, and only one that fits is decoded (security #22).
+        val codec = org.jetbrains.skia.Codec.makeFromData(org.jetbrains.skia.Data.makeFromBytes(bytes))
+        if (!dev.opengarden.core.pages.PictureLimits.fits(codec.width, codec.height)) return@runCatching null
+        org.jetbrains.skia.Image.makeFromEncoded(bytes).toComposeImageBitmap()
+    }.getOrNull()
 
     override fun open(file: File) {
         kotlin.concurrent.thread(name = "open") { runCatching { java.awt.Desktop.getDesktop().open(file) } }

@@ -49,8 +49,11 @@ import kotlin.concurrent.thread
  * app, over this Mac's own loopback, which devices take files, and hands over what was shared.
  *
  * Only the extension may ask. It keeps a secret in its own container, which other sandboxed apps
- * can't read or write, and says it first; the app reads the same file (it is by the same
- * developer, so macOS lets it) and answers nothing else to anyone who can't say it.
+ * can't read or write; the app reads the same file (it is by the same developer, so macOS lets
+ * it). The secret never crosses the connection: each end proves it holds it with an HMAC over
+ * both ends' fresh nonces, the app first (security #9), so a program that took the port first can
+ * neither learn it nor be handed what was shared; and the app answers nothing else to anyone who
+ * can't prove it.
  *
  * Each message is a line of JSON; what was shared follows a `send` as its bytes, each file after
  * the other. See docs/PROTOCOL.md, "The Mac's Share menu".
@@ -87,11 +90,21 @@ internal class MacShareMenu(
         val input = BufferedInputStream(socket.getInputStream(), 256 * 1024)
         val output = socket.getOutputStream()
         val hello = read(input) ?: return
-        if (!knows(hello["secret"]?.jsonPrimitive?.content)) {
+        val secret = secret()
+        val theirs = hello["nonce"]?.jsonPrimitive?.content?.takeIf { it.length in 32..128 }
+        if (secret == null || theirs == null) {
             say(output, buildJsonObject { put("ok", false); put("words", "Open OpenGarden once more, then share again.") })
             return
         }
-        say(output, buildJsonObject { put("ok", true); put("v", 1) })
+        // The app proves itself first; only then does the extension prove itself, and say anything.
+        val mine = nonce()
+        say(output, buildJsonObject { put("ok", true); put("v", 2); put("nonce", mine); put("proof", prove(secret, "app", theirs, mine)) })
+        val proof = read(input)?.get("proof")?.jsonPrimitive?.content ?: return
+        if (!MessageDigest.isEqual(prove(secret, "extension", mine, theirs).toByteArray(), proof.toByteArray())) {
+            say(output, buildJsonObject { put("ok", false); put("words", "Open OpenGarden once more, then share again.") })
+            return
+        }
+        say(output, buildJsonObject { put("ok", true) })
         while (true) {
             val ask = read(input) ?: return
             when (ask["op"]?.jsonPrimitive?.content) {
@@ -109,12 +122,8 @@ internal class MacShareMenu(
         }
     }
 
-    /** Whether [secret] is the extension's own. */
-    private fun knows(secret: String?): Boolean {
-        if (secret.isNullOrEmpty()) return false
-        val own = runCatching { secretFile.readText().trim() }.getOrNull()?.takeIf { it.length >= 16 } ?: return false
-        return MessageDigest.isEqual(own.toByteArray(), secret.toByteArray())
-    }
+    /** The extension's secret, as it keeps it; null if it has none yet. */
+    private fun secret(): String? = runCatching { secretFile.readText().trim() }.getOrNull()?.takeIf { it.length >= 32 }
 
     private fun devices(dark: Boolean): JsonObject = buildJsonObject {
         put("inGarden", share.inGarden == true)
@@ -177,6 +186,19 @@ internal class MacShareMenu(
         const val EXTENSION = "dev.opengarden.mac.share"
 
         const val MAX_FILES = 500
+
+        /**
+         * What [role] ("app" or "extension") says to prove it holds [secret]: HMAC-SHA256 over its
+         * role and the two nonces, the other end's first, as hex (the extension's Secret.prove).
+         */
+        fun prove(secret: String, role: String, theirs: String, mine: String): String {
+            val mac = javax.crypto.Mac.getInstance("HmacSHA256")
+            mac.init(javax.crypto.spec.SecretKeySpec(secret.toByteArray(Charsets.UTF_8), "HmacSHA256"))
+            return mac.doFinal("opengarden share $role\n$theirs\n$mine".toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
+        }
+
+        /** 32 random bytes as hex, made for one connection. */
+        fun nonce(): String = ByteArray(32).also(java.security.SecureRandom()::nextBytes).joinToString("") { "%02x".format(it) }
 
         private const val MAX_LINE = 4 * 1024 * 1024
 

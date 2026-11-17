@@ -21,11 +21,8 @@ bool cameraInstalled();
 /** Whether the installed camera is the one this copy of OpenGarden carries (beside Media); false when it is older, or none. */
 bool cameraCurrent();
 
-/** Installs it (elevated): [dll] copied where a service may read it, and registered. 0 when done. */
-int installCamera(std::wstring const& dll);
-
-/** Uninstalls it (elevated). 0 when done. */
-int uninstallCamera();
+// Installing and uninstalling it is opengarden-camera-setup.exe's (windows/native/setup): Media is
+// never run as an administrator.
 
 /** The virtual camera, there while Media runs: "OpenGarden Camera" in every app's list. */
 class VirtualCamera {

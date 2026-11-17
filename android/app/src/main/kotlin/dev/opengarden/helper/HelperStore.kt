@@ -29,7 +29,9 @@ import java.util.Base64
  * None of it is ever backed up or moved to another phone: the token is the helper's lock, the adb
  * key is authorised on this phone only, and "set up" is only true here.
  *
- *   token    the 32 random bytes the app and its helper prove to each other, as base64 text
+ *   token    the 32 random bytes the app and its helper prove to each other, as base64 text:
+ *            made afresh each time the app starts the helper, and handed to the helper only by
+ *            ClipProvider, to the shell user
  *   set-up   exists once the phone's own debugging has accepted the app's key
  *   adb/     that key (see AdbKeyStore)
  *   clips/   files copied on other devices, served by ClipProvider
@@ -37,6 +39,10 @@ import java.util.Base64
 object HelperStore {
     /** Where the helper listens, on 127.0.0.1. (47824 is ClipBridge's own helper.) */
     const val PORT = 47826
+
+    /** Where it may listen, in order: the next when an app took one first (helper's Main.PORTS). */
+    @JvmField
+    val PORTS = intArrayOf(PORT, 47836, 47846)
 
     /** The app's and the helper's names on the channel between them. */
     const val APP_ID = "00000000000000000000000000000002"
@@ -64,6 +70,22 @@ object HelperStore {
         if (!written.renameTo(file)) throw IOException("could not keep the helper's token")
         cached = file to fresh
         return fresh.copyOf()
+    }
+
+    /**
+     * A new token, in place of the old one, made each time the app starts the helper: whatever
+     * held the old one (a helper started before, anything that ever saw it) can't use it any more.
+     */
+    @JvmStatic
+    @Synchronized
+    fun renew(context: Context) {
+        val file = File(dir(context), "token")
+        val fresh = ByteArray(32).also(SecureRandom()::nextBytes)
+        val written = File(file.path + ".new")
+        written.writeText(Base64.getEncoder().encodeToString(fresh))
+        if (!written.renameTo(file)) throw IOException("could not keep the helper's token")
+        cached?.second?.fill(0)
+        cached = file to fresh
     }
 
     @JvmStatic
