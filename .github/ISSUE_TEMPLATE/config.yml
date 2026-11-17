@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security problem
+    url: https://github.com/jeff4444/OpenGarden/security/advisories/new
+    about: Please report security problems privately, never in a public issue.
+  - name: Every feature in depth
+    url: https://github.com/jeff4444/OpenGarden/tree/main/docs/features
+    about: How each feature works and what it needs, before reporting it doesn't.

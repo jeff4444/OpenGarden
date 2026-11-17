@@ -30,9 +30,7 @@ GPL-3.0-or-later. Files brought from it keep their `me.kavishdevar.librepods` pa
 
 The licence texts that aren't the GPL-3.0 in LICENSE are in `legal/`. The phone app lists the
 libraries it ships under Settings, Open source licenses (that list is generated and is behind:
-it lacks the camera, pairing-code and helper libraries above). The notice for
-the virtual head tracker's HID descriptor is beside its code
-(`android/app/src/main/kotlin/me/kavishdevar/librepods/spatial/system/THIRD_PARTY_NOTICES.md`).
+it lacks the camera, pairing-code and helper libraries above).
 
 ## Pictures of devices
 
@@ -47,7 +45,30 @@ the virtual head tracker's HID descriptor is beside its code
 
 ## Fonts
 
-Inter, by Rasmus Andersson, SIL Open Font License 1.1.
+- **Inter**, by Rasmus Andersson and the Inter Project Authors, SIL Open Font License 1.1.
+- **Roboto Flex**, by the Roboto Flex Project Authors, SIL Open Font License 1.1.
+
+Both are in `android/app/src/main/res/font`; their licence and copyright lines are
+`legal/LICENSE-OFL-1.1.txt`.
+
+## SADIE HRTF data
+
+The spatial player's head-related impulse responses
+(`android/app/src/main/assets/hrtf/sh_hrir_order_3.wav`) come from the
+[SADIE HRTF database](https://www.york.ac.uk/sadie-project/) of the University of York (subject
+002, the KU100 dummy head), encoded into third-order spherical harmonics by Google's
+[Resonance Audio](https://github.com/resonance-audio/resonance-audio)
+(`third_party/SADIE_hrtf_database`). Both are under the Apache License 2.0. The licence ships
+beside the data, in `android/app/src/main/assets/hrtf/LICENSE`, with the encoding parameters
+(`README`) and where the file came from (`SOURCE`).
+
+## Head tracking
+
+`UhidHeadTracker.kt` is adapted from the
+[DroidThug/librepods](https://github.com/DroidThug/librepods) fork (GPL-3.0-or-later), and its HID
+report descriptor comes from [O-Pose](https://github.com/fengkaobanli/O-Pose) (MIT). Both are
+credited, with O-Pose's licence, in
+`android/app/src/main/kotlin/me/kavishdevar/librepods/spatial/system/THIRD_PARTY_NOTICES.md`.
 
 ## ClipBridge
 
