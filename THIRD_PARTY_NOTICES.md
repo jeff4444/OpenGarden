@@ -30,24 +30,46 @@ GPL-3.0-or-later. Files brought from it keep their `me.kavishdevar.librepods` pa
 
 The licence texts that aren't the GPL-3.0 in LICENSE are in `legal/`. The phone app lists the
 libraries it ships under Settings, Open source licenses (that list is generated and is behind:
-it lacks the camera, pairing-code and helper libraries above). The notice for
-the virtual head tracker's HID descriptor is beside its code
-(`android/app/src/main/kotlin/me/kavishdevar/librepods/spatial/system/THIRD_PARTY_NOTICES.md`).
+it lacks the camera, pairing-code and helper libraries above).
 
 ## Pictures of devices
 
 - **AirPods and Pixel Buds:** the renders LibrePods ships, and Google's Pixel Buds artwork as
   described in `android/app/.../components/pixelbuds/PixelBudsArt.kt`.
 - **Pixel phones** (`android/app/src/main/res/drawable-nodpi/img_phone_pixel_*.webp`): the
-  device frames that come with Android Studio (its "device art"), made smaller. They are
-  Google's artwork. **Check Google's terms for them before this repository or an app built
-  from it is made public.**
+  device frames that come with Android Studio (its "device art", in AOSP's
+  `platform/tools/adt/idea`, `artwork/resources/device-art-resources`), made smaller. They are
+  Google's artwork, used only to show which phone is which; no separate licence for them was
+  found. If Google asks, they will be replaced.
 - **Macs:** none are included. A Mac's picture is the one macOS has for that model, read by the
   Mac app on that Mac and shared with the garden; until then a Mac is drawn as a plain laptop.
 
 ## Fonts
 
-Inter, by Rasmus Andersson, SIL Open Font License 1.1.
+- **Inter**, by Rasmus Andersson and the Inter Project Authors, SIL Open Font License 1.1.
+- **Roboto Flex**, by the Roboto Flex Project Authors, SIL Open Font License 1.1.
+
+Both are in `android/app/src/main/res/font`; their licence and copyright lines are
+`legal/LICENSE-OFL-1.1.txt`.
+
+## SADIE HRTF data
+
+The spatial player's head-related impulse responses
+(`android/app/src/main/assets/hrtf/sh_hrir_order_3.wav`) come from the
+[SADIE HRTF database](https://www.york.ac.uk/sadie-project/) of the University of York (subject
+002, the KU100 dummy head), encoded into third-order spherical harmonics by Google's
+[Resonance Audio](https://github.com/resonance-audio/resonance-audio)
+(`third_party/SADIE_hrtf_database`). Both are under the Apache License 2.0. The licence ships
+beside the data, in `android/app/src/main/assets/hrtf/LICENSE`, with the encoding parameters
+(`README`) and where the file came from (`SOURCE`).
+
+## Head tracking
+
+`UhidHeadTracker.kt` is adapted from the
+[DroidThug/librepods](https://github.com/DroidThug/librepods) fork (GPL-3.0-or-later), and its HID
+report descriptor comes from [O-Pose](https://github.com/fengkaobanli/O-Pose) (MIT). Both are
+credited, with O-Pose's licence, in
+`android/app/src/main/kotlin/me/kavishdevar/librepods/spatial/system/THIRD_PARTY_NOTICES.md`.
 
 ## ClipBridge
 

@@ -1,0 +1,72 @@
+name: Something isn't working
+description: A feature that breaks, behaves oddly, or doesn't do what its page says.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time. The devices you have and what you did are usually the whole
+        fix. Please leave out anything private: clipboard contents, messages, phone numbers,
+        pairing codes, device addresses.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead.
+      placeholder: |
+        On the Mac, I opened the phone's page and chose Show its screen.
+        I expected the phone's screen in a window; the window opened but stayed black.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How to make it happen again
+      placeholder: |
+        1. …
+        2. …
+        3. …
+  - type: input
+    id: version
+    attributes:
+      label: OpenGarden version
+      description: On each device if they differ. On the phone, Settings, About; on a computer, the panel's menu.
+      placeholder: 1.0.0-beta.2
+    validations:
+      required: true
+  - type: textarea
+    id: devices
+    attributes:
+      label: Your devices
+      description: Each device in the garden, with its system version. Mark the ones the problem is on.
+      placeholder: |
+        Pixel 8, Android 16 (problem here)
+        MacBook Air M2, macOS 15.3
+        AirPods Pro 2, firmware 8A358
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Which part
+      multiple: true
+      options:
+        - Earbuds (AirPods, Pixel Buds)
+        - Hand-off between devices
+        - Joining the garden or linking
+        - Shared clipboard
+        - Device pages (files, photos, texts, contacts, notifications)
+        - Screens or sound
+        - Cameras
+        - Share menus or drag-out
+        - Setup or the phone's helper
+        - Installing or updating
+        - Something else
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or screenshots
+      description: |
+        Optional. On the phone, `adb logcat` output around the moment it went wrong helps a lot.
+        Check it holds nothing private before you paste it.
+      render: text

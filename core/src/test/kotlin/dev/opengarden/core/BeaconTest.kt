@@ -7,7 +7,7 @@ import kotlin.test.assertNotEquals
 class BeaconTest {
     private val phone = "0123456789abcdef0123456789abcdef"
     private val mac = "fedcba9876543210fedcba9876543210"
-    private val airPods = "54:2A:43:22:E8:78"
+    private val airPods = "AA:BB:CC:00:00:01"
 
     @Test
     fun membersWorkOutTheSameUuid() {
@@ -22,7 +22,7 @@ class BeaconTest {
         val base = Beacon.uuid(key, phone, airPods, Beacon.State.BUSY)
         assertNotEquals(base, Beacon.uuid(key, phone, airPods, Beacon.State.IDLE))
         assertNotEquals(base, Beacon.uuid(key, mac, airPods, Beacon.State.BUSY))
-        assertNotEquals(base, Beacon.uuid(key, phone, "B4:23:A2:09:96:5B", Beacon.State.BUSY))
+        assertNotEquals(base, Beacon.uuid(key, phone, "AA:BB:CC:00:00:02", Beacon.State.BUSY))
         assertNotEquals(base, Beacon.uuid(GardenKey.create(), phone, airPods, Beacon.State.BUSY))
     }
 

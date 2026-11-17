@@ -78,6 +78,17 @@ It grows from [ClipBridge](https://github.com/jeff4444/clipbridge) and
 - **[Building and testing](docs/BUILDING.md)**
 - **[What's in each release](docs/releases/)**
 
+## Taking part
+
+OpenGarden is free software and glad of help: bug reports from your devices, tests on hardware we
+don't have, fixes, features from the [roadmap](docs/ROADMAP.md), clearer docs. Start with
+**[CONTRIBUTING.md](CONTRIBUTING.md)**, and please report security problems privately, as
+[SECURITY.md](SECURITY.md) says. Everyone taking part follows the
+[code of conduct](CODE_OF_CONDUCT.md).
+
+If OpenGarden is useful to you, you can support its development with the **Sponsor** button at
+the top of this page.
+
 ## Licence
 
 GPL-3.0-or-later; see [LICENSE](LICENSE). The earbuds code descends from

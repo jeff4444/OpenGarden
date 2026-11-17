@@ -1,0 +1,33 @@
+name: An idea
+description: Something OpenGarden could do, or do better.
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Have a look at the [roadmap](https://github.com/jeff4444/OpenGarden/blob/main/docs/ROADMAP.md)
+        first: it may already be planned.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What you'd like to do
+      description: The thing you want to get done, in your own words, rather than the button for it.
+      placeholder: When I copy a photo on my phone, I'd like to paste it straight into a document on my PC.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: How it could work
+      description: Optional. Which devices, where you'd find it, what it would say.
+  - type: textarea
+    id: devices
+    attributes:
+      label: Your devices
+      description: Optional. The phones, computers and earbuds you'd use it with.
+  - type: checkboxes
+    id: help
+    attributes:
+      label: Helping
+      options:
+        - label: I'd like to help build or test this.
