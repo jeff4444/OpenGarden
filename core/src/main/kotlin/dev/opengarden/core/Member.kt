@@ -524,7 +524,7 @@ class Member(private val platform: Platform, private val changed: (State) -> Uni
     private fun refreshSelf(garden: Garden) {
         val old = garden.self ?: return
         val now = garden.withIdentity(platform.describe(old.id, joined = old.details["joined"]?.toLongOrNull() ?: System.currentTimeMillis()))
-        if (now.tidied().copy(updatedAt = old.updatedAt, updatedBy = old.updatedBy) != old) {
+        if (old.sig == null || now.tidied().copy(updatedAt = old.updatedAt, updatedBy = old.updatedBy, sig = old.sig) != old) {
             garden.describe(now)
             save()
         }

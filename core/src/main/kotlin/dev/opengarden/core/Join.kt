@@ -53,13 +53,15 @@ object Join {
         val creator: String? = null,
         val members: Map<String, String>? = null,
         val sig: String? = null,
+        /** Whether the key is [KeyEntry.sealed]; absent from versions before it. */
+        val s: Boolean? = null,
     ) {
         fun garden(device: DeviceRecord): Garden {
             val key = GardenKey(key.base64UrlToBytes())
             return when {
                 v == null -> Garden.open(key, device, records)
                 g == null -> Garden.welcomed(device, records, KeyEntry(0, key, null, null, null, confirmed = false), gardenId = null)
-                else -> Garden.welcomed(device, records, KeyEntry(g, key, creator, members, sig), garden)
+                else -> Garden.welcomed(device, records, KeyEntry(g, key, creator, members, sig, sealed = s == true), garden)
             }
         }
     }
@@ -128,6 +130,7 @@ object Join {
                     creator = now.creator,
                     members = now.members,
                     sig = now.signature,
+                    s = now.sealed.takeIf { known },
                 )
                 channel.send(CHANNEL, json.encodeToString(welcome).toByteArray(Charsets.UTF_8))
                 val answer = channel.receive()

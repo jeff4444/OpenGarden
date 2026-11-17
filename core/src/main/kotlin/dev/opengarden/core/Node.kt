@@ -158,8 +158,7 @@ class Node(private val garden: Garden, private val events: Events = object : Eve
         val state = keys.stateMessage()
         for (link in current()) {
             when {
-                !link.verified -> if (!keys.takesOlderApps()) retire(link)
-                !keys.eligible(link.peerId, link.identity) -> if (!keys.takesOlderApps()) retire(link)
+                !keys.eligible(link.peerId, link.identity) -> retire(link)
                 link.heard?.let { keys.compare(it) == GardenKeys.Order.MINE_NEWER } == true -> link.send(SecureChannel.KEYS, keys.giftMessage())
                 state != null -> link.send(SecureChannel.KEYS, state)
             }
@@ -201,7 +200,7 @@ class Node(private val garden: Garden, private val events: Events = object : Eve
         }
         if (admission == GardenKeys.Admission.JOINED) events.keysChanged()
         socket.soTimeout = SILENT_FOR_MS
-        val link = Link(socket, channel, initiatorId = if (initiator) garden.selfId else channel.peerId, verified = admission != GardenKeys.Admission.OLDER_APP)
+        val link = Link(socket, channel, initiatorId = if (initiator) garden.selfId else channel.peerId, verified = channel.peerIdentity != null)
         synchronized(links) {
             val old = links[link.peerId]
             if (old != null && old.keeps(link)) {
@@ -262,7 +261,7 @@ class Node(private val garden: Garden, private val events: Events = object : Eve
                 val gift = GardenKeys.readGift(text) ?: return
                 link.heard = KeyState(gift.g, gift.kid, gift.garden, gift.creator, gift.members, gift.sig)
                 // The device list first, so a removal it carries counts before the key is taken.
-                merged(link, garden.registry.merge(gift.records))
+                merged(link, garden.registry.merge(gift.records, link.source))
                 if (keys.offer(gift)) {
                     events.keysChanged()
                     rekeyed()
@@ -285,6 +284,8 @@ class Node(private val garden: Garden, private val events: Events = object : Eve
         val peerId: String get() = channel.peerId
         /** The identity the other end proved; null for an older app. */
         val identity: String? get() = channel.peerIdentity
+        /** What the device list hears over this link comes from here. */
+        val source: RecordSource get() = RecordSource(peerId, identity)
         /** Which key the other end last said it is on. */
         @Volatile var heard: KeyState? = null
         @Volatile var retired = false
@@ -325,7 +326,7 @@ class Node(private val garden: Garden, private val events: Events = object : Eve
                     when (frame.channel) {
                         SecureChannel.CONTROL -> Unit // a ping: hearing it is the point
                         DeviceListSync.CHANNEL -> {
-                            val outcome = sync.received(frame.body)
+                            val outcome = sync.received(frame.body, source)
                             outcome.reply?.let { send(DeviceListSync.CHANNEL, it) }
                             merged(this, outcome.changed)
                         }

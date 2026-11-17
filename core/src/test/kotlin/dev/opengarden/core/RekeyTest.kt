@@ -312,8 +312,10 @@ class RekeyTest {
     }
 
     @Test
-    fun `an older app keeps working with an updated one, and the garden moves to a new key once both have updated`() {
-        // A garden made by the older version: a phone, a Mac, and a tablet taken out long ago.
+    fun `a garden from an older version - its app from before identities is refused, and the updated devices move to a key no invite showed`() {
+        // A garden made by older versions: a phone, a Mac on 1.0.0-beta.2 (an identity, but it
+        // doesn't sign), an old phone from before identities that never updated, and a tablet
+        // taken out long ago.
         val key = GardenKey.create()
         val phone = Device("Pixel 10 Pro")
         val mac = Device("MacBook Pro", DeviceKind.MAC)
@@ -321,51 +323,57 @@ class RekeyTest {
         val phoneId = Registry.newDeviceId()
         val macId = Registry.newDeviceId()
         val tabletId = Registry.newDeviceId()
+        val macGarden = Garden.open(key, DeviceRecord(macId, DeviceKind.MAC, "MacBook Pro"))
+        val beta2 = macGarden.self!!.let { it.copy(features = emptySet(), sig = null, updatedAt = it.updatedAt + 1) }
         val list = Registry(phoneId).apply {
             put(DeviceRecord(phoneId, DeviceKind.PHONE, "Pixel 10 Pro"))
-            put(DeviceRecord(macId, DeviceKind.MAC, "MacBook Pro"))
+            restore(listOf(beta2))
             put(DeviceRecord(tabletId, DeviceKind.PHONE, "Pixel Tablet"))
             remove(tabletId)
         }
         list.merge(old.registry.snapshot())
         old.registry.merge(list.snapshot())
         phone.file.writeText(oldFile(key, phoneId, list))
-        mac.file.writeText(oldFile(key, macId, Registry(macId).apply { merge(list.snapshot()) }))
+        macGarden.registry.restore(list.snapshot())
+        mac.file.writeText(macGarden.save())
 
-        // The phone updates; the Mac and the old phone haven't yet.
+        // The phone updates. The old phone, which can't say who it is, is never let in, whoever calls.
         val a = phone.open()
         eventually("the phone opens its garden") { a.state.inGarden == true }
         old.listen()
         old.dial(a.port())
-        eventually("the old phone links to the updated one") { old.id in a.state.linked }
-        // Device pages and whatever comes after never go over an older app's link; the rest does.
-        assertFalse(a.send(old.id, 16, "page".toByteArray()))
-        assertTrue(a.send(old.id, 2, "clipboard".toByteArray()))
-        eventually("the old phone hears it") { 2 in old.heard }
-        assertFalse(16 in old.heard)
-        eventually("the old phone has the phone's identity in its list") { old.registry.find(phoneId)?.details?.get(Identity.DETAIL) != null }
-
-        // While the old phone and the Mac are on the older app, the garden keeps its key.
         Thread.sleep(500)
+        assertFalse(old.id in a.state.linked)
+        assertTrue(old.id in a.state.outdated)
+        // While the old phone is in the list, the garden keeps its key, for the old phone to
+        // follow once updated (the tablet taken out long ago waits too).
         assertEquals(key.derive("key id", 8).toHex(), a.state.keyId)
-        assertEquals(setOf(old.id, macId), a.state.outdated)
 
-        // The Mac updates and links; the old phone is taken out (as it would be once replaced).
+        // The Mac updates and links on that key.
         val b = mac.open()
         eventually("the Mac links to the phone") { macId in a.state.linked && phoneId in b.state.linked }
+        // The old phone is taken out (it was replaced): the garden moves at last, and, since both
+        // devices now sign, to a key no older version had. Its name stays.
         a.remove(old.id)
-        eventually("the phone and the Mac move to a new key, and the name stays") {
-            a.state.keyId != key.derive("key id", 8).toHex() && a.state.keyId == b.state.keyId && a.state.outdated.isEmpty()
+        eventually("the phone and the Mac move to a sealed key") {
+            a.state.keyId != key.derive("key id", 8).toHex() && a.state.keyId == b.state.keyId &&
+                Garden.load(phone.file.readWhenFree())!!.keys.current.sealed
         }
+        val sealed = a.state.keyId
+        assertTrue(a.state.outdated.isEmpty())
         assertEquals(key.id, Garden.load(phone.file.readWhenFree())!!.id)
         assertEquals(key.id, Garden.load(mac.file.readWhenFree())!!.id)
         assertTrue(lan.names.all { it == key.id })
-        // The old phone, and the tablet removed long ago, can't link with the key they kept.
+        Thread.sleep(500)
+        assertEquals(sealed, a.state.keyId)
+        assertEquals(sealed, b.state.keyId)
+        // Anyone holding the old key (a photo of an old invite, the long-removed tablet) can't link with it.
         val stale = OlderApp(key, old.id)
         stale.dial(a.port())
         Thread.sleep(500)
         assertFalse(old.id in a.state.linked)
         assertFalse(lasts(keptNode(Garden.open(key, DeviceRecord(tabletId, DeviceKind.PHONE, "Pixel Tablet"))), a.port()))
+        assertFalse(lasts(keptNode(Garden.open(key, DeviceRecord(Registry.newDeviceId(), DeviceKind.PHONE, "Someone's phone"))), a.port()))
     }
 
     @Test
@@ -388,13 +396,15 @@ class RekeyTest {
     }
 
     @Test
-    fun `an updated device links to an older app that answers, as well as one that calls`() {
+    fun `an app from before identities isn't linked to, whichever end calls`() {
         val key = GardenKey.create()
         val old = OlderApp(key)
         old.listen()
         val node = Node(Garden.open(key, DeviceRecord(Registry.newDeviceId(), DeviceKind.MAC, "Mac"))).also { it.start(); closeables += it }
-        assertTrue(node.connect(here, old.port))
-        assertEquals(setOf(old.id), node.linked())
+        assertFalse(node.connect(here, old.port))
+        old.dial(node.port)
+        Thread.sleep(300)
+        assertTrue(node.linked().isEmpty())
     }
 }
 

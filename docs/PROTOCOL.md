@@ -52,11 +52,11 @@ removed (or leaves), the others move to a new key:
 | Taken out of the garden | Never |
 | On the current key's list | If it proves the identity listed for it, on any key this device holds |
 | Not on the list | Only on the newest key, which only a member could have given it: it joined since, and is added to the list of the next key this device makes |
-| An older app, with no identity | Only while the garden is on its first key, and only for a device whose record has no identity |
+| An app from before identities (0.1), which proves none | Never (since 1.0.0-beta.3: anyone holding the key could say it was one) |
 
 On its first key (generation 0, as every garden made by an older version is), the list is the
-device list itself: anyone holding the key is a member, as before, and a device whose record
-carries an identity must prove it.
+device list itself: a device must prove the identity in the record it last signed itself (never
+one another member wrote for it), and one with none there is taken as joined since.
 
 **Why each device has its own key.** With one shared key, anyone who ever held it can say it is
 any device: a removed device could come back as a member that was away when it was removed, and
@@ -66,11 +66,20 @@ closed to everyone else. The list, not the device list, is what counts after the
 anyone who can still talk to a device can add records to its device list, but only a member can
 add to a key's list, and only by joining on that key.
 
-**Until every device has updated.** An older app can't follow a new key. So while any phone, Mac
-or PC in the device list has no identity, the garden keeps its first key (the app's state lists
-them as `outdated`), and a removed device that kept it could still link by posing as one of
-them, as it always could. When the last of them updates (or is taken out), the garden moves to a
-new key if anything was ever removed.
+**Until every device has updated.** An app from before identities can't follow a new key, and
+can no longer link either. While any phone, Mac or PC in the device list has no identity, the
+garden keeps its key (the app's state lists them as `outdated`), so that it can follow once
+updated; taking it out lets the garden move on. When the last of them updates or is taken out,
+the garden moves to a new key if anything was removed meanwhile.
+
+**Sealed keys.** Until 1.0.0-beta.3 an invite carried the garden key itself, so a photo of an
+old code is a key that works until the garden moves on. A key made while every phone, Mac and PC
+in the list (with an identity) signs its changes to the device list (feature `signs`, below) is
+**sealed**: no version that put keys in invites ever held it. A garden whose key isn't sealed
+moves to a new one once they all sign, by the same rule as after a removal (each waits 10 to 20
+seconds at random). Being sealed is said beside a key as `"s": true` (key state, a key handed
+over, a welcome, the garden file), and isn't signed: it only says whether to make one more key.
+A new garden's first key is sealed.
 
 **What a new key does not do.** A device that hasn't yet heard of a removal still takes the
 removed device for a member, as it always did, and gives it what a member gets. When it next
@@ -163,7 +172,8 @@ message one byte saying what it is and then JSON:
 1. Each end sends HELLO (1) `{v: 2, e}`: `e` the public half (X.509, base64url) of a P-256 key
    pair made for this link alone. An older app doesn't know channel 6, ignores it and goes on to
    the device list; an end whose first frame after the proof isn't HELLO knows it is speaking to
-   one, keeps that frame for the device list, and stops here.
+   one, keeps that frame for the device list, and stops here. Since 1.0.0-beta.3 such a link is
+   then closed: it proves no identity (see "Who is let in").
 2. Both work out the shared secret `z` (ECDH) and
    `transcript = SHA-256("opengarden v2 link" | initiator greeting | responder greeting | e of initiator | e of responder)`.
    From the next frame on, in each direction, the key is
@@ -180,14 +190,13 @@ message one byte saying what it is and then JSON:
 
 | # | Name | Body |
 |---|---|---|
-| 3 | STATE | `{g, kid, garden, creator, members, sig}`: the key this member is on, as under "Keys", without the key. Sent first on every link, and again whenever its key changes |
+| 3 | STATE | `{g, kid, garden, creator, members, sig, s}`: the key this member is on, as under "Keys", without the key (`s`: sealed). Sent first on every link, and again whenever its key changes |
 | 4 | KEY | the same, with `key` (base64url) and `records`, the sender's whole device list: sent to a member on the key's list whose STATE is older. The receiver takes the records first, so a removal they carry counts, then the key |
 
 A member that hears an older STATE answers with KEY; one that hears a newer STATE answers with
 its own STATE, so the other end knows to send KEY. A device that joined by an invite and has
 yet to learn which key it holds says no STATE; the first STATE it hears for its own key tells
-it. When a member moves to a new key it ends its links with devices the key isn't for, and with
-older apps.
+it. When a member moves to a new key it ends its links with devices the key isn't for.
 
 ## Channels
 
@@ -210,7 +219,7 @@ other end proved its identity, never over an older app's.
 ## Device list
 
 A record: `{id, kind, name, model, system, bluetoothAddress, features, details, updatedAt,
-updatedBy, removed}`. `kind` is `PHONE`, `MAC`, `EARBUDS` or `PC` (a Windows PC, which also says
+updatedBy, removed, sig}`. `kind` is `PHONE`, `MAC`, `EARBUDS` or `PC` (a Windows PC, which also says
 `"form": "laptop"` or `"desktop"` in its details); a join request carries it as its position in
 that list. A version that doesn't know a kind leaves those records out of what it reads rather
 than refusing the whole list. AirPods' records carry their identity key as `"irk"` (hex) once a
@@ -219,6 +228,30 @@ for earbuds is kept when a member describes them again without it. On a differen
 the larger `updatedBy`. `updatedAt` comes from a counter that never goes back and jumps past any
 value it sees, so a wrong wall clock on one device can't make it lose, or win, for ever. A removed
 device stays as a record with `removed` set and its details emptied.
+
+**Signed changes** (1.0.0-beta.3). `sig` is the signature (ECDSA-SHA256, base64url) of the
+member that made the change, `updatedBy`, with its identity key, over the UTF-8 JSON of
+`{"what":"opengarden v1 record", id, kind, name, model, system, bluetoothAddress, features,
+details, updatedAt, updatedBy, removed}` in that order, every field present, `features` as a
+sorted list and `details` with its keys sorted. A field added later goes in `details`, never
+beside it, or versions that don't know it can't check the signature. A device that signs says
+so with the feature `signs`. A record from another member is taken only if:
+
+- its id is one devices make (hex, or a Bluetooth address), and its name, model and system have
+  no control characters or characters that turn text around, and are at most 256 characters;
+- `updatedAt` is at most a day ahead of this device's clock (so no change wins for ever);
+- it is signed by `updatedBy`, whose identity this device takes from the current key's list,
+  from a link it proved since, or from the record that device last signed itself (and, for a
+  device describing itself that it knows no identity for yet, from the record itself);
+- and `updatedBy` may make it: a phone, Mac or PC's record only that device itself, or, while
+  the list doesn't know it yet, the member that let it in; earbuds and removals any member not
+  taken out. A device's own record beats one the member that let it in wrote, whatever their
+  times.
+
+A record with no `sig`, from a version that didn't sign (1.0.0-beta.2 and earlier), is taken
+only about the device that sends it, over its own link, carrying the identity it proved there.
+A device that opens a garden saved before signing signs its own record, and signs again as its
+own the removals and earbuds' records nobody signed.
 
 On channel 1 each end opens with `{"digest": ...}`, the SHA-256 of its list. An end that hears a
 digest unlike its own sends `{"records": [...]}` with its whole list; after that each end sends
@@ -231,8 +264,8 @@ back it joins afresh with a new id. Earbuds can be added again.
 A member that learns of a removal ends its link with that device (after the news has had a
 moment to reach it), and calls it no more. A removed device that kept the garden key, a lost
 one say, is shut out by the new key the others move to (see "Keys"). A device's record carries
-its identity key as `"identity"`; a member that finds its own record without it (a member that
-let it in wrote the record first) describes itself again.
+its identity key as `"identity"`; a member that finds its own record without it, or unsigned,
+describes itself again.
 
 ## Staying linked
 

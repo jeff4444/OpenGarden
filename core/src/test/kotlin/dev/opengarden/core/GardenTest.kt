@@ -51,13 +51,25 @@ class GardenTest {
     fun aMemberWithASlowClockStillWins() {
         val a = Registry("aa")
         val b = Registry("bb")
-        // b's record is stamped far in the future, as if its clock were wrong.
-        b.merge(listOf(phone("p1", "From the future").copy(updatedAt = System.currentTimeMillis() + 86_400_000, updatedBy = "bb")))
+        // b's record is stamped hours ahead, as if its clock were wrong.
+        b.merge(listOf(phone("p1", "From the future").copy(updatedAt = System.currentTimeMillis() + 3_600_000, updatedBy = "bb")))
         a.merge(b.snapshot())
         // a changes it afterwards; a's change must still be the later one.
         a.put(phone("p1", "Changed after"))
         b.merge(a.snapshot())
         assertEquals("Changed after", b.find("p1")?.name)
+    }
+
+    @Test
+    fun aChangeCantWinForever() {
+        val a = Registry("aa")
+        // Stamped further ahead than any clock is wrong by: refused, so it can't beat every later change.
+        assertTrue(a.merge(listOf(phone("p1", "Forever").copy(updatedAt = Long.MAX_VALUE, updatedBy = "bb"))).isEmpty())
+        assertTrue(a.merge(listOf(phone("p1", "Days ahead").copy(updatedAt = System.currentTimeMillis() + 2 * Registry.AHEAD_MS, updatedBy = "bb"))).isEmpty())
+        a.restore(listOf(phone("p2", "Forever").copy(updatedAt = Long.MAX_VALUE, updatedBy = "bb")))
+        assertNull(a.find("p2"))
+        // The clock goes on counting normally.
+        assertTrue(a.put(phone("p3")).updatedAt < System.currentTimeMillis() + 1_000)
     }
 
     @Test

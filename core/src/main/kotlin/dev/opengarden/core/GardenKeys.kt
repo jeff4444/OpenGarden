@@ -29,6 +29,9 @@ import kotlinx.serialization.json.Json
  * @param members the devices it was made for, by id, each with its identity key; null for a
  *   garden's first key (then anyone holding it is a member, as before keys changed).
  * @param confirmed false for a key learnt from an invite, until a member says which one it is.
+ * @param sealed made when every phone, Mac and PC in the garden signed its changes (1.0.0-beta.3
+ *   and later), so no version that put the garden key itself in its invites ever held it. A key
+ *   that isn't is replaced once every device signs (see [GardenKeys.needsNew]).
  */
 class KeyEntry internal constructor(
     val generation: Int,
@@ -37,6 +40,7 @@ class KeyEntry internal constructor(
     val members: Map<String, String>?,
     internal val signature: String?,
     val confirmed: Boolean = true,
+    val sealed: Boolean = false,
 ) {
     /** Names this key without revealing it. */
     val id: String = key.derive("key id", 8).toHex()
@@ -61,9 +65,11 @@ class KeyEntry internal constructor(
  * key, which only a member could have given it: that is a device that joined since the key was
  * made, and it is added to [joiners] (and so to the list of the next key this device makes).
  *
- * Until every phone, Mac and PC in the garden runs a version that has an identity, the garden
- * keeps its first key ([outdated] says which devices hold it back), since an older app can't
- * follow a new one.
+ * Every link proves an identity: an app from before identities (0.1) is no longer let in. While
+ * one is in the list ([outdated] says which), the garden keeps its key, so that it can still
+ * follow once it is updated; taking it out lets the garden move on. Until every phone, Mac and PC
+ * signs its changes to the device list, a key may be one an older version showed in an invite
+ * (the garden key itself, in a QR code): once they all do, the garden moves to a new key, once.
  */
 class GardenKeys internal constructor(
     private val registry: Registry,
@@ -96,10 +102,8 @@ class GardenKeys internal constructor(
     fun joiners(): Map<String, String> = HashMap(joiners)
 
     enum class Admission {
-        /** Not a member, or not the device it says it is. */
+        /** Not a member, not the device it says it is, or an app too old to say who it is. */
         REFUSED,
-        /** An older app, which can't say who it is: let in on the garden's first key, as before. */
-        OLDER_APP,
         /** A member, proven. */
         MEMBER,
         /** A device that holds the newest key but isn't on its list: it joined since. */
@@ -107,17 +111,15 @@ class GardenKeys internal constructor(
     }
 
     /**
-     * Whether to keep a link with [peer], which proved the identity [proven] (null for an older
-     * app) on the key [used].
+     * Whether to keep a link with [peer], which proved the identity [proven] (null for an app from
+     * before identities, which is refused: anyone holding the key could say they were one) on the
+     * key [used].
      */
     @Synchronized
     internal fun admit(peer: String, proven: String?, used: GardenKey): Admission {
-        if (registry.removed(peer)) return Admission.REFUSED
+        if (registry.removed(peer) || proven == null) return Admission.REFUSED
         val now = current
         val expected = expected(peer)
-        if (proven == null) {
-            return if (now.members == null && used == now.key && expected == null) Admission.OLDER_APP else Admission.REFUSED
-        }
         if (expected != null) return if (expected == proven) Admission.MEMBER else Admission.REFUSED
         // Unknown to this key: only a device given the newest key since it was made.
         if (used != now.key) return Admission.REFUSED
@@ -130,34 +132,52 @@ class GardenKeys internal constructor(
     fun eligible(peer: String, proven: String?): Boolean =
         proven != null && !registry.removed(peer) && expected(peer) == proven
 
-    /** Whether older apps' links are still kept: only while the garden is on its first key. */
+    /**
+     * The identity key [device] signs its changes to the device list with, as far as this device
+     * can trust it: this device's own; the one the current key lists, or that the device proved
+     * on a link since; else the one in the record it last signed itself.
+     */
     @Synchronized
-    fun takesOlderApps(): Boolean = current.members == null
+    internal fun identityOf(device: String): String? {
+        if (device == selfId) return identity.publicKey
+        return current.members?.get(device) ?: joiners[device] ?: ownWord(device)
+    }
 
-    /** The garden should move to a new key: a device the current one was made for has been taken out. */
+    /**
+     * The garden should move to a new key: a device the current one was made for has been taken
+     * out, or every phone, Mac and PC now signs its changes and the key may be one an older
+     * version showed in an invite.
+     */
     @Synchronized
-    fun needsNew(): Boolean = current.confirmed && stale().isNotEmpty()
+    fun needsNew(): Boolean = current.confirmed && (stale().isNotEmpty() || (!current.sealed && everyoneSigns()))
 
     /** This device made one of the removals that call for a new key, so it makes the key at once. */
     @Synchronized
     fun removedHere(): Boolean = stale().any { it.updatedBy == selfId }
 
-    /** Phones, Macs and PCs whose app is too old to follow a new key; while there are any, the garden keeps its first. */
+    /**
+     * Phones, Macs and PCs with no identity in the list: an app too old to link at all, which needs
+     * updating (or taking out). While there are any, no new key is made: one made now couldn't
+     * list them, and once updated they could never follow it.
+     */
     @Synchronized
-    fun outdated(): Set<String> {
-        if (current.members != null) return emptySet()
-        return registry.devices().filter { it.kind != DeviceKind.EARBUDS && it.details[Identity.DETAIL] == null }.map { it.id }.toSet()
-    }
+    fun outdated(): Set<String> =
+        registry.devices().filter { it.kind != DeviceKind.EARBUDS && it.details[Identity.DETAIL] == null }.map { it.id }.toSet()
 
     /** Whether this device may make a new key now. */
     @Synchronized
     fun mayMakeNew(): Boolean = current.confirmed && outdated().isEmpty()
 
+    // Every phone, Mac and PC in the list that can still link (has an identity) signs its changes.
+    private fun everyoneSigns(): Boolean =
+        registry.devices().filter { it.kind != DeviceKind.EARBUDS && it.details[Identity.DETAIL] != null }
+            .all { it.sig != null && Garden.SIGNS in it.features }
+
     /** Makes a new key for everyone the current one is for, less the devices taken out, and moves to it. */
     @Synchronized
     internal fun rotate(): KeyEntry {
         val now = current
-        val first = registry.devices().filter { it.kind != DeviceKind.EARBUDS }
+        val first = registry.devices().filter { it.kind != DeviceKind.EARBUDS && it.updatedBy == it.id }
             .mapNotNull { record -> record.details[Identity.DETAIL]?.let { record.id to it } }.toMap()
         val members = ((now.members ?: first) + joiners)
             .filterKeys { it != selfId && !registry.removed(it) }
@@ -166,7 +186,7 @@ class GardenKeys internal constructor(
         val generation = entries.maxOf { it.generation } + 1
         val key = GardenKey.create()
         val unsigned = KeyEntry(generation, key, selfId, members, null)
-        val entry = KeyEntry(generation, key, selfId, members, identity.sign(signed(gardenId, unsigned)).toBase64Url())
+        val entry = KeyEntry(generation, key, selfId, members, identity.sign(signed(gardenId, unsigned)).toBase64Url(), sealed = everyoneSigns())
         adopt(entry)
         return entry
     }
@@ -192,7 +212,7 @@ class GardenKeys internal constructor(
     internal fun confirm(theirs: KeyState): Boolean {
         val mine = current
         if (mine.confirmed || theirs.kid != mine.id) return false
-        entries[entries.size - 1] = KeyEntry(theirs.g, mine.key, theirs.creator, theirs.members, theirs.sig)
+        entries[entries.size - 1] = KeyEntry(theirs.g, mine.key, theirs.creator, theirs.members, theirs.sig, sealed = theirs.s == true)
         if (provisional) {
             name = theirs.garden
             provisional = false
@@ -208,7 +228,7 @@ class GardenKeys internal constructor(
     @Synchronized
     internal fun offer(gift: KeyGift): Boolean {
         val key = runCatching { GardenKey(gift.key.base64UrlToBytes()) }.getOrNull() ?: return false
-        val entry = KeyEntry(gift.g, key, gift.creator, gift.members?.toSortedMap(), gift.sig)
+        val entry = KeyEntry(gift.g, key, gift.creator, gift.members?.toSortedMap(), gift.sig, sealed = gift.s == true)
         if (entry.id != gift.kid || entries.any { it.id == entry.id }) return false
         val now = current
         if (!newer(entry.generation, entry.id, now.generation, now.id)) return false
@@ -228,13 +248,13 @@ class GardenKeys internal constructor(
 
     /** What this device says of its key on a new link: the public part of it. Null while it doesn't know. */
     @Synchronized
-    internal fun state(): KeyState? = current.takeIf { it.confirmed }?.let { KeyState(it.generation, it.id, gardenId, it.creator, it.members, it.signature) }
+    internal fun state(): KeyState? = current.takeIf { it.confirmed }?.let { KeyState(it.generation, it.id, gardenId, it.creator, it.members, it.signature, it.sealed) }
 
     /** The current key, to hand to a member that is behind, with the device list so its removals arrive first. */
     @Synchronized
     internal fun gift(): KeyGift {
         val now = current
-        return KeyGift(now.generation, now.id, gardenId, now.creator, now.members, now.signature, now.key.export().toBase64Url(), registry.snapshot())
+        return KeyGift(now.generation, now.id, gardenId, now.creator, now.members, now.signature, now.key.export().toBase64Url(), registry.snapshot(), now.sealed)
     }
 
     internal fun stateMessage(): ByteArray? = state()?.let { SecureChannel.message(STATE, json.encodeToString(it)) }
@@ -248,19 +268,19 @@ class GardenKeys internal constructor(
     @Synchronized
     internal fun saved(): Triple<String?, List<SavedKey>, Map<String, String>> = Triple(
         knownGardenId(),
-        entries.map { SavedKey(it.generation, it.key.export().toBase64Url(), it.creator, it.members, it.signature, it.confirmed) },
+        entries.map { SavedKey(it.generation, it.key.export().toBase64Url(), it.creator, it.members, it.signature, it.confirmed, it.sealed) },
         HashMap(joiners),
     )
 
     // What the current key says this device's identity should be, if anything.
     private fun expected(peer: String): String? {
         val now = current
-        return now.members?.get(peer) ?: joiners[peer] ?: if (now.members == null) {
-            registry.find(peer)?.takeIf { it.kind != DeviceKind.EARBUDS }?.details?.get(Identity.DETAIL)
-        } else {
-            null
-        }
+        return now.members?.get(peer) ?: joiners[peer] ?: if (now.members == null) ownWord(peer) else null
     }
+
+    // The identity in the record [device] last wrote about itself: never one another member wrote for it.
+    private fun ownWord(device: String): String? =
+        registry.find(device)?.takeIf { it.kind != DeviceKind.EARBUDS && it.updatedBy == device }?.details?.get(Identity.DETAIL)
 
     // Devices taken out that may still hold the current key.
     private fun stale(): List<DeviceRecord> {
@@ -311,6 +331,8 @@ internal data class KeyState(
     val creator: String? = null,
     val members: Map<String, String>? = null,
     val sig: String? = null,
+    /** [KeyEntry.sealed]; absent from versions before it. */
+    val s: Boolean? = null,
 )
 
 /** A key handed to a member that is behind (message [GardenKeys.KEY]), with the giver's device list. */
@@ -324,6 +346,8 @@ internal data class KeyGift(
     val sig: String? = null,
     val key: String,
     @Serializable(with = ReadableRecords::class) val records: List<DeviceRecord> = emptyList(),
+    /** [KeyEntry.sealed]; absent from versions before it. */
+    val s: Boolean? = null,
 )
 
 /** One key in a garden file. */
@@ -335,6 +359,7 @@ internal data class SavedKey(
     val members: Map<String, String>? = null,
     val sig: String? = null,
     val confirmed: Boolean = true,
+    val sealed: Boolean = false,
 ) {
-    fun entry(): KeyEntry? = runCatching { KeyEntry(g, GardenKey(key.base64UrlToBytes()), creator, members, sig, confirmed) }.getOrNull()
+    fun entry(): KeyEntry? = runCatching { KeyEntry(g, GardenKey(key.base64UrlToBytes()), creator, members, sig, confirmed, sealed) }.getOrNull()
 }
