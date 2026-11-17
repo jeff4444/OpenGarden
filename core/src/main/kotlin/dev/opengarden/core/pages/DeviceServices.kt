@@ -68,7 +68,10 @@ class DeviceServices(
     private val streams = StreamTable()
     private val kept = KeptStore(File(folder, "kept"))
     private val store: SharingStore = SharingStore(folder, sources, switched = { server.catalogueChanged(link.here) }, clear = { client.clearKept() })
-    private val server = Server(link, sources, store, streams, timer, writers, folder)
+    /** Where what other devices do here is told (set by the app); see [dev.opengarden.core.activity.Activities]. */
+    @Volatile var activities: dev.opengarden.core.activity.Activities? = null
+
+    private val server = Server(link, sources, store, streams, timer, writers, folder) { activities }
     private val client = Client(link, kept, streams, timer, writers, File(folder, "opened"), ownContacts = { sources.contacts })
     private val engine = Engine(link, client, server, File(folder, "transfers"), timer, { link.here.toSet() }, { downloads })
 

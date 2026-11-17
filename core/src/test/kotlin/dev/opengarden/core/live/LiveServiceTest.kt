@@ -18,6 +18,7 @@
 
 package dev.opengarden.core.live
 
+import dev.opengarden.core.activity.follow
 import dev.opengarden.core.DeviceKind
 import dev.opengarden.core.Invite
 import dev.opengarden.core.Member
@@ -505,5 +506,28 @@ class LiveServiceTest {
         // Asked here, by a button: the same question.
         assertFalse(mac.live.allowHere(Kind.COMPUTER))
         assertEquals(listOf(Kind.COMPUTER, Kind.COMPUTER), mac.host!!.allowAsked.toList())
+    }
+
+    @Test
+    fun `what a device sends shows in its activities while it lasts, and Stop there ends it`() {
+        val mac = mac()
+        val phone = phone()
+        join(phone, mac)
+        val activities = dev.opengarden.core.activity.Activities()
+        val names = mapOf(mac.id to "Jeff's MacBook Pro")
+        val following = activities.follow(phone.live, "this phone") { names[it] }
+        val id = mac.live.start(phone.id, Request(Kind.SCREEN, display = Request.MAIN_DISPLAY, control = true)).await()
+        eventually("the phone shows it") { activities.current.any { it.key == "live:$id" } }
+        val shown = activities.current.single { it.key == "live:$id" }
+        assertEquals(dev.opengarden.core.activity.Doing.CONTROL, shown.doing)
+        assertEquals("Jeff's MacBook Pro is showing and using this phone", shown.title)
+        assertTrue(shown.ongoing && shown.stoppable)
+        // The Mac watches: nothing for it to be told.
+        val macActivities = dev.opengarden.core.activity.Activities()
+        macActivities.follow(mac.live, "this Mac") { null }.use { assertTrue(macActivities.current.isEmpty()) }
+        activities.stop("live:$id")
+        eventually("the session ended at both ends") { mac.live.sessions.isEmpty() && phone.live.sessions.isEmpty() }
+        assertTrue(activities.current.isEmpty())
+        following.close()
     }
 }

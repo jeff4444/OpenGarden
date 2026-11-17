@@ -1,0 +1,220 @@
+/*
+    OpenGarden: one garden for your Android phones, Macs and earbuds.
+    Copyright (C) 2026 OpenGarden contributors
+
+    This program is free software: you can redistribute it and/or modify
+    it under the terms of the GNU General Public License as published by
+    the Free Software Foundation, either version 3 of the License, or
+    any later version.
+
+    This program is distributed in the hope that it will be useful,
+    but WITHOUT ANY WARRANTY; without even the implied warranty of
+    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+    GNU General Public License for more details.
+
+    You should have received a copy of the GNU General Public License
+    along with this program.  If not, see <https://www.gnu.org/licenses/>.
+*/
+
+package dev.opengarden.core.activity
+
+import java.io.Closeable
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArrayList
+
+/**
+ * What another device of the garden is doing with this one, for the person here to see at all
+ * times: a device showing this screen or using this camera, playing this device's sound, using
+ * it with the mouse and keys, opening its photos or texts, copying files off it, sending it files,
+ * sending a text or replying to a notification from it.
+ *
+ * Raised where it happens (the device pages' server, the live sessions) and shown by each app in
+ * its own way: a notification on a phone, a notification and a line in the panel on a Mac or PC.
+ * The words are made here, once, so every device says the same thing.
+ */
+enum class Doing {
+    /** Showing this device's screen there (a phone's screen, a computer's). Ongoing. */
+    SCREEN,
+    /** Playing this device's sound there (a phone's app). Ongoing. */
+    SOUND,
+    /** Using this device's camera. Ongoing. */
+    CAMERA,
+    /** Using this device with its mouse and keyboard, or by touch. Ongoing, beside [SCREEN]. */
+    CONTROL,
+    /** Copying files off this device, or opening one there. Ongoing while they go. */
+    TAKING_FILES,
+    /** Sent files here. Once. */
+    SENT_FILES,
+    /** Opened this device's photos, files, texts, contacts or notifications. Once, quietly. */
+    LOOKED,
+    /** Sent a text or an iMessage from this device. Once. */
+    SENT_TEXT,
+    /** Replied to, or pressed a button on, one of this device's notifications. Once, quietly. */
+    ANSWERED_NOTIFICATION,
+}
+
+/**
+ * One thing to show. [key] stays the same while it is the same thing (the same session, the same
+ * device sending files), so a new [Activity] with the key replaces what is shown, and [Activities.gone]
+ * takes it away.
+ */
+data class Activity(
+    val key: String,
+    val device: String,
+    val deviceName: String,
+    val doing: Doing,
+    val title: String,
+    val text: String? = null,
+    /** Shown until it is gone, and can't be swiped away while it lasts. */
+    val ongoing: Boolean = false,
+    /** Can be stopped from here ([Activities.stop]): a session, files being taken. */
+    val stoppable: Boolean = false,
+    /** Low priority: no sound, no banner where the platform has that choice. */
+    val quiet: Boolean = false,
+    /** For [Doing.SENT_FILES]: where they were put here, for an Open or Show button. */
+    val placed: List<String> = emptyList(),
+    val at: Long = System.currentTimeMillis(),
+)
+
+fun interface ActivityListener {
+    /** [activity] is new, or replaces the one with its key. Null: the one with [key] is over. */
+    fun changed(key: String, activity: Activity?)
+}
+
+/**
+ * The feed. Thread-safe; listeners hear on the caller's thread and must be quick.
+ *
+ * What would be noise is held back here, the same on every device: a device opening the same kind
+ * of thing again within [LOOK_AGAIN_MS] says nothing new; files arriving from one device within
+ * [GATHER_MS] of each other are one notice ("sent 3 files").
+ */
+class Activities(private val clock: () -> Long = System::currentTimeMillis) {
+    private val listeners = CopyOnWriteArrayList<ActivityListener>()
+    private val now = ConcurrentHashMap<String, Activity>()
+    private val stoppers = ConcurrentHashMap<String, () -> Unit>()
+    private val lastLook = ConcurrentHashMap<String, Long>()
+    private val firstSent = ConcurrentHashMap<String, String>()
+
+    fun listen(listener: ActivityListener): Closeable {
+        listeners += listener
+        for ((key, activity) in now) runCatching { listener.changed(key, activity) }
+        return Closeable { listeners -= listener }
+    }
+
+    /** What is being shown now, ongoing or not yet cleared. */
+    val current: List<Activity> get() = now.values.sortedByDescending { it.at }
+
+    /** Shows [activity], replacing what has its key; [stop] is what Stop does, where it can be stopped. */
+    fun show(activity: Activity, stop: (() -> Unit)? = null) {
+        if (stop != null) stoppers[activity.key] = stop else stoppers.remove(activity.key)
+        now[activity.key] = activity
+        tell(activity.key, activity)
+    }
+
+    /** It is over. */
+    fun gone(key: String) {
+        stoppers.remove(key)
+        if (now.remove(key) != null) tell(key, null)
+    }
+
+    /** The person here pressed Stop on it. */
+    fun stop(key: String) {
+        val stop = stoppers.remove(key)
+        runCatching { stop?.invoke() }
+        gone(key)
+    }
+
+    /** The person here cleared it (a notice that isn't ongoing): only forgotten, nothing is stopped. */
+    fun cleared(key: String) {
+        val activity = now[key] ?: return
+        if (!activity.ongoing) gone(key)
+    }
+
+    // ---- What the pages' server says ---------------------------------------------------------
+
+    /** [device] opened [what] here ("your photos"); said again only after [LOOK_AGAIN_MS]. */
+    fun looked(device: String, name: String, what: String) {
+        val key = "looked:$device:$what"
+        val at = clock()
+        val last = lastLook[key]
+        if (last != null && at - last < LOOK_AGAIN_MS) return
+        lastLook[key] = at
+        // One notice per device, naming everything it opened lately.
+        val earlier = now["looked:$device"]?.takeIf { at - it.at < LOOK_AGAIN_MS }
+        val things = (earlier?.text?.removePrefix("Opened ")?.split(" and ", ", ").orEmpty() + what).distinct()
+        show(Activity("looked:$device", device, name, Doing.LOOKED, ActivityWords.looked(name), "Opened " + ActivityWords.list(things), quiet = true, at = at))
+    }
+
+    /** A file from here started on its way to [device]; [count] files are going there now. */
+    fun taking(device: String, name: String, count: Int, stop: (() -> Unit)? = null) {
+        val key = "taking:$device"
+        if (count <= 0) {
+            gone(key)
+            return
+        }
+        show(Activity(key, device, name, Doing.TAKING_FILES, ActivityWords.taking(name, count), null, ongoing = true, stoppable = stop != null, at = clock()), stop)
+    }
+
+    /** [file] (its name) arrived here from [device] and was put at [placedAt]. */
+    fun sentFile(device: String, name: String, file: String, placedAt: String) {
+        val key = "sent:$device"
+        val at = clock()
+        val earlier = now[key]?.takeIf { at - it.at < GATHER_MS }
+        val placed = earlier?.placed.orEmpty() + placedAt
+        val first = earlier?.let { firstSent[key] } ?: file
+        firstSent[key] = first
+        val text = if (placed.size == 1) file else "$first and ${placed.size - 1} more"
+        show(Activity(key, device, name, Doing.SENT_FILES, ActivityWords.sentFiles(name, placed.size), text, placed = placed, at = at))
+    }
+
+    /** A text (or an iMessage, [imessage]) went to [to] from here, sent by [device]. */
+    fun sentText(device: String, name: String, to: String?, imessage: Boolean) {
+        show(Activity("text:$device:${clock()}", device, name, Doing.SENT_TEXT, ActivityWords.sentText(name, imessage), to?.let { "To $it" }, at = clock()))
+    }
+
+    /** [device] replied to, or pressed a button on, a notification here from [app]. */
+    fun answered(device: String, name: String, app: String?, replied: Boolean) {
+        show(Activity("answered:$device", device, name, Doing.ANSWERED_NOTIFICATION, ActivityWords.answered(name, replied), app, quiet = true, at = clock()))
+    }
+
+    private fun tell(key: String, activity: Activity?) {
+        for (listener in listeners) runCatching { listener.changed(key, activity) }
+    }
+
+    companion object {
+        const val LOOK_AGAIN_MS = 30 * 60_000L
+        const val GATHER_MS = 15_000L
+    }
+}
+
+/** The words, the same on every device. [here] is "this phone", "this Mac", "this PC". */
+object ActivityWords {
+    fun looked(device: String) = "$device looked at your things"
+
+    fun taking(device: String, count: Int) =
+        if (count == 1) "$device is copying a file from here" else "$device is copying $count files from here"
+
+    fun sentFiles(device: String, count: Int) =
+        if (count == 1) "$device sent you a file" else "$device sent you $count files"
+
+    fun sentText(device: String, imessage: Boolean) =
+        if (imessage) "An iMessage was sent from $device" else "A message was sent from $device"
+
+    fun answered(device: String, replied: Boolean) =
+        if (replied) "A notification was replied to from $device" else "A notification was answered from $device"
+
+    /** The live sessions' words: what [device] is doing with [here]. */
+    fun showing(device: String, here: String, control: Boolean) =
+        if (control) "$device is showing and using $here" else "$device is showing $here's screen"
+
+    fun playing(device: String) = "Playing on $device"
+
+    fun camera(device: String, here: String) = "$device is using $here's camera"
+
+    fun list(things: List<String>): String = when (things.size) {
+        0 -> ""
+        1 -> things[0]
+        2 -> "${things[0]} and ${things[1]}"
+        else -> things.dropLast(1).joinToString(", ") + " and " + things.last()
+    }
+}

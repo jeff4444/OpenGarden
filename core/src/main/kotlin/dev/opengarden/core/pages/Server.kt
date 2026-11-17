@@ -57,7 +57,17 @@ internal class Server(
     private val timer: ScheduledExecutorService,
     private val writers: ExecutorService,
     folder: File,
+    /** Where what another device does here is told, for the person here to see (null: nowhere). */
+    private val activities: () -> dev.opengarden.core.activity.Activities? = { null },
 ) {
+    /** Files being copied off here now, by device, for "is copying 2 files from here". */
+    private val taking = ConcurrentHashMap<String, Int>()
+
+    private fun takingChanged(device: String, by: Int) {
+        val count = taking.merge(device, by, Int::plus)?.coerceAtLeast(0) ?: 0
+        if (count == 0) taking.remove(device)
+        activities()?.taking(device, link.name(device), count)
+    }
     /** What a copy between two other devices runs through: this device's transfer engine. */
     @Volatile var relays: Relays? = null
 
@@ -286,7 +296,18 @@ internal class Server(
 
     private fun <T> json(serializer: KSerializer<T>, value: T) = Answer.Json(Wire.json.encodeToString(serializer, value).toByteArray(Charsets.UTF_8))
 
-    private fun used(call: Call, category: Category) = sharing.used(call.from, category)
+    private fun used(call: Call, category: Category) {
+        sharing.used(call.from, category)
+        val what = when (category) {
+            Category.FILES -> "your files"
+            Category.PHOTOS -> "your photos"
+            Category.CONTACTS -> "your contacts"
+            Category.NOTIFICATIONS -> "your notifications"
+            Category.MESSAGES -> "your messages"
+            Category.OVERVIEW -> return
+        }
+        activities()?.looked(call.from, link.name(call.from), what)
+    }
 
     private fun run(call: Call): Answer = when (call.op) {
         // Overview
@@ -341,9 +362,14 @@ internal class Server(
             val notifications = notifications()
             if (Abilities.REPLY !in notifications.abilities()) throw ServiceError(ServiceError.Code.NOT_OFFERED, "Replies don't work from here on ${link.selfName}.")
             notifications.reply(call.need("key"), call.int("action") ?: 0, call.need("text"))
+            activities()?.answered(call.from, link.name(call.from), null, replied = true)
             Answer.Done
         }
-        "notifications.action" -> { notifications().action(call.need("key"), call.int("action") ?: 0); Answer.Done }
+        "notifications.action" -> {
+            notifications().action(call.need("key"), call.int("action") ?: 0)
+            activities()?.answered(call.from, link.name(call.from), null, replied = false)
+            Answer.Done
+        }
 
         // Messages
         "messages.conversations" -> { used(call, Category.MESSAGES); json(Page.serializer(Conversation.serializer()), messages().conversations(call.string("cursor"), Wire.PAGE).trimmed()) }
@@ -354,7 +380,9 @@ internal class Server(
             val ids = (call.args["attachments"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }.orEmpty()
             val files = ids.map { spooled(call.from, it) ?: throw ServiceError(ServiceError.Code.NOT_FOUND, "An attachment didn't reach ${link.selfName}. Try again.") }
             try {
-                json(Message.serializer(), messages.send(call.string("conversation"), to, call.string("text"), files))
+                val sent = messages.send(call.string("conversation"), to, call.string("text"), files)
+                activities()?.sentText(call.from, link.name(call.from), null, imessage = false)
+                json(Message.serializer(), sent)
             } finally {
                 files.forEach { it.delete() }
             }
@@ -428,6 +456,7 @@ internal class Server(
         val from = if (offset > 0 && same && (readable.size < 0 || offset <= readable.size)) offset else 0
         val out = Outflow(link, call.from, s)
         streams.add(s, out)
+        takingChanged(call.from, 1)
         try {
             out.start((call.int("w") ?: Wire.WINDOW_PIECES).coerceIn(1, Wire.WINDOW_PIECES * 4))
             link.send(call.from, Wire.ANSWER, Wire.header("id" to call.id), Wire.json.encodeToString(StreamStart(readable.size, readable.modified, from)).toByteArray(Charsets.UTF_8))
@@ -445,6 +474,7 @@ internal class Server(
             if (!Thread.currentThread().isInterrupted) link.send(call.from, Wire.CANCEL, Wire.header("s" to s, "e" to Wire.code(ServiceError.Code.FAILED), "w" to "It couldn't be read on ${link.selfName}."))
         } finally {
             streams.remove(s, out)
+            takingChanged(call.from, -1)
         }
     }
 
@@ -504,6 +534,7 @@ internal class Server(
                     return
                 }
                 placed[key] = entry to System.currentTimeMillis()
+                if (call.string("purpose") != "attachment") activities()?.sentFile(call.from, link.name(call.from), entry.name, entry.path)
                 content(call.from, call.id, Wire.json.encodeToString(FileEntry.serializer(), entry).toByteArray(Charsets.UTF_8), bin = false)
             }
 
