@@ -417,6 +417,8 @@ class LiveServiceTest {
         val phone = phone()
         join(phone, mac)
         val macHeard = heard(mac)
+        // Several links one after another, on purpose (how often is tested below).
+        mac.live.openEveryMs = 0
         phone.live.open(mac.id, "https://www.youtube.com/watch?v=x", 42.5).await()
         assertEquals(listOf(Triple("https://www.youtube.com/watch?v=x", 42.5, phone.id)), mac.host!!.opened.toList())
         eventually("the Mac's screens hear it was opened") { macHeard.opened.toList() == listOf(phone.id to "https://www.youtube.com/watch?v=x") }
@@ -438,10 +440,26 @@ class LiveServiceTest {
     // ---- Invited to watch -------------------------------------------------------------------------
 
     @Test
+    fun `links, invitations and the system's questions can't be put to the person one after another`() {
+        val mac = mac()
+        val phone = phone()
+        join(phone, mac)
+        phone.live.open(mac.id, "https://example.com/1").await()
+        assertEquals(LiveError.Code.BUSY, phone.live.open(mac.id, "https://example.com/2").refused().code)
+        assertEquals(1, mac.host!!.opened.size)
+        // The system's question for what a kind needs: once a day, however often it is asked.
+        repeat(3) { phone.live.askToAllow(mac.id, Kind.COMPUTER).await() }
+        Thread.sleep(500)
+        assertEquals(listOf(Kind.COMPUTER), mac.host.allowAsked.toList())
+    }
+
+    @Test
     fun `a source invites a device to watch it, and the session starts from there`() {
         val mac = mac()
         val phone = phone()
         join(phone, mac)
+        // Several invitations one after another, on purpose (a minute apart, else).
+        mac.live.inviteEveryMs = 0
         // Sound alone, as the phone's "Play on" tile asks: it goes nowhere but the speakers.
         val sound = Request(Kind.APP, video = null, audio = AudioWant(divert = true))
         phone.live.invite(mac.id, sound).await()

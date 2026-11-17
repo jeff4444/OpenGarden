@@ -97,6 +97,10 @@ class LiveService(
     /** How long an asked device has to answer. For tests. */
     internal var answerMs = ANSWER_MS
 
+    /** How often a device may open a link here, or a window by inviting this one (security #23). For tests. */
+    internal var openEveryMs = OPEN_EVERY_MS
+    internal var inviteEveryMs = INVITE_EVERY_MS
+
     private sealed class Ask(val device: String) {
         var timeout: ScheduledFuture<*>? = null
         abstract fun fail(error: LiveError)
@@ -178,7 +182,7 @@ class LiveService(
             OPEN -> read(text, Opener.serializer())?.let { opening(from, it) }
             DONE -> read(text, Done.serializer())?.let { done(from, it) }
             INVITE -> read(text, Inviting.serializer())?.let { invited(from, it) }
-            ALLOW -> read(text, Allowing.serializer())?.let { allowAsked(it) }
+            ALLOW -> read(text, Allowing.serializer())?.let { allowAsked(from, it) }
             WAIT -> read(text, Holding.serializer())?.let { holding(from, it) }
             // A message from a newer version: nothing to do with it.
             else -> Unit
@@ -275,6 +279,18 @@ class LiveService(
         val now = pending.values.map { it.question }
         questionsNow = now
         tell { it.questionsChanged(now) }
+    }
+
+    /** When each thing that puts something in front of the person here last happened, by who and what. */
+    private val lastAt = HashMap<Pair<String, String>, Long>()
+
+    /** Whether [what] may happen now: not within [everyMs] of the last time. Notes it if so. */
+    private fun seldom(what: Pair<String, String>, everyMs: Long): Boolean {
+        val now = System.currentTimeMillis()
+        val last = lastAt[what]
+        if (last != null && now - last < everyMs) return false
+        lastAt[what] = now
+        return true
     }
 
     /** The source is asking its person: the ask is given that long, and a little more, to be answered. */
@@ -518,6 +534,8 @@ class LiveService(
         val host = host ?: return refuse(from, message.id, LiveError(LiveError.Code.NOT_OFFERED, "$selfName can't open links."))
         // Never a file, an app's own scheme or a script: only what a browser shows.
         if (!web(message.url)) return refuse(from, message.id, LiveError(LiveError.Code.NOT_OFFERED, "$selfName opens only web links."))
+        // Not one link after another (security #23).
+        if (!seldom(from to "open", openEveryMs)) return refuse(from, message.id, LiveError(LiveError.Code.BUSY, "$selfName opened a link a moment ago."))
         hostTurn.execute {
             val failure = try {
                 host.open(message.url, message.at, from)
@@ -556,9 +574,14 @@ class LiveService(
         return allowed
     }
 
-    /** Another device of the garden asked for what [message]'s kind needs here: the person here is asked. */
-    private fun allowAsked(message: Allowing) {
+    /**
+     * Another device of the garden asked for what [message]'s kind needs here: the person here is
+     * asked. At most once a day for each kind, whoever asks (security #23): someone tired of the
+     * system's question could allow it just to make it stop.
+     */
+    private fun allowAsked(from: String, message: Allowing) {
         val host = host ?: return
+        if (!seldom("any" to "allow ${message.kind}", ALLOW_EVERY_MS)) return
         hostTurn.execute {
             runCatching { host.allow(message.kind) }
             offerChanged()
@@ -590,6 +613,8 @@ class LiveService(
         if (host == null || request.kind !in ownOffer().shows) {
             return refuse(from, message.id, LiveError(LiveError.Code.NOT_OFFERED, "$selfName can't show ${thing(request.kind).replace("its ", "")} from ${name(from)}."))
         }
+        // A window opens here for it: not one after another (security #23).
+        if (!seldom(from to "invite", inviteEveryMs)) return refuse(from, message.id, LiveError(LiveError.Code.BUSY, "$selfName was asked a moment ago. Try again in a minute."))
         send(from, DONE, Done.serializer(), Done(message.id))
         val output = if (request.video == null) Output.NONE else Output.WINDOW
         start(from, request, output)
@@ -812,6 +837,15 @@ class LiveService(
 
         /** After a no, the same device isn't asked again for this long (no question after question). */
         private const val QUIET_AFTER_NO_MS = 15_000L
+
+        /** How often another device may bring up the system's question for what a kind needs here. */
+        private const val ALLOW_EVERY_MS = 24 * 60 * 60 * 1000L
+
+        /** How often a device may open a window here by inviting this one to watch. */
+        private const val INVITE_EVERY_MS = 60_000L
+
+        /** How often a device may open a link here. */
+        private const val OPEN_EVERY_MS = 5_000L
 
         private const val ANSWER_MS = 20_000L
         private const val RECONCILE_S = 3L
