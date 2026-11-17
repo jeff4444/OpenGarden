@@ -143,7 +143,10 @@ final class Injector {
 
     /// Lines, fractions allowed: kept until they add up to a whole pixel step.
     private func scroll(_ message: Message) {
-        if let at = point(message) { post(CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: at, mouseButton: .left)) }
+        // Scrolls what is under the cursor: with no place of its own, the cursor is first brought
+        // inside what is being sent, so it never scrolls something beside a picked window.
+        let at = point(message) ?? inside(cursor)
+        if at != cursor { post(CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: at, mouseButton: .left)) }
         let pixelsPerLine = 12.0
         scrollLeft.y += (message.double("dy") ?? 0) * pixelsPerLine
         scrollLeft.x += (message.double("dx") ?? 0) * pixelsPerLine
