@@ -175,4 +175,38 @@ internal object AppKit {
         val held = sendForNumber?.invokeWithArguments(type("NSEvent"), sel("pressedMouseButtons")) as Long? ?: 0L
         held != 0L
     }.getOrDefault(false)
+
+    private val classMethod = function("class_getClassMethod", FunctionDescriptor.of(ADDRESS, ADDRESS, ADDRESS))
+    private val setImplementation = function("method_setImplementation", FunctionDescriptor.of(ADDRESS, ADDRESS, ADDRESS))
+
+    /**
+     * Keeps the JVM's menu bar mark from registering OpenGarden with macOS's old notifications
+     * (NSUserNotificationCenter). java.awt.TrayIcon asks for their default center as it is made,
+     * for TrayIcon.displayMessage, which OpenGarden never uses; that alone asks the person whether
+     * OpenGarden may notify (on a Mac that hasn't seen it before), lists it in System Settings
+     * beside OpenGarden Notices, which posts the real ones (MacNotices), and leaves macOS refusing
+     * notifications in the app's own name. Here that center is nil from then on, and what AWT asks
+     * of it does nothing. Called before the mark is made; if it can't be done, nothing changes.
+     * True once it is done.
+     */
+    @Synchronized
+    fun noOldNotifications(): Boolean = noOld || runCatching {
+        val center = type("NSUserNotificationCenter")?.takeIf { it.address() != 0L } ?: return false
+        val method = classMethod?.invokeWithArguments(center, sel("defaultUserNotificationCenter")) as MemorySegment? ?: return false
+        if (method.address() == 0L) return false
+        val nothing = linker.upcallStub(
+            MethodHandles.lookup().findStatic(AppKit::class.java, "noCenter", MethodType.methodType(MemorySegment::class.java, MemorySegment::class.java, MemorySegment::class.java)),
+            FunctionDescriptor.of(ADDRESS, ADDRESS, ADDRESS),
+            arena,
+        )
+        val before = setImplementation?.invokeWithArguments(method, nothing) as MemorySegment? ?: return false
+        noOld = before.address() != 0L
+        noOld
+    }.getOrDefault(false)
+
+    @Volatile private var noOld = false
+
+    /** +[NSUserNotificationCenter defaultUserNotificationCenter] once [noOldNotifications] has run: none. */
+    @JvmStatic
+    fun noCenter(self: MemorySegment, command: MemorySegment): MemorySegment = MemorySegment.NULL
 }

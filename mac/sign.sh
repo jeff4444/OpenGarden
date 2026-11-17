@@ -100,7 +100,9 @@ else
 fi
 
 # Inside out: every library and program of the Java runtime and Skia, then the camera, the
-# native layer, the Share extension and any app inside, then the app itself.
+# native layer, the Share extension and the apps inside (OpenGarden Media, and OpenGarden Notices,
+# which posts the notifications and needs nothing more than the hardened runtime), then the app
+# itself.
 find "$app/Contents/runtime" "$app/Contents/app" -type f \( -name '*.dylib' -o -name '*.jnilib' -o -perm -111 \) | while read -r file; do
     if file "$file" | grep -q 'Mach-O'; then sign "$file" >/dev/null; fi
 done
@@ -108,9 +110,7 @@ done
 for helper in "$app"/Contents/MacOS/*; do
     case "$(basename "$helper")" in
         OpenGarden) ;;
-        # Signed as the app (its identifier, not its file name): it posts OpenGarden's
-        # notifications, and macOS takes them only from code that is the app it names.
-        opengarden-native) sign --identifier dev.opengarden.mac --entitlements "$work/native.plist" "$helper" ;;
+        opengarden-native) sign --entitlements "$work/native.plist" "$helper" ;;
         *) if file "$helper" | grep -q 'Mach-O'; then sign "$helper"; fi ;;
     esac
 done

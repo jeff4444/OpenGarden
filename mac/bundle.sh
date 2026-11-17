@@ -15,6 +15,7 @@ export JAVA_HOME
 ./gradlew -q :mac:bundleJars :mac:snapshots 2>&1 | grep -v "^WARNING\|^drew " || true
 sh mac/native/build.sh
 sh mac/media/build.sh
+sh mac/notices/build.sh
 sh mac/share/build.sh
 sh mac/drag/build.sh
 value() { sed -n "s/^$1=//p" version.properties; }
@@ -49,6 +50,13 @@ mkdir -p "$app/Contents/Helpers"
 # Without the extended attributes a build under Documents picks up, which signing refuses.
 ditto --norsrc --noextattr --noacl "mac/build/media/OpenGarden Media.app" "$media"
 cp "$app/Contents/Resources/OpenGarden.icns" "$media/Contents/Resources/OpenGarden.icns"
+
+# OpenGarden Notices (mac/notices), the app inside the app that posts OpenGarden's notifications:
+# called OpenGarden, with its icon, under a bundle id of its own (macOS refuses them from the app
+# itself, whose menu bar mark made it the old kind of notification client). The JVM starts it.
+notices="$app/Contents/Helpers/OpenGarden Notices.app"
+ditto --norsrc --noextattr --noacl "mac/build/notices/OpenGarden Notices.app" "$notices"
+cp "$app/Contents/Resources/OpenGarden.icns" "$notices/Contents/Resources/OpenGarden.icns"
 
 # OpenGarden in the Share menu (mac/share): an app extension, in the app's PlugIns, run by macOS in
 # a sandbox of its own; it asks the app over this Mac's loopback (MacShareMenu).
