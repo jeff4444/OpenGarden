@@ -46,6 +46,8 @@ final class AppToken {
     private final String authority;
     private byte[] token;
     private long askedAt = -ASK_AGAIN_MS;
+    /** The app's uid, as Android said when its provider answered; -1 before it has. */
+    private volatile int uid = -1;
 
     AppToken(String pkg, String authority) {
         this.pkg = pkg;
@@ -68,8 +70,15 @@ final class AppToken {
         return new GardenKey(token.clone());
     }
 
+    /** The app's uid, once known (from the first answer); -1 before. */
+    int uid() {
+        return uid;
+    }
+
     private byte[] ask() throws Exception {
-        Bundle reply = CameraWindowHandoff.call(pkg, authority, METHOD, null, null, uid -> { }, "opengarden-helper").reply;
+        CameraWindowHandoff.Answer answer = CameraWindowHandoff.call(pkg, authority, METHOD, null, null, app -> { }, "opengarden-helper");
+        uid = answer.uid;
+        Bundle reply = answer.reply;
         byte[] bytes = reply != null ? reply.getByteArray("token") : null;
         if (bytes == null || bytes.length != 32) throw new IllegalStateException("the app gave no token");
         return bytes;

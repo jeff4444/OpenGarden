@@ -40,6 +40,10 @@ object HelperStore {
     /** Where the helper listens, on 127.0.0.1. (47824 is ClipBridge's own helper.) */
     const val PORT = 47826
 
+    /** Where it may listen, in order: the next when an app took one first (helper's Main.PORTS). */
+    @JvmField
+    val PORTS = intArrayOf(PORT, 47836, 47846)
+
     /** The app's and the helper's names on the channel between them. */
     const val APP_ID = "00000000000000000000000000000002"
 

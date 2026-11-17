@@ -752,9 +752,13 @@ with that UUID instead (`GattServiceProvider`); a listener hears the same UUID e
 
 Not between devices: between the phone app and the small program that runs beside it as the
 shell user, because only the shell may read the clipboard in the background and make a head
-tracker. The helper listens on 127.0.0.1:47826 and every connection is a `SecureChannel` keyed
-by a 32-byte token only the app and the helper hold (the app writes it into the helper's
-private folder when it starts it); anything else that connects is dropped at the handshake.
+tracker. The helper listens on 127.0.0.1:47826 (47836, then 47846, if another app took it
+first; the app tries them in turn) and every connection is a `SecureChannel` keyed by a 32-byte
+token only the app and the helper hold. The app makes a new one each time it starts the helper,
+and the helper asks the app for it through the app's own provider (`call` `helper-token` on
+`<app id>.clips`), which answers the shell user alone; it is never in the command that starts
+the helper, nor in its folder. A connection from any other app is closed at once (the helper
+reads who made it from /proc/net), and anything else is dropped at the handshake.
 
 | Channel | Carries |
 |---|---|

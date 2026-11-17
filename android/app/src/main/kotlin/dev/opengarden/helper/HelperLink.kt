@@ -513,21 +513,40 @@ class HelperLink(context: Context) {
     private fun attempt() {
         var result = Probe.DOWN
         var mine: Session? = null
-        var heard: Counted? = null
-        val socket = Socket()
+        var socket = Socket()
         try {
-            socket.tcpNoDelay = true
-            socket.connect(InetSocketAddress(InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1)), HelperStore.PORT), CONNECT_MS)
-            socket.soTimeout = HANDSHAKE_MS
-            val input = Counted(socket.getInputStream())
-            heard = input
-            val channel = SecureChannel.open(
-                BufferedInputStream(input, 64 * 1024), socket.getOutputStream(),
-                GardenKey(HelperStore.token(context)), HelperStore.APP_ID, initiator = true,
-            )
-            val first = channel.receive()
-            val hello = JSONObject(String(first.body, Charsets.UTF_8))
-            if (first.channel != CH_JSON || hello.optString("t") != "hello") throw IOException("the helper didn't say hello")
+            // Each of the helper's ports in turn (another app may have taken the first): the first
+            // where this app's helper answers the handshake.
+            var opened: Pair<SecureChannel, JSONObject>? = null
+            for (port in HelperStore.PORTS) {
+                val trying = Socket()
+                var heard: Counted? = null
+                try {
+                    trying.tcpNoDelay = true
+                    trying.connect(InetSocketAddress(InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1)), port), CONNECT_MS)
+                    trying.soTimeout = HANDSHAKE_MS
+                    val input = Counted(trying.getInputStream())
+                    heard = input
+                    val channel = SecureChannel.open(
+                        BufferedInputStream(input, 64 * 1024), trying.getOutputStream(),
+                        GardenKey(HelperStore.token(context)), HelperStore.APP_ID, initiator = true,
+                    )
+                    val first = channel.receive()
+                    val hello = JSONObject(String(first.body, Charsets.UTF_8))
+                    if (first.channel != CH_JSON || hello.optString("t") != "hello") throw IOException("the helper didn't say hello")
+                    socket = trying
+                    opened = channel to hello
+                    break
+                } catch (e: NotInGardenException) {
+                    // Something answered the greeting and isn't this app's helper. (Nothing at all
+                    // coming back is a helper that is going away.)
+                    if (heard?.any == true) result = Probe.FOREIGN
+                    runCatching { trying.close() }
+                } catch (e: Exception) {
+                    runCatching { trying.close() }
+                }
+            }
+            val (channel, hello) = opened ?: return
             socket.soTimeout = 0
             if (hello.optString("apk") != context.packageCodePath) {
                 // From before an app update. It notices by itself within seconds and starts again
@@ -559,10 +578,6 @@ class HelperLink(context: Context) {
             val awake = hello.optBoolean("awake", true)
             events.execute { runCatching { onAwake(awake) } }
             serve(now)
-        } catch (e: NotInGardenException) {
-            // Something answered the greeting and isn't this app's helper. (Nothing at all coming
-            // back is a helper that is going away, and a failure later on is a broken connection.)
-            if (mine == null && heard?.any == true) result = Probe.FOREIGN
         } catch (e: Exception) {
             // Nothing listening, or the connection ended.
         } finally {

@@ -122,6 +122,12 @@ public final class Main {
     static final String APK = System.getenv("CLASSPATH");
     /** Where the app connects. Binding it is also the single-instance lock. (ClipBridge's own helper has 47824.) */
     static final int PORT = 47826;
+    /**
+     * Where it listens, in order: the first unless an app took it first (security #16). Another
+     * helper on one of them (the shell's own uid) means this one isn't needed. HelperStore.PORTS
+     * is the same list, which the app tries in turn.
+     */
+    static final int[] PORTS = {PORT, 47836, 47846};
     /** This end's name on the channel; the app is ...02. */
     static final String SELF_ID = "00000000000000000000000000000001";
     static final int CH_JSON = 1;
@@ -255,13 +261,27 @@ public final class Main {
     }
 
     private void run() throws Exception {
-        // The port doubles as a single-instance lock.
-        ServerSocket server;
-        try {
-            server = new ServerSocket(PORT, 8, InetAddress.getByName("127.0.0.1"));
-        } catch (IOException e) {
-            Log.i("another instance is already running; exiting");
-            System.exit(0);
+        // The port doubles as a single-instance lock: another helper (the shell's uid) holding
+        // one means this one isn't needed. An app holding one doesn't stop it: the next is taken.
+        ServerSocket server = null;
+        for (int port : PORTS) {
+            try {
+                server = new ServerSocket(port, 8, InetAddress.getByName("127.0.0.1"));
+                break;
+            } catch (IOException e) {
+                int holder = PeerUid.listening(port);
+                if (holder == android.os.Process.SHELL_UID || (holder < 0 && port == PORT)) {
+                    Log.i("another instance is already running; exiting");
+                    System.exit(0);
+                    return;
+                }
+                Log.i("port " + port + " is held by another app (uid " + holder + "); trying the next");
+            }
+        }
+        if (server == null) {
+            // Every one taken by apps: the wrapper tries again in a moment.
+            Log.i("no port free; trying again later");
+            System.exit(1);
             return;
         }
         Io.writeString(new File(dir, "pid"), String.valueOf(android.os.Process.myPid()));
@@ -292,7 +312,8 @@ public final class Main {
         current = initial;
 
         clipboard.listen(this::onClipboardChanged);
-        Thread accept = new Thread(() -> acceptLoop(server), "accept");
+        final ServerSocket listening = server;
+        Thread accept = new Thread(() -> acceptLoop(listening), "accept");
         accept.setDaemon(true);
         accept.start();
 
@@ -414,8 +435,17 @@ public final class Main {
                 }
                 continue;
             }
-            // Anything on the phone can connect; only the app can get past the handshake. Each
-            // gets a thread and three seconds, and only a few at a time.
+            // Anything on the phone can connect; only the app can get past the handshake. Another
+            // app is turned away at once, by its uid, so it can't hold the few handshakes there
+            // are (security #16); the shell's own tools may try. Each gets a thread and three
+            // seconds, and only a few at a time.
+            int from = PeerUid.of(socket);
+            int app = token != null ? token.uid() : -1;
+            if (from >= 0 && app >= 0 && from != app && from != android.os.Process.SHELL_UID) {
+                Io.closeQuietly(socket);
+                noteRefused();
+                continue;
+            }
             if (handshakes.incrementAndGet() > MAX_HANDSHAKES) {
                 handshakes.decrementAndGet();
                 Io.closeQuietly(socket);

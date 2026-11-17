@@ -89,7 +89,13 @@ final class LiveTest {
             // Its token, asked of the app as the helper asks it (this runs as the shell too).
             JSONObject config = new JSONObject(new String(Io.readAll(new File(DIR, "config.json")), StandardCharsets.UTF_8));
             key = new AppToken(config.getString("package"), config.getString("authority")).key();
-            socket = new Socket(InetAddress.getByName("127.0.0.1"), Main.PORT);
+            socket = null;
+            for (int port : Main.PORTS) {
+                if (PeerUid.listening(port) != android.os.Process.SHELL_UID) continue;
+                socket = new Socket(InetAddress.getByName("127.0.0.1"), port);
+                break;
+            }
+            if (socket == null) socket = new Socket(InetAddress.getByName("127.0.0.1"), Main.PORT);
         } else {
             // A hub of its own in this process, behind the same kind of channel, so the app's
             // connection to the helper is left alone.
