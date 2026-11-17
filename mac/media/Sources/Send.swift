@@ -272,6 +272,7 @@ final class SendSession: NSObject, SCStreamOutput, SCStreamDelegate {
                 // Not OpenGarden's own windows: a mirror inside a mirror.
                 let ours = content.applications.filter { Picker.ours.contains($0.bundleIdentifier) }
                 self.injector.area = CGDisplayBounds(screen.displayID)
+                self.injector.window = nil
                 self.chose(SCContentFilter(display: screen, excludingApplications: ours, exceptingWindows: []), area: CGDisplayBounds(screen.displayID))
             }
         }
@@ -281,6 +282,7 @@ final class SendSession: NSObject, SCStreamOutput, SCStreamDelegate {
         guard !ended else { return }
         self.filter = filter
         injector.area = area ?? Self.area(of: filter)
+        injector.window = Self.window(of: filter)
         begin()
     }
 
@@ -301,6 +303,12 @@ final class SendSession: NSObject, SCStreamOutput, SCStreamDelegate {
     }
 
     /// Where a chosen display or window is on the Mac's screens, for placing the phone's touches.
+    /// The window [filter] sends, when it sends one, for the injector to follow as it moves.
+    static func window(of filter: SCContentFilter) -> CGWindowID? {
+        if #available(macOS 15.2, *), filter.includedDisplays.isEmpty { return filter.includedWindows.first?.windowID }
+        return nil
+    }
+
     static func area(of filter: SCContentFilter) -> CGRect {
         if #available(macOS 15.2, *) {
             if let display = filter.includedDisplays.first { return CGDisplayBounds(display.displayID) }
@@ -437,6 +445,7 @@ final class SendSession: NSObject, SCStreamOutput, SCStreamDelegate {
         guard let stream else { return }
         self.filter = filter
         injector.area = Self.area(of: filter)
+        injector.window = Self.window(of: filter)
         let configuration = configure(filter)
         configuration.capturesAudio = sound != nil
         stream.updateContentFilter(filter, completionHandler: nil)

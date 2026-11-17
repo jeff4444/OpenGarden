@@ -26,6 +26,12 @@ final class Injector {
     /// Where the picture the phone sees is on this Mac's screens, in points from the top left of the
     /// main display: the display, or the window, being sent.
     var area: CGRect
+    /// The window being sent, when it is one: its place is looked up again as it moves, so the
+    /// phone's touches and its pointer go where the window is now, not where it was when picked.
+    var window: CGWindowID? {
+        didSet { placed = .distantPast }
+    }
+    private var placed = Date.distantPast
     private let source = CGEventSource(stateID: .hidSystemState)
     private var held: CGMouseButton?
     private var lastDown = (at: Date.distantPast, point: CGPoint.zero, clicks: 0)
@@ -53,8 +59,20 @@ final class Injector {
         self.area = area
     }
 
+    /// The window's place now (at most four times a second): it may have been moved, or its
+    /// first place may have been measured a little differently from where macOS puts the pointer.
+    private func follow() {
+        guard let window, Date().timeIntervalSince(placed) > 0.25 else { return }
+        placed = Date()
+        guard let info = (CGWindowListCopyWindowInfo(.optionIncludingWindow, window) as? [[String: Any]])?.first,
+              let bounds = info[kCGWindowBounds as String] as? NSDictionary,
+              let rect = CGRect(dictionaryRepresentation: bounds), rect.width > 0, rect.height > 0 else { return }
+        area = rect
+    }
+
     /// One input message from the watcher.
     func handle(_ message: Message) {
+        follow()
         if Date().timeIntervalSince(checked) > 2 {
             allowed = Permissions.accessibility
             checked = Date()
