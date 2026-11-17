@@ -86,8 +86,8 @@ interface PageHost {
     val cameraWindow: (() -> Unit)? get() = null
 }
 
-/** Where a page reaches its [PageHost]. Null where the app gives none: pictures then stay as placeholders. */
 /** Something on another device that can be dragged out of its page: where it is, what it is called and how big. */
 data class DragItem(val device: String, val what: dev.opengarden.core.pages.Remote, val name: String, val size: Long)
 
+/** Where a page reaches its [PageHost]. Null where the app gives none: pictures then stay as placeholders. */
 val LocalPageHost = staticCompositionLocalOf<PageHost?> { null }

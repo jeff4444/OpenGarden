@@ -56,8 +56,8 @@ It grows from [ClipBridge](https://github.com/jeff4444/clipbridge) and
 | Texts (SMS) / iMessage, read and sent from any device | ✅ | ✅ | ➖ |
 | RCS texts | 🔜 | ➖ | ➖ |
 | Notifications, and Ring to find it | ✅ | ➖ | ➖ |
-| [Send files from the system share menu](docs/features/pages.md) | ✅ | ✅ | 🧪 |
-| Drag files out of a page into Finder or Explorer | ➖ | ✅ | 🧪 |
+| [Send files from the system share menu](docs/features/pages.md) | ✅ | ✅ | ✅ |
+| Drag files out of a page into Finder or Explorer | ➖ | ✅ | ✅ |
 | **[Screens](docs/features/screens.md)** | | | |
 | See and use a phone's screen here | ➖ | ✅ | ✅ |
 | A phone's apps on a screen of their own here | ➖ | ✅ | ✅ |
