@@ -91,7 +91,7 @@ PLIST
 
 # The app's own program starts the runtime inside itself (see mac/launcher/launcher.c).
 xcrun clang -O2 -arch arm64 -mmacosx-version-min=13.0 -Wall -Werror -fobjc-arc mac/launcher/launcher.c mac/launcher/extension.m \
-    -framework Foundation -framework SystemExtensions -o "$app/Contents/MacOS/OpenGarden"
+    -framework Foundation -framework Security -framework SystemExtensions -o "$app/Contents/MacOS/OpenGarden"
 
 # OpenGarden Camera, the camera extension (mac/camera): mac/sign.sh keeps it only when it can be turned on.
 sh mac/camera/build.sh >/dev/null

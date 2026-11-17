@@ -19,9 +19,9 @@
 # updates like any app, but only builds from this computer can update it, and moving to a release
 # key later means removing it and installing again.
 #
-# The Mac app comes as a disk image. It is signed for this Mac only and not notarized (that needs
-# an Apple Developer ID), so on another Mac, macOS has to be told once that it may open. See the
-# release notes.
+# The Mac app comes as a disk image, signed with a Developer ID (the script stops without one) but
+# not notarized, so on another Mac, macOS has to be told once that it may open. See the release
+# notes.
 #
 # The Windows app is built on a Windows PC, by windows/package.ps1, which adds it to the release
 # this script published. See docs/WINDOWS.md.
@@ -62,6 +62,9 @@ stage="$(mktemp -d)"
 trap 'rm -rf "$stage"' EXIT
 ditto --norsrc --noextattr --noqtn mac/build/OpenGarden.app "$stage/OpenGarden.app"
 codesign --verify --deep --strict "$stage/OpenGarden.app"
+# Never one signed for this Mac alone: without a Developer ID there is no hardened runtime, and any
+# program on a Mac it's installed on could run its own code as OpenGarden.
+codesign -dv "$stage/OpenGarden.app" 2>&1 | grep -q '^TeamIdentifier=[A-Z0-9]' || { echo "The Mac app isn't signed with a Developer ID: a release needs one (see mac/sign.sh)." >&2; exit 1; }
 ln -s /Applications "$stage/Applications"
 dmg="$out/OpenGarden-$version-mac-$(uname -m).dmg"
 # (newer macOS says this form of hdiutil is deprecated; it still works everywhere)
