@@ -33,6 +33,21 @@ final class Injector {
     private var allowed = Permissions.accessibility
     private var checked = Date()
     private(set) var posted = 0
+    /// The modifiers the phone holds down now (its latched ⌘, ⌥, ⌃, ⇧), pressed as a keyboard
+    /// presses them. Every event that goes in carries exactly these, and when the phone lets go,
+    /// they are let go here: a modifier only marked on a key and never pressed and released left
+    /// macOS thinking ⌃ was still down, so the person's own clicks came out as right clicks.
+    private var mods: CGEventFlags = []
+
+    /// The modifier keys by virtual key, and the flag each is.
+    private static let modifierKeys: [UInt16: CGEventFlags] = [
+        0x3B: .maskControl, 0x3E: .maskControl, 0x3A: .maskAlternate, 0x3D: .maskAlternate,
+        0x38: .maskShift, 0x3C: .maskShift, 0x37: .maskCommand, 0x36: .maskCommand,
+    ]
+    /// The order a chord's modifiers go down (and the other way up), and the key each is pressed with.
+    private static let chordOrder: [(CGEventFlags, UInt16)] = [
+        (.maskControl, 0x3B), (.maskAlternate, 0x3A), (.maskShift, 0x38), (.maskCommand, 0x37),
+    ]
 
     init(area: CGRect) {
         self.area = area
@@ -104,6 +119,7 @@ final class Injector {
         default: type = .otherMouseUp
         }
         guard let event = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: at, mouseButton: which) else { return }
+        event.flags = mods
         // Two presses close together in time and place are a double click, as the Mac counts them.
         if down {
             let near = hypot(at.x - lastDown.point.x, at.y - lastDown.point.y) < 6
@@ -135,9 +151,84 @@ final class Injector {
     private func key(_ message: Message) {
         guard let code = message.string("code"), let virtual = Keys.virtualKeys[code] else { return }
         let down = message.string("a") != "up"
-        guard let event = CGEvent(keyboardEventSource: source, virtualKey: virtual, keyDown: down) else { return }
-        event.flags = Keys.flags(message.strings("mods"))
+        // A modifier key itself (the phone's latched ⌘): held, or let go, as a keyboard's is.
+        if let flag = Self.modifierKeys[virtual] {
+            if down { mods.insert(flag) } else { mods.remove(flag) }
+            flagsChanged(virtual, mods)
+            return
+        }
+        // The chord's own modifiers, beyond those already held: down before its key goes down,
+        // up after it comes up.
+        let chord = Keys.flags(message.strings("mods")).subtracting(mods)
+        // ⌃↑ and ⌃↓, a phone's three-finger swipes: macOS doesn't take its Mission Control
+        // shortcuts from posted keys, so Mission Control is opened as itself.
+        if mods.union(chord) == .maskControl, virtual == 0x7E || virtual == 0x7D {
+            if down { missionControl(appWindows: virtual == 0x7D) }
+            return
+        }
+        if down { press(chord) }
+        if let event = CGEvent(keyboardEventSource: source, virtualKey: virtual, keyDown: down) {
+            event.flags = mods.union(chord).union(Self.own(virtual))
+            post(event)
+        }
+        if !down { release(chord) }
+    }
+
+    /// Presses [flags]' modifier keys, one by one, as the keyboard does.
+    private func press(_ flags: CGEventFlags) {
+        var now = mods
+        for (flag, key) in Self.chordOrder where flags.contains(flag) {
+            now.insert(flag)
+            flagsChanged(key, now)
+        }
+    }
+
+    /// Lets [flags]' modifier keys go, the other way round.
+    private func release(_ flags: CGEventFlags) {
+        var now = mods.union(flags)
+        for (flag, key) in Self.chordOrder.reversed() where flags.contains(flag) {
+            now.remove(flag)
+            flagsChanged(key, now)
+        }
+    }
+
+    /// The flags a Mac keyboard's own key carries: the arrows are keypad and fn keys, and the keys
+    /// above them fn keys. macOS's shortcuts (⌃↑ Mission Control, ⌃→ the next desktop) only match
+    /// a key that says so.
+    private static func own(_ key: UInt16) -> CGEventFlags {
+        switch key {
+        case 0x7B, 0x7C, 0x7D, 0x7E: return [.maskNumericPad, .maskSecondaryFn]
+        case 0x73, 0x77, 0x74, 0x79, 0x75: return [.maskSecondaryFn] // Home, End, Page Up, Page Down, Forward Delete
+        default: return []
+        }
+    }
+
+    private func flagsChanged(_ key: UInt16, _ flags: CGEventFlags) {
+        guard let event = CGEvent(keyboardEventSource: source, virtualKey: key, keyDown: true) else { return }
+        event.type = .flagsChanged
+        event.flags = flags
         post(event)
+    }
+
+    /// Mission Control, or the front app's windows (App Exposé), as the trackpad's swipe shows them.
+    private func missionControl(appWindows: Bool) {
+        let program = URL(fileURLWithPath: "/System/Applications/Mission Control.app/Contents/MacOS/Mission Control")
+        let run = Process()
+        run.executableURL = program
+        if appWindows { run.arguments = ["2"] }
+        try? run.run()
+    }
+
+    /// The session ended: whatever the phone still held is let go, and any button.
+    func releaseAll() {
+        if let button = held { self.button(button, down: false, at: cursor) }
+        if !mods.isEmpty {
+            let was = mods
+            mods = []
+            release(was)
+        }
+        // Whatever macOS believes is held from here, nothing is.
+        flagsChanged(0x3B, [])
     }
 
     /// Typed text as one piece, whatever the Mac's keyboard layout.
@@ -168,15 +259,23 @@ final class Injector {
     }
 
     private func chord(_ key: UInt16, _ flags: CGEventFlags) {
+        let extra = flags.subtracting(mods)
+        press(extra)
         for down in [true, false] {
             guard let event = CGEvent(keyboardEventSource: source, virtualKey: key, keyDown: down) else { continue }
-            event.flags = flags
+            event.flags = mods.union(extra)
             post(event)
         }
+        release(extra)
     }
 
     private func post(_ event: CGEvent?) {
         guard let event else { return }
+        // Pointer events carry exactly what the phone holds, never what macOS last saw.
+        if event.type == .mouseMoved || event.type == .leftMouseDragged || event.type == .rightMouseDragged
+            || event.type == .otherMouseDragged || event.type == .scrollWheel {
+            event.flags = mods
+        }
         event.post(tap: .cghidEventTap)
         posted += 1
     }

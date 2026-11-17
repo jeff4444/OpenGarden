@@ -519,6 +519,9 @@ final class SendSession: NSObject, SCStreamOutput, SCStreamDelegate {
         guard !ended else { return }
         ended = true
         endedWhy = why
+        // Nothing the phone pressed stays pressed here after it has gone.
+        let injector = self.injector
+        inputs.async { injector.releaseAll() }
         listener.close()
         stream?.stopCapture(completionHandler: nil)
         stream = nil
