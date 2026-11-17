@@ -39,10 +39,12 @@ if errorlevel 1 exit /b 1
 del /q "%OUT%\media\*.obj" 2>nul
 rem OpenGarden Camera: the media source Windows' Camera Frame Server loads for the virtual camera
 rem (camera\source.h says how), a DLL that `opengarden-media.exe --install-camera` registers.
+rem Built reproducibly (/Brepro: no time in it), so the same code is the same file, and an OpenGarden
+rem carrying the same camera again finds it installed (it is installed under a hash of what it holds).
 if not exist "%OUT%\camera" mkdir "%OUT%\camera"
-cl /nologo /std:c++20 /EHsc /O2 /MT /W3 /permissive- /utf-8 /DUNICODE /D_UNICODE /DNOMINMAX /LD ^
+cl /nologo /std:c++20 /EHsc /O2 /MT /W3 /permissive- /utf-8 /DUNICODE /D_UNICODE /DNOMINMAX /Brepro /LD ^
     /Fo"%OUT%\camera\\" camera\*.cpp /Fe"%OUT%\opengarden-camera.dll" ^
-    /link /DEF:camera\camera.def ^
+    /link /Brepro /DEF:camera\camera.def ^
     windowsapp.lib ole32.lib advapi32.lib mfplat.lib mfuuid.lib d2d1.lib dwrite.lib windowscodecs.lib
 if errorlevel 1 exit /b 1
 del /q "%OUT%\camera\*.obj" "%OUT%\opengarden-camera.exp" "%OUT%\opengarden-camera.lib" 2>nul

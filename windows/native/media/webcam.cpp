@@ -4,11 +4,14 @@
 #include "encoder.h"
 #include "../src/bridge.h"
 
+#include <bcrypt.h>
 #include <mfapi.h>
 #include <shlobj.h>
 
 #include <cstring>
 #include <filesystem>
+#include <fstream>
+#include <vector>
 
 namespace live {
 
@@ -63,12 +66,22 @@ bool cameraInstalled() {
 }
 
 /** The name a copy of [dll] is installed under: its own, with the time it was built. */
+/**
+ * The name a copy of [dll] is installed under: its own, with the start of a SHA-256 of what it holds.
+ * The same camera always has the same name, whenever it was built, so an OpenGarden that carries it
+ * again finds it installed and asks Windows nothing; a changed one has another name, so a Frame
+ * Server still holding the one before loads the new one.
+ */
 std::wstring installedName(std::wstring const& dll) {
-    WIN32_FILE_ATTRIBUTE_DATA about{};
-    if (!GetFileAttributesExW(dll.c_str(), GetFileExInfoStandard, &about)) return L"";
-    wchar_t stamp[32];
-    swprintf_s(stamp, L"%08lx%08lx", about.ftLastWriteTime.dwHighDateTime, about.ftLastWriteTime.dwLowDateTime);
-    return std::wstring(L"opengarden-camera-") + stamp + L".dll";
+    std::ifstream file(dll, std::ios::binary);
+    if (!file) return L"";
+    std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+    if (bytes.empty()) return L"";
+    uint8_t digest[32];
+    if (!BCRYPT_SUCCESS(BCryptHash(BCRYPT_SHA256_ALG_HANDLE, nullptr, 0, bytes.data(), static_cast<ULONG>(bytes.size()), digest, sizeof(digest)))) return L"";
+    wchar_t hex[17];
+    for (int i = 0; i < 8; i++) swprintf_s(hex + i * 2, 3, L"%02x", digest[i]);
+    return std::wstring(L"opengarden-camera-") + hex + L".dll";
 }
 
 bool cameraCurrent() {
