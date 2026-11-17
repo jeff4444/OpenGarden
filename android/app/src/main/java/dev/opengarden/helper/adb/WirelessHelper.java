@@ -22,7 +22,6 @@ import android.content.Context;
 import android.net.nsd.NsdManager;
 import android.net.nsd.NsdServiceInfo;
 import android.os.Build;
-import android.provider.Settings;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -168,8 +167,6 @@ public final class WirelessHelper {
                                                      @NonNull Log log) throws Exception {
         initCrypto();
         ClipAdbManager mgr = ClipAdbManager.getInstance(context);
-        // With Wireless debugging off, any service answering by its name is another app posing as it.
-        if (wirelessDebuggingOff(context)) throw new NotFoundException();
         if (connectPort <= 0) {
             log.line("looking for adbd over mDNS …");
             connectPort = discoverPort(context, CONNECT_SERVICE, 8000, log);
@@ -232,27 +229,15 @@ public final class WirelessHelper {
     }
 
     /**
-     * Whether Wireless debugging is switched off. Its service is found by name on the local
-     * network, where any app can answer by that name, so with it off whatever answers isn't it.
-     * (A phone that doesn't say is taken at its word that it may be on.)
-     */
-    static boolean wirelessDebuggingOff(@NonNull Context context) {
-        try {
-            // Settings.Global.ADB_WIFI_ENABLED: not in the public API, but readable.
-            return "0".equals(Settings.Global.getString(context.getContentResolver(), "adb_wifi_enabled"));
-        } catch (Throwable t) {
-            return false;
-        }
-    }
-
-    /**
      * Bootstrap run as adb-shell (uid 2000): write the helper's config (which app it serves, and
      * that app's provider), then start the self-restarting helper.
      *
      * Nothing secret is in it. It is sent to whatever answered as the phone's debugging service,
-     * which can't be told apart from an app posing as it (the service's certificate is made
-     * afresh each time it starts, so there is nothing to remember it by). The helper asks the
-     * app for the token they share, through the app's own provider, as the shell user (AppToken).
+     * which can't be told apart from an app posing as it: the service's certificate is made afresh
+     * each time it starts, so there is nothing to remember it by, and from Android 17 apps are
+     * told Wireless debugging is off (adb_wifi_enabled reads 0) even while it is on. The helper
+     * asks the app for the token they share, through the app's own provider, as the shell user
+     * (AppToken).
      *
      * android/helper-usb.sh starts the helper the same way from a computer; keep the two alike.
      */
