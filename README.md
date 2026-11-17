@@ -14,6 +14,7 @@
   <a href="https://github.com/jeff4444/OpenGarden/releases"><img src="https://img.shields.io/badge/release-1.0.0--beta.2-1A7F45" alt="Release 1.0.0-beta.2"></a>
   <img src="https://img.shields.io/badge/licence-GPL--3.0-blue" alt="GPL-3.0">
   <img src="https://img.shields.io/badge/accounts%20%26%20servers-none-1A7F45" alt="No accounts or servers">
+  <a href="https://github.com/sponsors/jeff4444"><img src="https://img.shields.io/badge/sponsor-%E2%9D%A4-DB61A2?logo=githubsponsors&logoColor=white" alt="Sponsor"></a>
 </p>
 
 Your phones, computers and earbuds work as one: AirPods that follow you between devices, one
@@ -25,7 +26,8 @@ It grows from [ClipBridge](https://github.com/jeff4444/clipbridge) and
 [a feature-enhanced fork](https://github.com/jeff4444/librepods) of
 [LibrePods](https://github.com/librepods-org/librepods).
 
-**[Download the latest release](https://github.com/jeff4444/OpenGarden/releases)**
+**[Download the latest release](https://github.com/jeff4444/OpenGarden/releases)** &nbsp;·&nbsp;
+**[Sponsor OpenGarden](https://github.com/sponsors/jeff4444)**
 
 ## Features
 
@@ -86,8 +88,7 @@ don't have, fixes, features from the [roadmap](docs/ROADMAP.md), clearer docs. S
 [SECURITY.md](SECURITY.md) says. Everyone taking part follows the
 [code of conduct](CODE_OF_CONDUCT.md).
 
-If OpenGarden is useful to you, you can support its development with the **Sponsor** button at
-the top of this page.
+If OpenGarden is useful to you, you can [sponsor its development](https://github.com/sponsors/jeff4444).
 
 ## Licence
 
