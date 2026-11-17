@@ -494,4 +494,16 @@ class LiveServiceTest {
         assertEquals(listOf(Codec.H264), asked.video!!.codecs)
         assertEquals(listOf(Codec.PCM), asked.audio!!.codecs)
     }
+
+    @Test
+    fun `a phone asks a Mac to allow being used, and the person at the Mac is asked`() {
+        val mac = mac()
+        val phone = phone()
+        join(phone, mac)
+        phone.live.askToAllow(mac.id, Kind.COMPUTER).await()
+        eventually("the Mac's host was asked") { mac.host!!.allowAsked.toList() == listOf(Kind.COMPUTER) }
+        // Asked here, by a button: the same question.
+        assertFalse(mac.live.allowHere(Kind.COMPUTER))
+        assertEquals(listOf(Kind.COMPUTER, Kind.COMPUTER), mac.host!!.allowAsked.toList())
+    }
 }

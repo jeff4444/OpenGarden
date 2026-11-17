@@ -305,6 +305,17 @@ internal fun ScreenCard(model: DevicePageModel) {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Say(title, look.type.bodyStrong)
                     if (line != null) Say(line, if (running != null) look.type.smallStrong else look.type.small, color = if (running != null) look.colors.accent else look.colors.quiet)
+                    // A computer that needs a permission there to be used from here: the person at
+                    // it is asked, by its own system, as a page's "Ask on …" does.
+                    if (computer && running == null && choice.needs != null && model.device.here) {
+                        SmallButton("Ask on ${model.name}", {
+                            said[key] = PageWords.askedToAllow(model.name)
+                            scope.launch {
+                                val sent = runCatching { live.askToAllow(model.id, Kind.COMPUTER).await() }
+                                if (sent.isFailure) said[key] = sent.exceptionOrNull()?.message ?: "${model.name} didn’t answer"
+                            }
+                        }, Modifier.padding(top = 6.dp), small = true)
+                    }
                 }
                 if (running != null) {
                     SmallButton("Stop", { live.stop(running.id) }, height = 44.dp, padding = 20.dp)
@@ -338,6 +349,15 @@ internal fun ColumnScope.ScreenSwitches(live: Live, self: String, phone: Boolean
     SwitchRow(if (phone) Icons.PhoneScreen else Icons.Display, "Screen", if (on && needs != null) needs else PageWords.screenLine(on, self, phone), on, "Share the screen") { want ->
         for (kind in ScreenKinds) live.share(kind, want)
         changes++
+    }
+    // A computer that needs a permission of its system for a phone to show or use it: asked here.
+    if (!phone && on && needs != null) {
+        Row(Modifier.fillMaxWidth().padding(start = 46.dp, end = 14.dp, bottom = 12.dp)) {
+            SmallButton("Allow…", {
+                live.allowHere(Kind.COMPUTER)
+                changes++
+            }, small = true)
+        }
     }
     if (phone && on) {
         Hairline(inset = 16.dp)

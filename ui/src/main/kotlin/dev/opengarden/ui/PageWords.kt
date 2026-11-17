@@ -329,6 +329,9 @@ object PageWords {
     }
 
     /** Under the Screen switch on a device's own page. [phone] when this device is a phone. */
+    /** After "Ask on Jeff's MacBook Pro": what happens there. */
+    fun askedToAllow(device: String): String = "Asked on $device: switch on OpenGarden there, then come back"
+
     fun screenLine(on: Boolean, self: String, phone: Boolean): String = when {
         !on -> "Not shared: your other devices can’t show ${whose(self)} screen"
         phone -> "Your computers can show ${whose(self)} screen and play its sound"
