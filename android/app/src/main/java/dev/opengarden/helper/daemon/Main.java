@@ -734,7 +734,8 @@ public final class Main {
                 Uri uri = cd.getItemAt(i).getUri();
                 if (uri == null || !"content".equals(uri.getScheme())) continue;
                 File f = new File(tmp, "out-" + clip.id + "-" + i);
-                long size = ContentIo.readToFile(uri.toString(), f);
+                // At most what may still go with this copy: never more is read.
+                long size = ContentIo.readToFile(uri.toString(), f, MAX_BYTES - clip.total());
                 if (size <= 0) {
                     f.delete();
                     Log.i("could not read copied item " + i + " (" + uri.getAuthority() + ")");

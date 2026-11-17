@@ -223,13 +223,61 @@ final class ContentIo {
     private static final File DEV_NULL = new File("/dev/null");
 
     /** Copies the bytes behind a content:// URI into dest. Returns the size, or -1 on failure. */
-    static long readToFile(String uri, File dest) {
+    /**
+     * Providers of the phone's own personal data, which the shell may read and an ordinary app
+     * may not: an app could put one of their items on the clipboard to have the helper read it,
+     * as the shell, and send it to the garden (security #17). Never read. (Files are left alone:
+     * copying one in the Files app puts its storage's item on the clipboard.)
+     */
+    private static final java.util.Set<String> PRIVATE = new java.util.HashSet<>(java.util.Arrays.asList(
+            "contacts", "com.android.contacts", "call_log", "call_log_shadow", "sms", "mms", "mms-sms", "icc",
+            "telephony", "com.android.calendar", "calendar", "user_dictionary", "settings", "browser",
+            "com.android.voicemail", "com.android.blockednumber", "com.android.providers.contacts.documents"));
+
+    /** Whether the helper may read [uri] for the clipboard: not one of the phone's private providers. */
+    static boolean readable(String uri) {
+        String authority = android.net.Uri.parse(uri).getAuthority();
+        if (authority == null) return false;
+        for (String one : authority.split(";")) if (PRIVATE.contains(one.toLowerCase(java.util.Locale.ROOT))) return false;
+        return true;
+    }
+
+    /**
+     * Copies [uri] into [dest] as the shell user: its size, or -1 if it couldn't be read, is one of
+     * the phone's private providers, is larger than [max] bytes or takes longer than 30 seconds.
+     * Never more than [max] bytes are written, however much the provider would give.
+     */
+    static long readToFile(String uri, File dest, long max) {
+        if (!readable(uri)) {
+            Log.i("not read: a copied item of one of the phone's own providers");
+            return -1;
+        }
         Process p = null;
         try {
-            p = new ProcessBuilder("content", "read", "--uri", uri).redirectError(DEV_NULL).start();
-            long n;
+            final Process reading = new ProcessBuilder("content", "read", "--uri", uri).redirectError(DEV_NULL).start();
+            p = reading;
+            // A provider that never ends is stopped, whatever it is doing.
+            Thread limit = new Thread(() -> {
+                try {
+                    if (!reading.waitFor(30, TimeUnit.SECONDS)) reading.destroyForcibly();
+                } catch (InterruptedException ignored) {
+                }
+            }, "content-read-limit");
+            limit.setDaemon(true);
+            limit.start();
+            long n = 0;
             try (InputStream in = p.getInputStream(); OutputStream out = new FileOutputStream(dest)) {
-                n = Io.copy(in, out);
+                byte[] buf = new byte[64 * 1024];
+                int read;
+                while ((read = in.read(buf)) > 0) {
+                    n += read;
+                    if (n > max) {
+                        Log.i("copied item larger than " + max + " bytes: not read further");
+                        dest.delete();
+                        return -1;
+                    }
+                    out.write(buf, 0, read);
+                }
             }
             if (!p.waitFor(30, TimeUnit.SECONDS) || p.exitValue() != 0) return -1;
             return n;
