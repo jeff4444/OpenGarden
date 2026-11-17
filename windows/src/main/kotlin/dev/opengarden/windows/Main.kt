@@ -28,11 +28,15 @@ import com.sun.jna.Pointer
 import com.sun.jna.platform.win32.Advapi32Util
 import com.sun.jna.platform.win32.WinReg
 import com.sun.jna.ptr.IntByReference
+import dev.opengarden.core.activity.Activity
 import dev.opengarden.core.live.LiveHost
 import dev.opengarden.core.pages.DeviceServices
 import dev.opengarden.core.pages.Sources
+import dev.opengarden.desktop.ActivityAnswers
+import dev.opengarden.desktop.ActivityNotices
 import dev.opengarden.desktop.AtLogin
 import dev.opengarden.desktop.Desktop
+import dev.opengarden.desktop.DesktopActivities
 import dev.opengarden.desktop.DesktopPlatform
 import dev.opengarden.desktop.Host
 import dev.opengarden.desktop.Native
@@ -57,6 +61,10 @@ fun main(args: Array<String>) {
     // For trying the device-page sources on the PC (see PagesCheck): no window, no garden.
     args.firstOrNull { it.startsWith("--check-pages") }?.let { kotlin.system.exitProcess(PagesCheck.run(write = it == "--check-pages=write")) }
     WindowsHost.args = args.toList()
+    // The app ID its notifications go under, which the Start menu shortcut is given too (see
+    // WindowsNotifications): this process carries it as well, so the taskbar keeps its window with
+    // that shortcut, pinned or not.
+    runCatching { com.sun.jna.platform.win32.Shell32.INSTANCE.SetCurrentProcessExplicitAppUserModelID(com.sun.jna.WString(WindowsNotifications.APP_ID)) }
     desktopApp(WindowsHost, args)
 }
 
@@ -74,7 +82,7 @@ object WindowsHost : Host {
     )
 
     override fun platform(native: Native?): DesktopPlatform {
-        notifications = native?.let { WindowsNotifications(it, gardenFolder(), WindowsAtLogin.app, ::icon).apply { cleared = { key -> linked("clear", key) } } }
+        notifications = native?.let { WindowsNotifications(it, gardenFolder(), WindowsAtLogin.app, ::icon, ::answered) }
         return WindowsPlatform(native)
     }
 
@@ -130,6 +138,10 @@ object WindowsHost : Host {
     /** The mark on the accent, as the notification area shows apps: each size drawn, and the one that fits the screen's scale picked. */
     override fun trayImage(): java.awt.Image = BaseMultiResolutionImage(*listOf(16, 20, 24, 32, 40, 48, 64).map(::icon).toTypedArray())
 
+    /** While another device is doing something here that goes on (showing the screen, using the camera), the mark has a dot. */
+    override fun trayImage(busy: Boolean): java.awt.Image =
+        if (!busy) trayImage() else BaseMultiResolutionImage(*listOf(16, 20, 24, 32, 40, 48, 64).map(::busyIcon).toTypedArray())
+
     override fun windowIcon(): Painter = BitmapPainter(icon(256).toComposeImageBitmap())
 
     /** The title bar takes the window's own ground colour, in light and in dark, so the screens run to the top as on a Mac. */
@@ -163,27 +175,13 @@ object WindowsHost : Host {
         val portFile = File(folder, "running.port")
         val channel = FileChannel.open(File(folder, "running.lock").toPath(), StandardOpenOption.CREATE, StandardOpenOption.WRITE)
         lock = runCatching { channel.tryLock() }.getOrNull()
-        val link = WindowsLinks.asked(args)
         if (lock == null) {
-            // Send to: the files go to the copy that runs, which sends them; a notification's button
-            // goes to it too; otherwise it shows its window.
+            // Send to: the files go to the copy that runs, which sends them; otherwise it shows its window.
             val asked = WindowsSendTo.asked(args)
-            val line = when {
-                asked != null -> (listOf("send", asked.first) + asked.second.map { it.absolutePath }).joinToString("\t")
-                link != null && link.action != "open" -> "link\t${link.action}\t${link.key}"
-                else -> "show"
-            }
+            val line = if (asked != null) (listOf("send", asked.first) + asked.second.map { it.absolutePath }).joinToString("\t") else "show"
             runCatching {
                 Socket(InetAddress.getLoopbackAddress(), portFile.readText().trim().toInt()).use { it.getOutputStream().write("$line\n".toByteArray(Charsets.UTF_8)) }
             }
-            return false
-        }
-        // A notification's Stop (or its clearing) with OpenGarden no longer running: nothing is
-        // going on to stop, and nothing to show for it.
-        if (link != null && link.action != "open") {
-            runCatching { lock?.release() }
-            runCatching { channel.close() }
-            lock = null
             return false
         }
         val server = ServerSocket(0, 4, InetAddress.getLoopbackAddress())
@@ -196,7 +194,6 @@ object WindowsHost : Host {
                         when {
                             line == "show" -> show()
                             line.startsWith("send\t") -> line.split('\t').let { parts -> if (parts.size >= 3) sendHere(parts[1], parts.drop(2).map(::File)) }
-                            line.startsWith("link\t") -> line.split('\t').let { parts -> if (parts.size >= 3) linked(parts[1], parts[2]) }
                         }
                     }
                 }
@@ -205,16 +202,44 @@ object WindowsHost : Host {
         return true
     }
 
-    /**
-     * A notification's Stop, or its clearing, heard through the copy that runs ([WindowsLinks]) or
-     * from the native layer ([WindowsNotifications.cleared]): what the activities do with it, once
-     * they are wired here.
-     */
-    @Volatile var activityLink: ((action: String, key: String) -> Unit)? = null
+    /** Where a notification's Stop, Show in Explorer, a press on it and its clearing go; given once the activities run. */
+    @Volatile private var answers: ActivityAnswers? = null
 
-    private fun linked(action: String, key: String) {
-        val heard = activityLink ?: return
-        thread(name = "notification-link", isDaemon = true) { runCatching { heard(action, key) } }
+    /** Which of the activities' changes are shown as notifications: as on a Mac ([ActivityNotices]). */
+    private val notices = ActivityNotices(post = ::post, remove = { key -> notifications?.remove(key) })
+
+    /** What another device does with this PC, or that it is over (null): Windows' notifications say so. */
+    override fun notify(key: String, activity: Activity?) = notices.changed(key, activity)
+
+    private fun post(activity: Activity, again: Boolean) {
+        val shown = notifications ?: return
+        // Files sent here: Show in Explorer opens their folder with the first chosen (the native
+        // layer does it, as it is pressed; the answers' own show would open it behind everything).
+        val file = DesktopActivities.files(activity).firstOrNull()
+        // Low priority (looked at): only in the notification centre. Shown again in the place of
+        // the first (more files): no sound a second time.
+        shown.show(activity.key, activity.title, activity.text.orEmpty(), quiet = activity.quiet, silent = again, stoppable = activity.stoppable, file = file)
+    }
+
+    override fun activityAnswers(answers: ActivityAnswers) {
+        this.answers = answers
+    }
+
+    /** A press on one of the notifications, or its clearing, as the native layer heard it. */
+    private fun answered(action: String, key: String) {
+        val answers = answers ?: return
+        thread(name = "notification-answer", isDaemon = true) {
+            runCatching {
+                when (action) {
+                    "stop" -> answers.stop(key)
+                    // Explorer has the file already; nothing else to do.
+                    "shown" -> {}
+                    "show" -> answers.show(key)
+                    "open" -> answers.open(key)
+                    "cleared" -> answers.cleared(key)
+                }
+            }
+        }
     }
 
     /** What this copy was started with: Send to's `--send-to <device> <files…>`, among others. */
@@ -265,6 +290,24 @@ object WindowsHost : Host {
         g.color = Color.WHITE
         val mark = box * 0.78
         drawMark(g, mark, inset + (box - mark) / 2, inset + (box - mark) / 2)
+        g.dispose()
+        return image
+    }
+
+    /** The icon with a dot in its corner, a clear ring round it so it stands apart at any size. */
+    internal fun busyIcon(side: Int): BufferedImage {
+        val image = icon(side)
+        val g = image.createGraphics()
+        g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
+        val dot = side * 0.42
+        val gap = side * 0.08
+        val x = side - dot
+        val y = side - dot
+        g.composite = java.awt.AlphaComposite.Clear
+        g.fill(java.awt.geom.Ellipse2D.Double(x - gap, y - gap, dot + 2 * gap, dot + 2 * gap))
+        g.composite = java.awt.AlphaComposite.SrcOver
+        g.color = Color(Palette.Light.danger.toArgb(), true)
+        g.fill(java.awt.geom.Ellipse2D.Double(x, y, dot, dot))
         g.dispose()
         return image
     }

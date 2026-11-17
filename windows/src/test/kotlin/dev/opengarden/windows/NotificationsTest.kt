@@ -20,30 +20,18 @@ package dev.opengarden.windows
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertNull
 
-/** The opengarden: links a notification's buttons open, as Windows hands them to OpenGarden.exe. */
+/** What the PC shows while other devices do something with it. */
 class NotificationsTest {
     @Test
-    fun linksSayWhatAndWhich() {
-        assertEquals(WindowsLinks.Link("open", ""), WindowsLinks.parse("opengarden://open/"))
-        assertEquals(WindowsLinks.Link("open", ""), WindowsLinks.parse("OpenGarden://Open"))
-        // The native layer %-encodes the key's UTF-8, colons and all.
-        assertEquals(WindowsLinks.Link("stop", "taking:f13f273b"), WindowsLinks.parse("opengarden://stop/taking%3Af13f273b"))
-        assertEquals(WindowsLinks.Link("clear", "sent:Jeff’s 6a+1"), WindowsLinks.parse("opengarden://clear/sent%3AJeff%E2%80%99s%206a%2B1"))
-    }
-
-    @Test
-    fun otherLinksAreNotOurs() {
-        assertNull(WindowsLinks.parse("opengarden://stop/"))
-        assertNull(WindowsLinks.parse("opengarden://delete/x"))
-        assertNull(WindowsLinks.parse("https://example.com"))
-        assertNull(WindowsLinks.parse("--hidden"))
-    }
-
-    @Test
-    fun theLinkIsFoundAmongWhatTheAppWasStartedWith() {
-        assertEquals("stop", WindowsLinks.asked(listOf("--hidden", "opengarden://stop/a%3Ab"))?.action)
-        assertNull(WindowsLinks.asked(listOf("--send-to", "f13f273b", "C:\\file.txt")))
+    fun theBusyMarkHasADotWithAClearRingRoundIt() {
+        val side = 64
+        val busy = WindowsHost.busyIcon(side)
+        // The dot, in the bottom right corner: red, as something is going on.
+        assertEquals(0xFFB3261E.toInt(), busy.getRGB(50, 50))
+        // Between it and the mark, nothing: it stands apart however small the icon is drawn.
+        assertEquals(0, busy.getRGB(34, 50) ushr 24)
+        // The rest is the mark as ever.
+        assertEquals(WindowsHost.icon(side).getRGB(20, 20), busy.getRGB(20, 20))
     }
 }

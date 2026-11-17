@@ -1,28 +1,53 @@
 // What other devices are doing with this PC, told to its person as Windows' own notifications
 // (core/src/main/kotlin/dev/opengarden/core/activity says what is told, and when).
 //
-// The app isn't packaged, and its installer's Start menu shortcut carries no app ID, so OpenGarden
-// registers one of its own for the person (HKCU\Software\Classes\AppUserModelId), which Windows
-// shows notifications under with OpenGarden's name and icon. The buttons are links
-// (activationType "protocol"): opengarden://stop/<key> and opengarden://open/, which Windows hands
-// to OpenGarden.exe and so to the copy that runs (WindowsHost.claim), and a file: link for the
-// folder something was put in. No COM activator: nothing has to be running for a click to work.
+// The app isn't packaged, so it gives itself an app ID, dev.opengarden.OpenGarden, which Windows
+// shows its notifications under, with OpenGarden's name and icon (HKCU\Software\Classes\
+// AppUserModelId). A press on one (a button, or the notification itself) comes back through a COM
+// class this process registers while it runs, which it does whenever OpenGarden does; when
+// OpenGarden isn't running, Windows starts OpenGarden.exe ([app], the class's LocalServer32),
+// which hears it once its notifications are set up. Windows shows an unpackaged app's
+// notifications that have such presses only when a Start menu shortcut carries the app ID and
+// the class (on this PC, with the registry alone, they were delivered and never shown), so the
+// installer's shortcut is given both, or one is made when there is none. (Links to OpenGarden.exe,
+// activationType "protocol", were tried first: Windows won't open a scheme registered for the
+// person from an unpackaged app's notification, it offers to find an app in the Store instead.)
 //
-//   notify.setup {icon?, app?}     the app ID (and its icon, a PNG); with [app] (OpenGarden.exe),
-//                                  the opengarden: links too. Answers whether notifications are on.
-//   notify.show {key, title, text, quiet?, stoppable?, folder?}
-//                                  one notification, replacing any of the same key
+//   notify.setup {icon?, app?}     the app ID, with its icon (a PNG), the class Windows calls back
+//                                  and the shortcut. Answers whether notifications are on.
+//   notify.show {key, title, text, quiet?, silent?, stoppable?, file?}
+//                                  one notification, replacing any of the same key; quiet goes
+//                                  straight into the centre, with no banner or sound, silent
+//                                  just makes no sound (shown again, in its place); Stop when
+//                                  stoppable, Show in Explorer for a [file] sent here (shown
+//                                  from here, in its folder: see Activator)
 //   notify.remove {key}            takes it away, from the notification centre too
+//   on notify.answered {key, action}  stop, open (a click on it), shown (Explorer has the file)
 //   on notify.cleared {key}        the person dismissed one, or cleared it from the centre
 //
 // Uninstalling OpenGarden leaves these keys behind (docs/WINDOWS.md says so).
 
+// C++/WinRT implements a classic COM interface here (the activator), so it must know IUnknown first.
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <unknwn.h>
+
 #include "bridge.h"
 
+#include <NotificationActivationCallback.h>
+#include <propvarutil.h>
+#include <shlobj.h>
+#include <shobjidl.h>
 #include <winrt/Windows.Data.Xml.Dom.h>
 #include <winrt/Windows.UI.Notifications.h>
 
 #include <chrono>
+#include <thread>
 #include <map>
 #include <mutex>
 #include <set>
@@ -34,15 +59,17 @@ namespace {
 
 constexpr wchar_t APP_ID[] = L"dev.opengarden.OpenGarden";
 constexpr wchar_t GROUP[] = L"opengarden";
-constexpr wchar_t SCHEME[] = L"opengarden";
+/** The class Windows calls back with a notification's buttons and clicks. */
+constexpr wchar_t ACTIVATOR[] = L"{6ADC0E97-07FA-4B23-B8E4-249AD6162D8A}";
+constexpr GUID ACTIVATOR_ID = {0x6adc0e97, 0x07fa, 0x4b23, {0xb8, 0xe4, 0x24, 0x9a, 0xd6, 0x16, 0x2d, 0x8a}};
 
-/** Whether the opengarden: links are registered, so the buttons that use them may be offered. */
-bool linked = false;
 bool registered = false;
 
 struct Shown {
     toasts::ToastNotification toast{nullptr};
     std::chrono::steady_clock::time_point at;
+    /** A file sent here, for Show in Explorer. */
+    std::wstring file;
 };
 std::mutex lock;
 /** What is shown now, by key. */
@@ -52,23 +79,81 @@ bool setValue(std::wstring const& key, wchar_t const* name, std::wstring const& 
     return RegSetKeyValueW(HKEY_CURRENT_USER, key.c_str(), name, REG_SZ, value.c_str(), static_cast<DWORD>((value.size() + 1) * sizeof(wchar_t))) == ERROR_SUCCESS;
 }
 
-/** The app ID Windows shows OpenGarden's notifications under, with its name and icon. */
-bool registerApp(std::wstring const& icon) {
+// The shortcut's app ID and notification activator (propkey.h's PKEY_AppUserModel_ID and
+// PKEY_AppUserModel_ToastActivatorCLSID).
+constexpr PROPERTYKEY SHORTCUT_APP_ID = {{0x9f4c2855, 0x9f79, 0x4b39, {0xa8, 0xd0, 0xe1, 0xd4, 0x2d, 0xe1, 0xd5, 0xf3}}, 5};
+constexpr PROPERTYKEY SHORTCUT_ACTIVATOR = {{0x9f4c2855, 0x9f79, 0x4b39, {0xa8, 0xd0, 0xe1, 0xd4, 0x2d, 0xe1, 0xd5, 0xf3}}, 26};
+
+bool exists(std::wstring const& path) { return GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES; }
+
+/**
+ * OpenGarden's Start menu shortcut, carrying the app ID and the activator: the installer's
+ * (Programs\OpenGarden\OpenGarden.lnk, wherever it points), or, with none, one made for [app].
+ * Written only when it doesn't carry them already.
+ */
+bool markShortcut(std::wstring const& app) {
+    PWSTR found = nullptr;
+    if (FAILED(SHGetKnownFolderPath(FOLDERID_Programs, 0, nullptr, &found))) return false;
+    std::wstring programs = found;
+    CoTaskMemFree(found);
+    std::wstring path = programs + L"\\OpenGarden\\OpenGarden.lnk";
+    if (!exists(path)) path = programs + L"\\OpenGarden.lnk";
+    bool made = !exists(path);
+    if (made && app.empty()) return false;
+    try {
+        auto link = winrt::create_instance<IShellLinkW>(CLSID_ShellLink);
+        auto file = link.as<IPersistFile>();
+        if (made) winrt::check_hresult(link->SetPath(app.c_str()));
+        else winrt::check_hresult(file->Load(path.c_str(), STGM_READWRITE));
+        auto store = link.as<IPropertyStore>();
+        PROPVARIANT value;
+        bool marked = false;
+        if (SUCCEEDED(store->GetValue(SHORTCUT_APP_ID, &value))) {
+            marked = value.vt == VT_LPWSTR && value.pwszVal && std::wstring(value.pwszVal) == APP_ID;
+            PropVariantClear(&value);
+        }
+        if (marked && SUCCEEDED(store->GetValue(SHORTCUT_ACTIVATOR, &value))) {
+            marked = value.vt == VT_CLSID && value.puuid && IsEqualGUID(*value.puuid, ACTIVATOR_ID);
+            PropVariantClear(&value);
+        }
+        if (marked) return true;
+        winrt::check_hresult(InitPropVariantFromString(APP_ID, &value));
+        HRESULT set = store->SetValue(SHORTCUT_APP_ID, value);
+        PropVariantClear(&value);
+        winrt::check_hresult(set);
+        winrt::check_hresult(InitPropVariantFromCLSID(ACTIVATOR_ID, &value));
+        set = store->SetValue(SHORTCUT_ACTIVATOR, value);
+        PropVariantClear(&value);
+        winrt::check_hresult(set);
+        winrt::check_hresult(store->Commit());
+        winrt::check_hresult(file->Save(path.c_str(), TRUE));
+        return true;
+    } catch (winrt::hresult_error const& e) {
+        log(L"notifications: the Start menu shortcut couldn't be marked (" + std::wstring(e.message()) + L")");
+        return false;
+    }
+}
+
+/** This program's own path, for Windows to start when OpenGarden.exe isn't known. */
+std::wstring ownPath() {
+    wchar_t path[MAX_PATH * 2];
+    DWORD length = GetModuleFileNameW(nullptr, path, static_cast<DWORD>(std::size(path)));
+    return std::wstring(path, length);
+}
+
+/**
+ * The app ID Windows shows OpenGarden's notifications under, with its name and icon, and the class
+ * it calls back: started as [app] (OpenGarden.exe) when nothing has it.
+ */
+bool registerApp(std::wstring const& icon, std::wstring const& app) {
     std::wstring key = std::wstring(L"Software\\Classes\\AppUserModelId\\") + APP_ID;
     bool ok = setValue(key, L"DisplayName", L"OpenGarden");
     if (!icon.empty()) ok = setValue(key, L"IconUri", icon) && ok;
+    ok = setValue(key, L"CustomActivator", ACTIVATOR) && ok;
+    std::wstring server = std::wstring(L"Software\\Classes\\CLSID\\") + ACTIVATOR;
+    ok = setValue(server, nullptr, L"OpenGarden notifications") && ok;
+    ok = setValue(server + L"\\LocalServer32", nullptr, L"\"" + (app.empty() ? ownPath() : app) + L"\"") && ok;
     registered = ok;
-    return ok;
-}
-
-/** opengarden: links, opened by OpenGarden.exe ([app]) with the link as its argument. */
-bool registerLinks(std::wstring const& app) {
-    std::wstring key = std::wstring(L"Software\\Classes\\") + SCHEME;
-    bool ok = setValue(key, nullptr, L"URL:OpenGarden");
-    ok = setValue(key, L"URL Protocol", L"") && ok;
-    ok = setValue(key + L"\\DefaultIcon", nullptr, L"\"" + app + L"\",0") && ok;
-    ok = setValue(key + L"\\shell\\open\\command", nullptr, L"\"" + app + L"\" \"%1\"") && ok;
-    linked = ok;
     return ok;
 }
 
@@ -87,33 +172,6 @@ std::wstring xml(std::wstring const& text) {
         }
     }
     return out;
-}
-
-/** [text] for a link, its UTF-8 bytes %-encoded but for what links carry as they are (and [keep]). */
-std::wstring linkPart(std::wstring const& text, std::wstring const& keep = L"") {
-    static char const hex[] = "0123456789ABCDEF";
-    std::wstring out;
-    for (unsigned char c : utf8(text)) {
-        bool plain = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.' || c == '~' ||
-                     (c < 0x80 && keep.find(static_cast<wchar_t>(c)) != std::wstring::npos);
-        if (plain) {
-            out += static_cast<wchar_t>(c);
-        } else {
-            out += L'%';
-            out += static_cast<wchar_t>(hex[c >> 4]);
-            out += static_cast<wchar_t>(hex[c & 15]);
-        }
-    }
-    return out;
-}
-
-/** A folder as a file: link, which opens it in Explorer. */
-std::wstring folderLink(std::wstring folder) {
-    for (auto& c : folder) {
-        if (c == L'\\') c = L'/';
-    }
-    if (folder.rfind(L"//", 0) == 0) return L"file:" + linkPart(folder, L"/:"); // a network share
-    return L"file:///" + linkPart(folder, L"/:");
 }
 
 /**
@@ -150,12 +208,90 @@ void cleared(std::wstring const& key) {
     say(L"notify.cleared", o);
 }
 
+void answered(std::wstring const& key, std::wstring const& action) {
+    JsonObject o;
+    putText(o, L"key", key);
+    putText(o, L"action", action);
+    say(L"notify.answered", o);
+}
+
+/** [which] is the one shown for [key] now (not one it replaced): it is no longer, and true. */
+bool taken(std::wstring const& key, toasts::ToastNotification const& which) {
+    std::lock_guard<std::mutex> held(lock);
+    auto found = shown.find(key);
+    if (found == shown.end() || found->second.toast != which) return false;
+    shown.erase(found);
+    return true;
+}
+
+/**
+ * What Windows calls with a press: [args] is "<action> <key>", as the notification said it. The
+ * notification leaves the centre as it is pressed, which isn't its being cleared.
+ */
+struct Activator : winrt::implements<Activator, INotificationActivationCallback> {
+    HRESULT __stdcall Activate(LPCWSTR, LPCWSTR args, NOTIFICATION_USER_INPUT_DATA const*, ULONG) noexcept override {
+        std::wstring said = args ? args : L"";
+        size_t space = said.find(L' ');
+        std::wstring action = said.substr(0, space);
+        std::wstring key = space == std::wstring::npos ? L"" : said.substr(space + 1);
+        if (action.empty()) return S_OK;
+        std::wstring file;
+        {
+            std::lock_guard<std::mutex> held(lock);
+            if (auto found = shown.find(key); found != shown.end()) {
+                file = found->second.file;
+                shown.erase(found);
+            }
+        }
+        // Windows lets this process, which the person just pressed, bring a window to the front,
+        // for a moment: so may what answers it (OpenGarden's panel), or it opens behind everything.
+        AllowSetForegroundWindow(ASFW_ANY);
+        // Show in Explorer is done from here, at once, while that moment lasts: by the time the app
+        // had asked Explorer, it would be over.
+        if (action == L"show" && !file.empty()) {
+            std::thread([file] {
+                winrt::init_apartment(winrt::apartment_type::single_threaded);
+                PIDLIST_ABSOLUTE item = nullptr;
+                if (SUCCEEDED(SHParseDisplayName(file.c_str(), nullptr, &item, 0, nullptr))) {
+                    SHOpenFolderAndSelectItems(item, 0, nullptr, 0);
+                    CoTaskMemFree(item);
+                }
+                winrt::uninit_apartment();
+            }).detach();
+            action = L"shown";
+        }
+        answered(key, action);
+        return S_OK;
+    }
+};
+
+struct Activators : winrt::implements<Activators, IClassFactory> {
+    HRESULT __stdcall CreateInstance(IUnknown* outer, REFIID which, void** made) noexcept override {
+        *made = nullptr;
+        if (outer) return CLASS_E_NOAGGREGATION;
+        return winrt::make_self<Activator>()->QueryInterface(which, made);
+    }
+    HRESULT __stdcall LockServer(BOOL) noexcept override { return S_OK; }
+};
+
+/** Makes this process the one Windows calls back, for as long as it runs. */
+void answerPresses() {
+    static bool answering = false;
+    if (answering) return;
+    static winrt::com_ptr<Activators> factory = winrt::make_self<Activators>();
+    DWORD cookie = 0;
+    HRESULT hr = CoRegisterClassObject(ACTIVATOR_ID, factory.get(), CLSCTX_LOCAL_SERVER, REGCLS_MULTIPLEUSE, &cookie);
+    if (SUCCEEDED(hr)) answering = true;
+    else log(L"notifications: presses can't be heard (" + std::to_wstring(static_cast<unsigned long>(hr)) + L")");
+}
+
 void look();
 
 void show(JsonObject const& ask, Answer const& answer) {
     std::wstring key = text(ask, L"key");
     if (key.empty()) return answer(failed(L"no key"));
-    if (!registered) registerApp(L"");
+    if (!registered) registerApp(L"", L"");
+    answerPresses();
     // From the first one on, the centre is looked at now and then (on the bridge's own timer, which
     // runs once the bridge does).
     static bool looking = false;
@@ -163,20 +299,20 @@ void show(JsonObject const& ask, Answer const& answer) {
         looking = true;
         every(3000, look);
     }
-    std::wstring folder = text(ask, L"folder");
-    std::wstring body = L"<toast";
-    // A click on it opens OpenGarden.
-    if (linked) body += L" launch=\"opengarden://open/\" activationType=\"protocol\"";
-    body += L"><visual><binding template=\"ToastGeneric\"><text>" + xml(text(ask, L"title")) + L"</text>";
+    // A click on it opens OpenGarden's panel, with what is happening at its top. Each press says
+    // what it is and which notification.
+    std::wstring body = L"<toast launch=\"" + xml(L"open " + key) + L"\">";
+    body += L"<visual><binding template=\"ToastGeneric\"><text>" + xml(text(ask, L"title")) + L"</text>";
     if (std::wstring words = text(ask, L"text"); !words.empty()) body += L"<text>" + xml(words) + L"</text>";
     body += L"</binding></visual>";
     std::wstring actions;
-    if (linked && flag(ask, L"stoppable")) {
-        actions += L"<action content=\"Stop\" activationType=\"protocol\" arguments=\"" + xml(L"opengarden://stop/" + linkPart(key)) + L"\"/>";
-    }
-    if (!folder.empty()) actions += L"<action content=\"Show in Explorer\" activationType=\"protocol\" arguments=\"" + xml(folderLink(folder)) + L"\"/>";
+    if (flag(ask, L"stoppable")) actions += L"<action content=\"Stop\" arguments=\"" + xml(L"stop " + key) + L"\"/>";
+    // Files sent here: their folder opens, with one of them chosen.
+    std::wstring file = text(ask, L"file");
+    if (!file.empty()) actions += L"<action content=\"Show in Explorer\" arguments=\"" + xml(L"show " + key) + L"\"/>";
     if (!actions.empty()) body += L"<actions>" + actions + L"</actions>";
-    if (flag(ask, L"quiet")) body += L"<audio silent=\"true\"/>";
+    bool quiet = flag(ask, L"quiet");
+    if (quiet || flag(ask, L"silent")) body += L"<audio silent=\"true\"/>";
     body += L"</toast>";
     try {
         winrt::Windows::Data::Xml::Dom::XmlDocument document;
@@ -184,20 +320,15 @@ void show(JsonObject const& ask, Answer const& answer) {
         toasts::ToastNotification toast(document);
         toast.Tag(tagOf(key));
         toast.Group(GROUP);
+        // Low priority (something looked at): into the centre, not over what the person is doing.
+        toast.SuppressPopup(quiet);
         // Closed by the person (not timed out into the centre, nor taken away by the app).
         toast.Dismissed([key](toasts::ToastNotification const& which, toasts::ToastDismissedEventArgs const& why) {
-            if (why.Reason() != toasts::ToastDismissalReason::UserCanceled) return;
-            {
-                std::lock_guard<std::mutex> held(lock);
-                auto found = shown.find(key);
-                if (found == shown.end() || found->second.toast != which) return;
-                shown.erase(found);
-            }
-            cleared(key);
+            if (why.Reason() == toasts::ToastDismissalReason::UserCanceled && taken(key, which)) cleared(key);
         });
         {
             std::lock_guard<std::mutex> held(lock);
-            shown[key] = {toast, std::chrono::steady_clock::now()};
+            shown[key] = {toast, std::chrono::steady_clock::now(), file};
         }
         notifier().Show(toast);
         JsonObject o;
@@ -269,11 +400,12 @@ void look() {
 
 void registerNotify() {
     on(L"notify.setup", [](JsonObject const& ask, Answer const& answer) {
-        bool ok = registerApp(text(ask, L"icon"));
-        if (std::wstring app = text(ask, L"app"); !app.empty()) ok = registerLinks(app) && ok;
+        bool ok = registerApp(text(ask, L"icon"), text(ask, L"app"));
+        bool shortcut = markShortcut(text(ask, L"app"));
+        answerPresses();
         JsonObject o;
         putFlag(o, L"ok", ok);
-        putFlag(o, L"links", linked);
+        putFlag(o, L"shortcut", shortcut);
         putFlag(o, L"enabled", enabled());
         answer(o);
     });
