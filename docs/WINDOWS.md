@@ -136,8 +136,9 @@ captures; nothing asks permission); the graphics card's video processor makes it
 session's size, and Media Foundation's hardware H.264 encoder encodes it (low latency, no
 B-frames, Annex-B, the SPS and PPS before every key frame). The sound is WASAPI loopback of the
 default output, 20 ms PCM packets. The phone may use the PC by touch, mouse and keys through
-`SendInput`, except a program running as administrator, which Windows keeps input from. Media
-starts with the app, so that the encoder (AMD's takes 3 s to start the first time in a process)
+`SendInput`, except a program running as administrator, which Windows keeps input from; whatever
+the phone still holds down when the session ends (a shortcut cut off half way, a drag) is let go
+then, not left held (`--test-release` checks it, sending nothing). Media starts with the app, so that the encoder (AMD's takes 3 s to start the first time in a process)
 is warm before anyone asks. The session's port is listened on by the app itself and handed to
 Media (`WSADuplicateSocket`): Windows Firewall takes the phone's connection as OpenGarden's, which
 was allowed when it first ran, and asks nothing for Media. `opengarden-media.exe --self-test
@@ -148,7 +149,10 @@ of its own, from the phone's *Show on* or the PC's screens. Windows' own decoder
 on the graphics card (H.264 on every PC; H.265 only where Windows' HEVC Video Extensions are
 installed, so the PC offers only what it really decodes), and the video processor draws it into
 the window straight from NV12, the bar over it in Direct2D. A click is a tap, a drag a swipe, the
-right button Back, the middle one Home; the wheel scrolls; what a key types goes as text (so the
+right button Back, the middle one Home; the wheel scrolls; a touchpad's pinch (Ctrl with the wheel,
+as Windows gives it) is two fingers pinched around the pointer, and a touchscreen's fingers go as
+the phone's own, so two pinch there too (`--test-pinch` checks the touchpad's, in a window off the
+screen); what a key types goes as text (so the
 PC's keyboard layout and input methods decide it), Enter, the arrows and shortcuts as keys. The
 sound plays 50 ms behind, on the PC unless *Sound here* is off (an app's too: a Mac plays an app's
 200 ms behind, smoother, and holds its picture back to match, which a PC doesn't yet). `opengarden-media.exe --test-decode 3` encodes the screen and decodes it

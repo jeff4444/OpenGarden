@@ -115,6 +115,10 @@ private:
     bridge::JsonArray mods() const;
     void letGo();
     void press(std::wstring const& id);
+    bool phone() const { return setup.kind == L"screen" || setup.kind == L"app"; }
+    void pinchFingers(wchar_t const* action);
+    void endPinch();
+    bool pointer(UINT message, WPARAM w, LPARAM l);
 
     std::shared_ptr<Gpu> gpu;
     Setup setup;
@@ -164,6 +168,18 @@ private:
 
     // Input (window thread).
     bool touching = false;
+    /**
+     * A pinch on this PC's touchpad (or Ctrl with the wheel) over a phone: two fingers either side
+     * of where it began, spread by [scale], let go a moment after the last of it.
+     */
+    struct Pinch {
+        double x;
+        double y;
+        double scale;
+    };
+    std::optional<Pinch> pinch;
+    /** Fingers on this PC's touchscreen over a phone's picture, by Windows' pointer id: the touch id each goes as. */
+    std::map<UINT32, int> fingers;
     std::set<std::wstring> keysDown;
     std::set<std::wstring> buttonsDown;
     wchar_t highSurrogate = 0;

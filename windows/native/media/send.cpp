@@ -569,6 +569,11 @@ void SendSession::finish(std::optional<std::wstring> why, bool tellApp, bool tel
     }
     bridge::log(L"session " + id.substr(0, 6) + L": ended" + (why ? L": " + *why : L"") + (tellApp ? L"" : L" (by the app)") + tally);
     listener->close();
+    // Whatever the phone still held down here (a shortcut cut off half way, a drag) is let go,
+    // not left held for the person at the PC.
+    if (injector) {
+        if (int let = injector->releaseAll()) bridge::log(L"session " + id.substr(0, 6) + L": let go of " + std::to_wstring(let) + L" still held");
+    }
     stopCapture();
     // Nobody is to choose any more: the picker goes too.
     if (closePicker) closePicker();

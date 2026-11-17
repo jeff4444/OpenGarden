@@ -18,6 +18,11 @@ constexpr UINT FORMATTED = WM_APP + 1;
 constexpr UINT CLOSE = WM_APP + 2;
 constexpr UINT REDRAW = WM_APP + 3;
 constexpr UINT_PTR CLOSE_TIMER = 1;
+constexpr UINT_PTR PINCH_TIMER = 2;
+/** A pinch's fingers start this far either side of the pointer, as a fraction of the picture's width (as on a Mac). */
+constexpr double PINCH_HALF = 0.08;
+/** A pinch ends when no more of it has come for this long: a touchpad says no end of its own. */
+constexpr UINT PINCH_END_MS = 300;
 
 // The layout, in device-independent pixels, as on a Mac: a band above the picture with the bar in
 // it, a band below with the help, the picture between with a margin either side.
@@ -267,6 +272,7 @@ LRESULT Mirror::handle(UINT message, WPARAM w, LPARAM l) {
         return 0;
     case WM_TIMER:
         if (w == CLOSE_TIMER) DestroyWindow(hwnd);
+        if (w == PINCH_TIMER) endPinch();
         return 0;
     case WM_DESTROY:
         letGo();
@@ -367,6 +373,8 @@ LRESULT Mirror::handle(UINT message, WPARAM w, LPARAM l) {
         // A phone: the left button is a finger; the others are its own keys.
         if (message == WM_LBUTTONDOWN) {
             if (!at) return 0;
+            if (pinch) endPinch();
+            if (!fingers.empty()) return 0; // the touchscreen has the phone's fingers
             bridge::JsonObject fields;
             bridge::putText(fields, L"a", L"down");
             bridge::putNumber(fields, L"id", 0);
@@ -436,6 +444,23 @@ LRESULT Mirror::handle(UINT message, WPARAM w, LPARAM l) {
         if (!setup.control) return 0;
         POINT point{GET_X_LPARAM(l), GET_Y_LPARAM(l)};
         ScreenToClient(hwnd, &point);
+        // Over a phone, a precision touchpad's pinch (which Windows gives as Ctrl with the wheel),
+        // or Ctrl with the wheel itself, is two fingers pinched around the pointer, as on the
+        // phone's own screen (a map, a photo): each notch a tenth closer or further apart.
+        if (message == WM_MOUSEWHEEL && (GET_KEYSTATE_WPARAM(w) & MK_CONTROL) && phone()) {
+            if (!pinch) {
+                auto at = where(MAKELPARAM(point.x, point.y), false);
+                if (!at || touching || !fingers.empty()) return 0;
+                pinch = Pinch{at->first, at->second, 1};
+                pinchFingers(L"down");
+            }
+            double notches = GET_WHEEL_DELTA_WPARAM(w) / static_cast<double>(WHEEL_DELTA);
+            pinch->scale = std::clamp(pinch->scale * std::max(0.1, 1 + notches * 0.1), 0.15, 6.0);
+            pinchFingers(L"move");
+            SetTimer(hwnd, PINCH_TIMER, PINCH_END_MS, nullptr);
+            return 0;
+        }
+        if (pinch) endPinch();
         auto at = where(MAKELPARAM(point.x, point.y), false);
         if (!at) return 0;
         // In lines, as a web page's wheel counts them: down and right are more than nothing.
@@ -449,6 +474,12 @@ LRESULT Mirror::handle(UINT message, WPARAM w, LPARAM l) {
         sendInput(L"scroll", fields);
         return 0;
     }
+    case WM_POINTERDOWN:
+    case WM_POINTERUPDATE:
+    case WM_POINTERUP:
+    case WM_POINTERCAPTURECHANGED:
+        if (pointer(message, w, l)) return 0;
+        break;
     case WM_KEYDOWN:
     case WM_SYSKEYDOWN: {
         MSG asked{hwnd, message, w, l};
@@ -552,8 +583,92 @@ void Mirror::sendInput(std::wstring const& name, bridge::JsonObject const& field
     if (setup.control && events.input) events.input(name, fields);
 }
 
+/**
+ * A finger of this PC's touchscreen over a phone's picture, as a finger of the phone's own: two
+ * pinch and three swipe there as they would on it. Whether it was one; a finger that starts on
+ * the window's buttons or its edges, or over a computer, Windows makes the mouse.
+ */
+bool Mirror::pointer(UINT message, WPARAM w, LPARAM l) {
+    HWND hwnd = window.load();
+    UINT32 id = GET_POINTERID_WPARAM(w);
+    auto found = fingers.find(id);
+    POINT point{GET_X_LPARAM(l), GET_Y_LPARAM(l)};
+    ScreenToClient(hwnd, &point);
+    if (message == WM_POINTERDOWN && found == fingers.end()) {
+        POINTER_INPUT_TYPE type = PT_POINTER;
+        if (!setup.control || !phone() || !GetPointerType(id, &type) || type != PT_TOUCH) return false;
+        auto at = where(MAKELPARAM(point.x, point.y), false);
+        if (!at) return false;
+        if (pinch) endPinch();
+        // The lowest touch id free: the mouse's finger, when it is down, is 0.
+        int finger = 0;
+        for (; finger < 10; finger++) {
+            bool taken = (touching && finger == 0) ||
+                         std::any_of(fingers.begin(), fingers.end(), [&](auto const& f) { return f.second == finger; });
+            if (!taken) break;
+        }
+        if (finger >= 10) return true;
+        fingers[id] = finger;
+        bridge::JsonObject fields;
+        bridge::putText(fields, L"a", L"down");
+        bridge::putNumber(fields, L"id", finger);
+        bridge::putNumber(fields, L"x", at->first);
+        bridge::putNumber(fields, L"y", at->second);
+        sendInput(L"touch", fields);
+        return true;
+    }
+    if (found == fingers.end()) return false;
+    int finger = found->second;
+    bridge::JsonObject fields;
+    bridge::putNumber(fields, L"id", finger);
+    if (message == WM_POINTERCAPTURECHANGED) {
+        bridge::putText(fields, L"a", L"cancel");
+        bridge::putNumber(fields, L"x", 0);
+        bridge::putNumber(fields, L"y", 0);
+    } else {
+        auto at = where(MAKELPARAM(point.x, point.y), true);
+        bridge::putText(fields, L"a", message == WM_POINTERUP ? L"up" : L"move");
+        bridge::putNumber(fields, L"x", at->first);
+        bridge::putNumber(fields, L"y", at->second);
+    }
+    sendInput(L"touch", fields);
+    if (message == WM_POINTERUP || message == WM_POINTERCAPTURECHANGED) fingers.erase(found);
+    return true;
+}
+
+/** Both fingers of a pinch: side by side across the picture, kept inside it. */
+void Mirror::pinchFingers(wchar_t const* action) {
+    if (!pinch) return;
+    double half = PINCH_HALF * pinch->scale;
+    for (auto [finger, x] : {std::pair{0, pinch->x - half}, std::pair{1, pinch->x + half}}) {
+        bridge::JsonObject fields;
+        bridge::putText(fields, L"a", action);
+        bridge::putNumber(fields, L"id", finger);
+        bridge::putNumber(fields, L"x", std::clamp(x, 0.0, 1.0));
+        bridge::putNumber(fields, L"y", pinch->y);
+        sendInput(L"touch", fields);
+    }
+}
+
+void Mirror::endPinch() {
+    if (HWND hwnd = window.load()) KillTimer(hwnd, PINCH_TIMER);
+    if (!pinch) return;
+    pinchFingers(L"up");
+    pinch.reset();
+}
+
 /** The window went to the back, or away: nothing stays held on the device. */
 void Mirror::letGo() {
+    endPinch();
+    for (auto const& [id, finger] : fingers) {
+        bridge::JsonObject fields;
+        bridge::putText(fields, L"a", L"cancel");
+        bridge::putNumber(fields, L"id", finger);
+        bridge::putNumber(fields, L"x", 0);
+        bridge::putNumber(fields, L"y", 0);
+        sendInput(L"touch", fields);
+    }
+    fingers.clear();
     if (touching) {
         touching = false;
         bridge::JsonObject fields;

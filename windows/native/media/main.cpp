@@ -11,6 +11,8 @@
 #include "convert.h"
 #include "decoder.h"
 #include "encoder.h"
+#include "inject.h"
+#include "mirror.h"
 #include "opus.h"
 #include "preview.h"
 #include "screens.h"
@@ -25,6 +27,7 @@
 #include <wincrypt.h>
 #include <timeapi.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <fstream>
@@ -113,6 +116,173 @@ int testForward(std::wstring const& title) {
     HWND after = GetForegroundWindow();
     print(std::string("in front before: ") + (before == window ? "it" : "another") + "; after: " + (after == window ? "it" : "another"));
     return after == window ? 0 : 1;
+}
+
+/**
+ * `--test-release`: a phone's input cut off mid-shortcut and mid-drag, then the session ended:
+ * what the injector lets go of. Nothing reaches the PC's own input; what would is recorded.
+ */
+int testRelease() {
+    winrt::init_apartment(winrt::apartment_type::multi_threaded);
+    std::vector<INPUT> sent;
+    live::Injector::sendTo([&](std::vector<INPUT> const& inputs) { sent.insert(sent.end(), inputs.begin(), inputs.end()); });
+    bool good = true;
+    {
+        live::Injector injector([] { return RECT{0, 0, 1920, 1080}; });
+        auto feed = [&](wchar_t const* json) {
+            bridge::JsonObject message;
+            bridge::JsonObject::TryParse(json, message);
+            injector.handle(message);
+        };
+        // A key pressed and let go, then a shortcut (Alt+Tab) that never lets go, a drag, a key and a volume key held.
+        feed(LR"({"t":"key","a":"down","code":"KeyB"})");
+        feed(LR"({"t":"key","a":"up","code":"KeyB"})");
+        bool altHeld = (GetAsyncKeyState(VK_MENU) & 0x8000) != 0;
+        feed(LR"({"t":"key","a":"down","code":"Tab","mods":["alt"]})");
+        feed(LR"({"t":"mouse","a":"down","b":"left"})");
+        feed(LR"({"t":"key","a":"down","code":"KeyA"})");
+        feed(LR"({"t":"key","a":"down","code":"AudioVolumeUp"})");
+        size_t before = sent.size();
+        int let = injector.releaseAll();
+        std::vector<INPUT> released(sent.begin() + before, sent.end());
+        int expected = altHeld ? 4 : 5;
+        auto keyUp = [&](unsigned short scan) {
+            return std::any_of(released.begin(), released.end(), [&](INPUT const& i) {
+                return i.type == INPUT_KEYBOARD && i.ki.wScan == scan && (i.ki.dwFlags & KEYEVENTF_KEYUP) && (i.ki.dwFlags & KEYEVENTF_SCANCODE);
+            });
+        };
+        bool tab = keyUp(0x0F), a = keyUp(0x1E), alt = altHeld || keyUp(0x38), b = !keyUp(0x30);
+        bool volume = std::any_of(released.begin(), released.end(), [](INPUT const& i) {
+            return i.type == INPUT_KEYBOARD && i.ki.wVk == VK_VOLUME_UP && (i.ki.dwFlags & KEYEVENTF_KEYUP);
+        });
+        bool left = std::any_of(released.begin(), released.end(), [](INPUT const& i) { return i.type == INPUT_MOUSE && (i.mi.dwFlags & MOUSEEVENTF_LEFTUP); });
+        print("let go of " + std::to_string(let) + " (" + std::to_string(released.size()) + " inputs): Tab " + (tab ? "up" : "held") + ", KeyA " +
+              (a ? "up" : "held") + ", Alt " + (alt ? "up" : "held") + ", volume " + (volume ? "up" : "held") + ", left button " + (left ? "up" : "held") +
+              ", KeyB " + (b ? "not again" : "again"));
+        good = let == expected && tab && a && alt && volume && left && b;
+        // After the end, nothing more goes in, and nothing is let go twice.
+        size_t after = sent.size();
+        feed(LR"({"t":"key","a":"down","code":"KeyC"})");
+        feed(LR"({"t":"mouse","a":"down","b":"right"})");
+        int again = injector.releaseAll();
+        print("after the end: " + std::to_string(sent.size() - after) + " inputs, " + std::to_string(again) + " let go again");
+        good = good && sent.size() == after && again == 0;
+    }
+    live::Injector::sendTo(nullptr);
+    return good ? 0 : 1;
+}
+
+/**
+ * `--test-pinch`: a phone's window, off the screen, given Ctrl with the wheel as a touchpad's pinch
+ * gives it: the two fingers it sends the phone, how far apart, and that they are let go.
+ */
+int testPinch() {
+    winrt::init_apartment(winrt::apartment_type::multi_threaded);
+    struct Touch {
+        std::wstring name, a;
+        int id;
+        double x;
+    };
+    std::mutex lock;
+    std::vector<Touch> got;
+    live::Mirror::Setup setup;
+    setup.title = L"OpenGarden pinch test";
+    setup.kind = L"screen";
+    setup.control = true;
+    setup.hidden = true;
+    live::Mirror::Events events;
+    events.input = [&](std::wstring const& name, bridge::JsonObject const& fields) {
+        std::lock_guard<std::mutex> held(lock);
+        got.push_back({name, bridge::text(fields, L"a"), static_cast<int>(bridge::number(fields, L"id", -1)), bridge::number(fields, L"x", -1)});
+    };
+    auto mirror = std::make_unique<live::Mirror>(live::Gpu::make(), setup, events);
+    mirror->format(1080, 2400, 0, false);
+    HWND window = nullptr;
+    for (int i = 0; i < 50 && !window; i++) {
+        Sleep(100);
+        window = FindWindowW(L"OpenGardenMirror", setup.title.c_str());
+    }
+    if (!window) {
+        print("no window");
+        return 1;
+    }
+    Sleep(300);
+    RECT client;
+    GetClientRect(window, &client);
+    POINT middle{(client.left + client.right) / 2, (client.top + client.bottom) / 2};
+    ClientToScreen(window, &middle);
+    auto wheel = [&](int delta, bool ctrl) {
+        PostMessageW(window, WM_MOUSEWHEEL, MAKEWPARAM(ctrl ? MK_CONTROL : 0, static_cast<WORD>(static_cast<short>(delta))), MAKELPARAM(middle.x, middle.y));
+        Sleep(40);
+    };
+    auto take = [&] {
+        std::lock_guard<std::mutex> held(lock);
+        auto out = std::move(got);
+        got.clear();
+        return out;
+    };
+    auto describe = [](std::vector<Touch> const& touches) {
+        std::map<std::string, int> counted;
+        for (auto const& t : touches) counted[bridge::utf8(t.name) + (t.a.empty() ? "" : " " + bridge::utf8(t.a))]++;
+        std::string out;
+        for (auto const& [what, n] : counted) out += (out.empty() ? "" : ", ") + std::to_string(n) + " " + what;
+        return out.empty() ? std::string("nothing") : out;
+    };
+    auto spread = [](std::vector<Touch> const& touches, std::wstring const& a) {
+        double zero = -1, one = -1;
+        for (auto const& t : touches) {
+            if (t.name != L"touch" || t.a != a) continue;
+            if (t.id == 0) zero = t.x;
+            if (t.id == 1) one = t.x;
+        }
+        return zero < 0 || one < 0 ? -1.0 : one - zero;
+    };
+    bool good = true;
+    // Apart three notches, together two, then let be: the fingers lift after a moment.
+    for (int delta : {120, 120, 120, -120, -120}) wheel(delta, true);
+    auto during = take();
+    Sleep(500);
+    auto after = take();
+    double widest = 0;
+    {
+        // The widest the two fingers were, move by move.
+        double zero = -1;
+        for (auto const& t : during) {
+            if (t.name != L"touch") continue;
+            if (t.id == 0) zero = t.x;
+            if (t.id == 1 && zero >= 0) widest = std::max(widest, t.x - zero);
+        }
+    }
+    double start = spread(during, L"down"), end = spread(after, L"up");
+    print("pinch: " + describe(during) + "; then " + describe(after));
+    print("fingers apart: " + std::to_string(start).substr(0, 5) + " at first, " + std::to_string(widest).substr(0, 5) + " at the widest, " +
+          std::to_string(end).substr(0, 5) + " when let go");
+    good = good && start > 0.159 && start < 0.161 && widest > 0.21 && widest < 0.22 && end > 0.17 && end < 0.18;
+    good = good && std::count_if(during.begin(), during.end(), [](Touch const& t) { return t.name == L"touch" && t.a == L"down"; }) == 2;
+    good = good && std::count_if(after.begin(), after.end(), [](Touch const& t) { return t.name == L"touch" && t.a == L"up"; }) == 2;
+    // The wheel alone scrolls, and a pinch the wheel interrupts lifts first.
+    wheel(-120, false);
+    auto plain = take();
+    wheel(120, true);
+    wheel(-120, false);
+    auto interrupted = take();
+    bool liftedFirst = interrupted.size() >= 5 && interrupted[interrupted.size() - 1].name == L"scroll" && interrupted[interrupted.size() - 2].a == L"up";
+    print("the wheel alone: " + describe(plain) + "; a pinch then the wheel: " + describe(interrupted) + (liftedFirst ? ", lifted before the scroll" : ", NOT lifted first"));
+    good = good && plain.size() == 1 && plain[0].name == L"scroll" && liftedFirst;
+    // The window going to the back lets go at once.
+    wheel(120, true);
+    take();
+    PostMessageW(window, WM_KILLFOCUS, 0, 0);
+    Sleep(60);
+    auto away = take();
+    print("pinching, then the window to the back: " + describe(away) + " at once");
+    good = good && std::count_if(away.begin(), away.end(), [](Touch const& t) { return t.name == L"touch" && t.a == L"up"; }) == 2;
+    Sleep(400);
+    auto later = take();
+    good = good && later.empty();
+    mirror->close(std::nullopt);
+    mirror.reset();
+    return good ? 0 : 1;
 }
 
 /** `--test-sizes`: this PC's encoder set up at sizes a window might have; which it takes. */
@@ -734,6 +904,8 @@ int wmain(int argc, wchar_t** argv) {
             return testDecodeFile(argv[i + 1], argv[i + 2], i + 4 < argc ? _wtoi(argv[i + 3]) : 0, i + 4 < argc ? _wtoi(argv[i + 4]) : 0,
                                   i + 5 < argc && std::wstring(argv[i + 5]) == L"turn");
         if (arg == L"--test-sizes") return testSizes();
+        if (arg == L"--test-release") return testRelease();
+        if (arg == L"--test-pinch") return testPinch();
         if (arg == L"--test-forward" && i + 1 < argc) return testForward(argv[i + 1]);
         if (arg == L"--test-decode") return testDecode(i + 1 < argc ? _wtoi(argv[i + 1]) : 3);
         if (arg == L"--test-encode") return testEncode(i + 1 < argc ? _wtoi(argv[i + 1]) : 3, i + 2 < argc ? argv[i + 2] : L"test.h264");

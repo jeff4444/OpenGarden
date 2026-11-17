@@ -70,12 +70,30 @@ std::map<std::wstring, std::wstring> const& modifiers() {
 
 bool has(bridge::JsonObject const& o, wchar_t const* name) { return o.HasKey(name); }
 
-void send(INPUT* inputs, UINT count) { SendInput(count, inputs, sizeof(INPUT)); }
+std::mutex sinkLock;
+std::function<void(std::vector<INPUT> const&)> sink;
+
+void send(INPUT* inputs, UINT count) {
+    {
+        std::lock_guard<std::mutex> held(sinkLock);
+        if (sink) {
+            sink(std::vector<INPUT>(inputs, inputs + count));
+            return;
+        }
+    }
+    SendInput(count, inputs, sizeof(INPUT));
+}
 
 } // namespace
 
+void Injector::sendTo(std::function<void(std::vector<INPUT> const&)> to) {
+    std::lock_guard<std::mutex> held(sinkLock);
+    sink = std::move(to);
+}
+
 void Injector::handle(bridge::JsonObject const& message) {
     std::lock_guard<std::mutex> held(lock);
+    if (released) return;
     std::wstring t = bridge::text(message, L"t");
     // A window, not a whole display, is shared: what presses or types goes to it, so it comes in
     // front first, as it would if the person at the PC clicked it.
@@ -113,10 +131,13 @@ bool Injector::moveTo(bridge::JsonObject const& message) {
 void Injector::button(std::wstring const& which, bool down) {
     INPUT input{};
     input.type = INPUT_MOUSE;
-    if (which == L"right") input.mi.dwFlags = down ? MOUSEEVENTF_RIGHTDOWN : MOUSEEVENTF_RIGHTUP;
-    else if (which == L"middle") input.mi.dwFlags = down ? MOUSEEVENTF_MIDDLEDOWN : MOUSEEVENTF_MIDDLEUP;
+    std::wstring named = which == L"right" || which == L"middle" ? which : L"left";
+    if (named == L"right") input.mi.dwFlags = down ? MOUSEEVENTF_RIGHTDOWN : MOUSEEVENTF_RIGHTUP;
+    else if (named == L"middle") input.mi.dwFlags = down ? MOUSEEVENTF_MIDDLEDOWN : MOUSEEVENTF_MIDDLEUP;
     else input.mi.dwFlags = down ? MOUSEEVENTF_LEFTDOWN : MOUSEEVENTF_LEFTUP;
     send(&input, 1);
+    if (down) buttonsDown.insert(named);
+    else buttonsDown.erase(named);
 }
 
 void Injector::mouse(bridge::JsonObject const& message) {
@@ -184,6 +205,8 @@ void Injector::key(bridge::JsonObject const& message) {
         input.ki.wVk = found->second;
         input.ki.dwFlags = down ? 0 : KEYEVENTF_KEYUP;
         send(&input, 1);
+        if (down) virtualsDown.insert(found->second);
+        else virtualsDown.erase(found->second);
         return;
     }
     auto found = scans().find(code);
@@ -205,6 +228,8 @@ void Injector::key(bridge::JsonObject const& message) {
         }
     }
     press(found->second.code, found->second.extended, down);
+    if (down) keysDown.insert(code);
+    else keysDown.erase(code);
     if (!down) {
         for (auto const& name : pressedForKey) {
             auto scan = scans().at(name);
@@ -212,6 +237,40 @@ void Injector::key(bridge::JsonObject const& message) {
         }
         pressedForKey.clear();
     }
+}
+
+int Injector::releaseAll() {
+    std::lock_guard<std::mutex> held(lock);
+    released = true;
+    int count = 0;
+    // The keys first, then the modifiers pressed for them, as a person lets go of a shortcut.
+    for (auto const& code : keysDown) {
+        auto scan = scans().at(code);
+        press(scan.code, scan.extended, false);
+        count++;
+    }
+    keysDown.clear();
+    for (auto const& name : pressedForKey) {
+        auto scan = scans().at(name);
+        press(scan.code, scan.extended, false);
+        count++;
+    }
+    pressedForKey.clear();
+    for (auto key : virtualsDown) {
+        INPUT input{};
+        input.type = INPUT_KEYBOARD;
+        input.ki.wVk = key;
+        input.ki.dwFlags = KEYEVENTF_KEYUP;
+        send(&input, 1);
+        count++;
+    }
+    virtualsDown.clear();
+    for (auto const& which : std::set<std::wstring>(buttonsDown)) {
+        button(which, false);
+        count++;
+    }
+    buttonsDown.clear();
+    return count;
 }
 
 /** Typed text, as one piece, whatever the PC's keyboard layout. */

@@ -12,6 +12,7 @@
 #include <functional>
 #include <mutex>
 #include <set>
+#include <vector>
 
 namespace live {
 
@@ -25,8 +26,19 @@ class Injector {
 public:
     /** Where what the phone sees is, in the virtual desktop's pixels, now. */
     explicit Injector(std::function<RECT()> area, std::function<void()> forward = nullptr) : area(std::move(area)), forward(std::move(forward)) {}
+    ~Injector() { releaseAll(); }
 
     void handle(bridge::JsonObject const& message);
+
+    /**
+     * The session is over: whatever the phone still holds down here (a key, the modifiers pressed
+     * for it, a mouse button, a finger) is let go, so nothing stays held for the person at the PC,
+     * and nothing after it goes in. How many it let go.
+     */
+    int releaseAll();
+
+    /** For tests: what would go to SendInput goes here instead (null for SendInput again). */
+    static void sendTo(std::function<void(std::vector<INPUT> const&)> sink);
 
 private:
     void mouse(bridge::JsonObject const& message);
@@ -48,6 +60,11 @@ private:
     double scrollY = 0;
     /** Modifiers pressed here for a key that said them, to let go with it. */
     std::set<std::wstring> pressedForKey;
+    /** What the phone has down here now, to let go if the session ends first: keys by code, keys by virtual key, mouse buttons. */
+    std::set<std::wstring> keysDown;
+    std::set<unsigned short> virtualsDown;
+    std::set<std::wstring> buttonsDown;
+    bool released = false;
 };
 
 } // namespace live
