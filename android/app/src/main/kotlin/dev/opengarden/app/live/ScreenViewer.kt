@@ -52,6 +52,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
@@ -118,6 +119,10 @@ class ScreenViewer : ComponentActivity() {
 
     // Input and control go out on a thread of their own: the main thread may not touch the network.
     private val outgoing = LinkedBlockingQueue<Pair<Int, String>>()
+    /** Whether this window works the computer, or only shows it (see onCreate). */
+    private var canControl = true
+    /** Why it only shows it, for the bar where the keys would be; null when it works it. */
+    private var watchOnly: String? = null
 
     // What the controls show.
     private var mode by mutableStateOf(PadMode.TRACKPAD)
@@ -140,6 +145,12 @@ class ScreenViewer : ComponentActivity() {
         watch.onEnd = { reason -> runOnUiThread { end(reason ?: "${watch.sourceName} stopped showing its screen.") } }
         watch.control = { json -> outgoing.offer(Tracks.CONTROL to json) }
         soundOn = watch.request.audio != null
+        // Only what was asked to be worked from here, and the source lets be: a Mac without
+        // Accessibility for OpenGarden can be watched, not worked.
+        val offer = runCatching { live.service?.offer(watch.source) }.getOrNull()
+        canControl = watch.request.control && offer?.control != false
+        watchOnly = if (canControl) null else offer?.needs?.get(watch.request.kind)
+            ?: "Watching only: ${watch.sourceName} doesn't take input from here"
 
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         window.attributes = window.attributes.apply { layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS }
@@ -185,6 +196,7 @@ class ScreenViewer : ComponentActivity() {
         stage.addView(frame, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
 
         pad = TouchPad(this, input) { pictureRect() }
+        pad.isEnabled = canControl
         stage.addView(pad, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
 
         val top = ComposeView(this).apply { setContent { if (!inPip) TopControls(watch) } }
@@ -419,7 +431,7 @@ class ScreenViewer : ComponentActivity() {
     override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         inPip = isInPictureInPictureMode
-        pad.isEnabled = !isInPictureInPictureMode
+        pad.isEnabled = canControl && !isInPictureInPictureMode
         if (isInPictureInPictureMode) {
             getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(keys.windowToken, 0)
             // A small window needs less: the source may send less, and catch up when it is big again.
@@ -442,11 +454,13 @@ class ScreenViewer : ComponentActivity() {
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            Row(Modifier.background(Color(0x1FFFFFFF), RoundedCornerShape(15.dp)).padding(2.dp)) {
-                Segment("Trackpad", mode == PadMode.TRACKPAD) { choose(PadMode.TRACKPAD) }
-                Segment("Touch", mode == PadMode.TOUCH) { choose(PadMode.TOUCH) }
+            if (canControl) {
+                Row(Modifier.background(Color(0x1FFFFFFF), RoundedCornerShape(15.dp)).padding(2.dp)) {
+                    Segment("Trackpad", mode == PadMode.TRACKPAD) { choose(PadMode.TRACKPAD) }
+                    Segment("Touch", mode == PadMode.TOUCH) { choose(PadMode.TOUCH) }
+                }
+                Plain("Keyboard", "Keyboard") { keyboard() }
             }
-            Plain("Keyboard", "Keyboard") { keyboard() }
             if (watch.request.audio != null) {
                 Plain(if (soundOn) "Sound" else "Sound off", if (soundOn) "Sound on the phone: on" else "Sound on the phone: off") { toggleSound() }
             }
@@ -479,6 +493,22 @@ class ScreenViewer : ComponentActivity() {
 
     @Composable
     private fun KeysRow(pc: Boolean) {
+        watchOnly?.let { why ->
+            // Nothing to type or press: why, where the keys would be.
+            Row(
+                Modifier.height(64.dp).fillMaxWidth().background(Color(0xFF1C1C20)).padding(horizontal = 16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    why,
+                    Modifier.weight(1f),
+                    style = TextStyle(fontFamily = inter, fontSize = 13.sp, color = Color(0xFFB4B4BE), textAlign = TextAlign.Center),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            return
+        }
         @Suppress("UNUSED_VARIABLE") val changed = held // read, so latched keys redraw
         Row(
             Modifier.height(64.dp).background(Color(0xFF1C1C20)).padding(horizontal = 12.dp),
