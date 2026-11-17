@@ -410,6 +410,8 @@ final class MirrorView: NSView, NSTextInputClient, NSMenuItemValidation {
     var format: PictureFormat? { didSet { needsLayout = true } }
     private var video: CALayer?
     private var touching = false
+    /// A trackpad pinch over a phone: two fingers either side of where it began, and how far apart.
+    private var pinch: (x: Double, y: Double, half: Double, scale: Double)?
     private var keysDown = Set<UInt16>()
     private var marked = NSMutableAttributedString()
 
@@ -541,6 +543,40 @@ final class MirrorView: NSView, NSTextInputClient, NSMenuItemValidation {
     }
 
     override func rightMouseDragged(with event: NSEvent) { mouseDragged(with: event) }
+
+    /// The trackpad's pinch, on a phone: two fingers either side of the pointer, moving apart or
+    /// together as the fingers here do (a map, a photo zoom as under the person's own fingers).
+    override func magnify(with event: NSEvent) {
+        guard !computer, control else { return }
+        switch event.phase {
+        case .began:
+            guard inside(event), !touching else { return }
+            let at = position(event)
+            pinch = (at.x, at.y, Self.pinchHalf, 1)
+            fingers("down", pinch!)
+        case .changed:
+            guard var now = pinch else { return }
+            now.scale = max(0.15, min(6, now.scale * (1 + Double(event.magnification))))
+            pinch = now
+            fingers("move", now)
+        case .ended, .cancelled:
+            guard let last = pinch else { return }
+            fingers("up", last)
+            pinch = nil
+        default:
+            break
+        }
+    }
+
+    /// Both fingers of a pinch: side by side across the picture, kept inside it.
+    private func fingers(_ action: String, _ p: (x: Double, y: Double, half: Double, scale: Double)) {
+        let half = p.half * p.scale
+        for (id, x) in [(0, p.x - half), (1, p.x + half)] {
+            send("touch", ["a": action, "id": id, "x": max(0, min(1, x)), "y": p.y])
+        }
+    }
+
+    private static let pinchHalf = 0.08
 
     /// The middle button is Home; the side buttons Recents and the notifications, as scrcpy has them.
     override func otherMouseDown(with event: NSEvent) {

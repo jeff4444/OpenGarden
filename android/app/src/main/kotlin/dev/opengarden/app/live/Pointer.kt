@@ -134,11 +134,19 @@ class InputSender(private val send: (JSONObject) -> Unit, private val modifiers:
  * three-finger tap a middle one, two fingers dragged scroll, and tap-and-hold then drag drags.
  * Touch: a tap clicks where it lands, holding is a right click, one finger dragged drags, two
  * fingers scroll.
+ *
+ * Either way, as on the computer's own trackpad: two fingers pinched zoom, and three fingers
+ * swiped do the computer's own gestures (a Mac: up Mission Control, down App Exposé, sideways the
+ * next desktop; a PC: up Task View, down the desktop, sideways the next app), sent as the keys
+ * that do the same there.
  */
 @SuppressLint("ViewConstructor")
 class TouchPad(context: Context, private val input: InputSender, private val picture: () -> RectF?) : View(context) {
 
     var mode = PadMode.TRACKPAD
+
+    /** The computer is a PC, not a Mac: its own keys for the gestures. */
+    var pc = false
 
     private val density = resources.displayMetrics.density
     private val slop = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
@@ -159,6 +167,14 @@ class TouchPad(context: Context, private val input: InputSender, private val pic
     private var centroidX = 0f
     private var centroidY = 0f
     private var scrollTotal = 0f
+    /** Two fingers: how far apart when the gesture began, and at the last zoom step. */
+    private var spreadStart = 0f
+    private var spreadStep = 0f
+    private var pinching = false
+    /** Three fingers: where their middle was when the third came down, and whether it swiped. */
+    private var threeX = 0f
+    private var threeY = 0f
+    private var swiped = false
 
     private val hold = Runnable {
         if (fingers != 1 || moved) return@Runnable
@@ -199,12 +215,19 @@ class TouchPad(context: Context, private val input: InputSender, private val pic
                 fingers = 1
                 moved = false; dragging = false; pressed = false; scrolling = false; held = false
                 scrollTotal = 0f
+                pinching = false; swiped = false
                 postDelayed(hold, if (mode == PadMode.TRACKPAD) HOLD_MS else RIGHT_CLICK_MS)
             }
             MotionEvent.ACTION_POINTER_DOWN -> {
                 fingers = maxOf(fingers, event.pointerCount)
                 removeCallbacks(hold)
                 centroid(event, -1)
+                if (event.pointerCount == 2) {
+                    spreadStart = spread(event); spreadStep = spreadStart
+                }
+                if (event.pointerCount == 3) {
+                    threeX = centroidX; threeY = centroidY
+                }
             }
             MotionEvent.ACTION_MOVE -> move(event)
             MotionEvent.ACTION_POINTER_UP -> centroid(event, event.actionIndex)
@@ -223,13 +246,39 @@ class TouchPad(context: Context, private val input: InputSender, private val pic
     }
 
     private fun move(event: MotionEvent) {
+        if (fingers >= 3) {
+            // Three fingers: one swipe, once they have gone far enough one way; then nothing until
+            // all are up.
+            if (swiped || event.pointerCount < 3) return
+            val (cx, cy) = centre(event, -1)
+            val dx = cx - threeX
+            val dy = cy - threeY
+            if (hypot(dx, dy) < SWIPE_DP * density) return
+            swiped = true
+            swipe(if (abs(dx) > abs(dy)) { if (dx < 0) Swipe.LEFT else Swipe.RIGHT } else { if (dy < 0) Swipe.UP else Swipe.DOWN })
+            return
+        }
+        var opening = 0f
+        if (event.pointerCount == 2 && !scrolling) {
+            // Two fingers: a pinch once they have moved apart or together more than together.
+            val spread = spread(event)
+            opening = abs(spread - spreadStart)
+            if (!pinching && opening > PINCH_DP * density && opening > scrollTotal) pinching = true
+            if (pinching) {
+                // A step of zoom each time they have gone a fifth further apart or closer.
+                if (spread > spreadStep * PINCH_STEP) { zoom(true); spreadStep = spread }
+                else if (spread < spreadStep / PINCH_STEP) { zoom(false); spreadStep = spread }
+                return
+            }
+        }
         if (event.pointerCount >= 2) {
             val (cx, cy) = centre(event, -1)
             val dx = cx - centroidX
             val dy = cy - centroidY
             centroidX = cx; centroidY = cy
             scrollTotal += abs(dx) + abs(dy)
-            if (!scrolling && scrollTotal < slop) return
+            // A scroll once they have moved together more than apart (else it may be a pinch yet).
+            if (!scrolling && (scrollTotal < slop || scrollTotal < opening)) return
             scrolling = true
             // Content follows the fingers, as on a trackpad: fingers up scrolls down (dy > 0, as a
             // web page's wheel event says it).
@@ -274,7 +323,7 @@ class TouchPad(context: Context, private val input: InputSender, private val pic
         when {
             dragging -> input.button(false, "left")
             pressed -> at(event.x, event.y)?.let { (x, y) -> input.button(false, "left", x, y) }
-            held || moved || scrolling -> {}
+            held || moved || scrolling || pinching || swiped -> {}
             quick && mode == PadMode.TRACKPAD -> input.click(when (fingers) { 1 -> "left"; 2 -> "right"; else -> "middle" })
             quick && mode == PadMode.TOUCH -> when (fingers) {
                 1 -> at(startX, startY)?.let { (x, y) ->
@@ -286,6 +335,34 @@ class TouchPad(context: Context, private val input: InputSender, private val pic
         }
         dragging = false; pressed = false
     }
+
+    private enum class Swipe { UP, DOWN, LEFT, RIGHT }
+
+    /** A three-finger swipe, as the computer's own trackpad has it. */
+    private fun swipe(way: Swipe) {
+        performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+        if (pc) when (way) {
+            Swipe.UP -> input.press("Tab", listOf("meta")) // Task View
+            Swipe.DOWN -> input.press("KeyD", listOf("meta")) // the desktop
+            Swipe.LEFT -> input.press("Tab", listOf("alt", "shift")) // the app before
+            Swipe.RIGHT -> input.press("Tab", listOf("alt")) // the app after
+        } else when (way) {
+            Swipe.UP -> input.press("ArrowUp", listOf("ctrl")) // Mission Control
+            Swipe.DOWN -> input.press("ArrowDown", listOf("ctrl")) // App Exposé
+            // The desktop beside, as the fingers push it: left brings the one on the right.
+            Swipe.LEFT -> input.press("ArrowRight", listOf("ctrl"))
+            Swipe.RIGHT -> input.press("ArrowLeft", listOf("ctrl"))
+        }
+    }
+
+    /** One step of zoom, as the computer's apps take it from the keyboard. */
+    private fun zoom(closer: Boolean) {
+        input.press(if (closer) "Equal" else "Minus", listOf(if (pc) "ctrl" else "meta"))
+    }
+
+    /** How far apart two fingers are. */
+    private fun spread(event: MotionEvent): Float =
+        if (event.pointerCount < 2) 0f else hypot(event.getX(0) - event.getX(1), event.getY(0) - event.getY(1))
 
     private fun centroid(event: MotionEvent, leaving: Int) {
         val (x, y) = centre(event, leaving)
@@ -313,6 +390,10 @@ class TouchPad(context: Context, private val input: InputSender, private val pic
     }
 
     companion object {
+        /** How far three fingers go before it is a swipe; how far two move apart before a pinch; a zoom step. */
+        private const val SWIPE_DP = 48f
+        private const val PINCH_DP = 16f
+        private const val PINCH_STEP = 1.2f
         private const val TAP_MS = 250L
         private const val HOLD_MS = 450L
         private const val RIGHT_CLICK_MS = 650L

@@ -212,6 +212,7 @@ class ScreenViewer : ComponentActivity() {
 
         pad = TouchPad(this, input) { pictureRect() }
         pad.isEnabled = canControl
+        pad.pc = watch.sourceKind == DeviceKind.PC
         stage.addView(pad, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
 
         val top = ComposeView(this).apply { setContent { if (!inPip) TopControls(watch) } }
@@ -573,7 +574,8 @@ class ScreenViewer : ComponentActivity() {
                 Key(text, MOD_NAMES.getValue(mod) + if (modifiers.has(mod)) ", held for the next key" else "", latched = modifiers.has(mod)) { modifiers.toggle(mod) }
             }
             Text(
-                if (mode == PadMode.TRACKPAD) "One finger moves · tap clicks · two fingers scroll" else "Tap clicks · hold for a right click · two fingers scroll",
+                if (mode == PadMode.TRACKPAD) "One finger moves · tap clicks · two fingers scroll or pinch · three swipe"
+                else "Tap clicks · hold for a right click · two fingers scroll or pinch · three swipe",
                 Modifier.weight(1f),
                 style = TextStyle(fontFamily = inter, fontSize = 12.sp, color = Color(0xFF9A9AA6), textAlign = TextAlign.Center),
                 maxLines = 1,
