@@ -346,6 +346,87 @@ int testPinch() {
 }
 
 /**
+ * `--test-camera-devices`: two webcam sessions one after the other, as a phone's camera feeds
+ * OpenGarden Camera: this PC's screen encoded (as the phone would), and in each session decoded on
+ * a graphics device of the session's own and put into the camera's meeting place as a session puts
+ * them. The second must decode about as many as the first. (A staging texture kept from the first
+ * session's device left the second's decoder with one picture; that showed with a phone's H.265
+ * and Windows' HEVC decoder, checked live, not with the H.264 this PC can make here.)
+ */
+int testCameraDevices() {
+    winrt::init_apartment(winrt::apartment_type::multi_threaded);
+    wchar_t name[48];
+    swprintf_s(name, L"OpenGardenCameraDevices%lu", GetCurrentProcessId());
+    SetEnvironmentVariableW(L"OPENGARDEN_CAMERA_TEST", name);
+    // The place, as the camera makes it.
+    PSECURITY_DESCRIPTOR descriptor = nullptr;
+    ConvertStringSecurityDescriptorToSecurityDescriptorW(camera::sddlFor(camera::processSid()).c_str(), SDDL_REVISION_1, &descriptor, nullptr);
+    SECURITY_ATTRIBUTES security{sizeof(security), descriptor, FALSE};
+    HANDLE section = CreateFileMappingW(INVALID_HANDLE_VALUE, &security, PAGE_READWRITE, 0, static_cast<DWORD>(sizeof(camera::Shared)), camera::testName().c_str());
+    LocalFree(descriptor);
+    auto* shared = section ? static_cast<camera::Shared*>(MapViewOfFile(section, FILE_MAP_ALL_ACCESS, 0, 0, sizeof(camera::Shared))) : nullptr;
+    if (!shared) {
+        print("no meeting place");
+        return 2;
+    }
+    std::memset(shared, 0, offsetof(camera::Shared, slots));
+    shared->magic = camera::MAGIC;
+    shared->version = camera::VERSION;
+    InterlockedExchange64(&shared->alive, static_cast<LONG64>(GetTickCount64()));
+    bool good = true;
+    try {
+        // The "phone": this PC's screen, 1280 wide, encoded on a device of its own.
+        auto phone = live::Gpu::make();
+        auto item = live::displayItem(MonitorFromPoint({0, 0}, MONITOR_DEFAULTTOPRIMARY));
+        auto size = item.Size();
+        int width = 1280, height = static_cast<int>(1280.0 * size.Height / std::max(1, size.Width)) & ~1;
+        live::Converter converter(phone, width, height);
+        std::vector<int> decoded;
+        for (int round = 1; round <= 2; round++) {
+            auto gpu = live::Gpu::make();
+            live::VideoDecoder decoder(gpu, live::VideoCodec::H264);
+            std::mutex counting;
+            int pictures = 0;
+            live::VideoEncoder encoder(phone, width, height, 30, 4'000'000, [&](live::VideoEncoder::Unit&& unit) {
+                std::lock_guard<std::mutex> held(counting);
+                live::Bytes whole = unit.config;
+                whole.insert(whole.end(), unit.data.begin(), unit.data.end());
+                decoder.decode(whole, unit.pts, [&](live::VideoDecoder::Picture const& picture) {
+                    pictures++;
+                    live::cameraMeeting().put(*gpu, picture.texture, picture.subresource, picture.width, picture.height);
+                });
+            });
+            live::Capture capture(phone, item, [&](live::Picture const& picture) {
+                encoder.encode(converter.convert(picture.texture, picture.width, picture.height), picture.pts);
+            }, nullptr);
+            capture.start();
+            Sleep(2500);
+            capture.stop();
+            encoder.close();
+            std::lock_guard<std::mutex> held(counting);
+            decoded.push_back(pictures);
+            HRESULT removed = gpu->device->GetDeviceRemovedReason();
+            print("session " + std::to_string(round) + " (a device of its own): " + std::to_string(pictures) + " pictures decoded and put, its device " +
+                  (removed == S_OK ? "sound" : "BROKEN"));
+            good = good && removed == S_OK;
+        }
+        // The screen may be still (a picture a second, or fewer): the second must keep up with the first.
+        good = good && decoded[0] > 1 && decoded[1] * 2 >= decoded[0];
+        print("the camera's place holds " + std::to_string(InterlockedCompareExchange64(&shared->written, 0, 0)) + " pictures in all");
+    } catch (std::exception const& e) {
+        print(std::string("failed: ") + e.what());
+        good = false;
+    } catch (winrt::hresult_error const& e) {
+        print("failed: " + bridge::utf8(std::wstring(e.message())));
+        good = false;
+    }
+    live::cameraMeeting().close();
+    UnmapViewOfFile(shared);
+    CloseHandle(section);
+    return good ? 0 : 1;
+}
+
+/**
  * `--test-camera-others`: whether another person signed in at this PC could open this person's
  * camera's meeting place (security #8). Another account is stood in for by this person's own token
  * with their SID made deny-only (CreateRestrictedToken): it keeps everything else a signed-in
@@ -1029,6 +1110,7 @@ int wmain(int argc, wchar_t** argv) {
                                   i + 5 < argc && std::wstring(argv[i + 5]) == L"turn");
         if (arg == L"--test-sizes") return testSizes();
         if (arg == L"--test-camera-others") return testCameraOthers();
+        if (arg == L"--test-camera-devices") return testCameraDevices();
         if (arg == L"--test-release") return testRelease();
         if (arg == L"--test-confine") return testConfine();
         if (arg == L"--test-pinch") return testPinch();
