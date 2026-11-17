@@ -194,8 +194,15 @@ void CameraMeeting::put(Gpu& gpu, ID3D11Texture2D* texture, UINT subresource, in
     std::lock_guard<std::mutex> held(lock);
     if (!open() || !camera::fits(width, height)) return;
     D3D11_TEXTURE2D_DESC desc{};
-    if (staging) staging->GetDesc(&desc);
-    if (!staging || desc.Width != static_cast<UINT>(width) || desc.Height != static_cast<UINT>(height)) {
+    winrt::com_ptr<ID3D11Device> owner;
+    if (staging) {
+        staging->GetDesc(&desc);
+        staging->GetDevice(owner.put());
+    }
+    // Made again for each session's own device: one made on another (an earlier session's) and
+    // copied into on this one's context broke this device, and its decoder gave no more pictures
+    // after the first.
+    if (!staging || owner.get() != gpu.device.get() || desc.Width != static_cast<UINT>(width) || desc.Height != static_cast<UINT>(height)) {
         desc = {};
         desc.Width = static_cast<UINT>(width);
         desc.Height = static_cast<UINT>(height);
