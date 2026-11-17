@@ -44,6 +44,8 @@ import java.security.MessageDigest
  *
  *     adb shell am broadcast -n dev.opengarden.dev/dev.opengarden.app.pages.PagesProbe --es what overview
  *     … --es what list --es a /storage/emulated/0/Download --es b modified
+ *     … --es what remotelist --es a <device> [--es b <path there> | --es b photos]   another device's pages
+ *     … --es what remoteopen --es a <device> --es b <path there>   fetch by path alone (size and SHA-256 only)
  *
  * (two dashes before "es"). On a real phone it logs only counts and shapes, never what is in
  * them: the phone holds someone's own messages, contacts and photos. On the emulator, which holds
@@ -305,6 +307,40 @@ class PagesProbe : BroadcastReceiver() {
                 if (written) {
                     val target = File(folder, a ?: "raw-probe.txt")
                     say("rawdownload: renamed=${partial.renameTo(target)} exists=${target.exists()} size=${target.length()}")
+                }
+            }
+            "remotelist", "remoteopen" -> {
+                // Another device's pages, as this phone's pages would ask them: --es a <the device's
+                // name or the start of its id> --es b <a path there>. remotelist lists the folder;
+                // remoteopen fetches the file by that path alone, as a device that made the path up
+                // would, and logs only its size and SHA-256.
+                val app = context.applicationContext as LibrePodsApplication
+                val device = app.garden.state.value.devices.firstOrNull { a != null && (it.name.equals(a, ignoreCase = true) || it.id.startsWith(a)) }
+                    ?: return say("$what: no device called '$a'")
+                val remote = app.garden.services.pages
+                if (b == "photos") {
+                    // --es b photos: the device's newest photos, and a preview of the first, as its Photos tab shows them.
+                    val page = remote.photos(device.id).get(30, java.util.concurrent.TimeUnit.SECONDS)
+                    say("$what: ${page.items.size} photos${if (page.next != null) " (more)" else ""}")
+                    val first = page.items.firstOrNull { !it.video } ?: return say("$what: no photo to open")
+                    image("remote-photo", remote.preview(device.id, first, 1600).get(60, java.util.concurrent.TimeUnit.SECONDS))
+                    return
+                }
+                val path = b ?: run {
+                    // No path: the device's top folders, with the paths to give back.
+                    for (root in remote.roots(device.id).get(30, java.util.concurrent.TimeUnit.SECONDS)) say("$what: root $root")
+                    return
+                }
+                if (what == "remotelist") {
+                    val page = remote.list(device.id, path).get(30, java.util.concurrent.TimeUnit.SECONDS)
+                    say("$what: ${page.items.size} entries${if (page.next != null) " (more)" else ""}")
+                    for (entry in page.items) say("$what: ${if (entry.folder) "folder" else "file"} ${entry.name} ${entry.size}")
+                } else {
+                    val name = path.substringAfterLast('\\').substringAfterLast('/')
+                    val file = remote.open(device.id, dev.opengarden.core.pages.FileEntry(path = path, name = name)).get(60, java.util.concurrent.TimeUnit.SECONDS)
+                    val digest = MessageDigest.getInstance("SHA-256").digest(file.readBytes())
+                    say("$what: ${file.length()} bytes, sha256 ${digest.joinToString("") { "%02x".format(it) }}")
+                    file.delete()
                 }
             }
             "restricted" -> say("restricted: installed from a file=${pages.installedFromFile()} source=${context.packageManager.getInstallSourceInfo(context.packageName).packageSource}")
