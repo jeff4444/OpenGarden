@@ -78,6 +78,12 @@ final class Injector {
 
     private var cursor: CGPoint { CGEvent(source: nil)?.location ?? .zero }
 
+    /// [p] kept inside what is being sent: a trackpad's moves, or a press with no place of its own,
+    /// never reach past a picked window (or the display) to whatever else is on this Mac's screen.
+    private func inside(_ p: CGPoint) -> CGPoint {
+        CGPoint(x: min(max(p.x, area.minX), area.maxX - 1), y: min(max(p.y, area.minY), area.maxY - 1))
+    }
+
     /// A finger is the left button: down, moved (dragging), up.
     private func touch(_ message: Message) {
         guard let at = point(message) else { return }
@@ -90,8 +96,10 @@ final class Injector {
     }
 
     private func mouse(_ message: Message) {
-        var at = point(message) ?? cursor
-        if let dx = message.double("dx"), let dy = message.double("dy") { at = CGPoint(x: cursor.x + dx, y: cursor.y + dy) }
+        // A place of its own (a touch, a click where a finger landed) is already inside; a
+        // trackpad's move, and a press with no place, start from the cursor, which may be anywhere.
+        var at = point(message) ?? inside(cursor)
+        if let dx = message.double("dx"), let dy = message.double("dy") { at = inside(CGPoint(x: cursor.x + dx, y: cursor.y + dy)) }
         let which: CGMouseButton = message.string("b") == "right" ? .right : message.string("b") == "middle" ? .center : .left
         switch message.string("a") {
         case "down": button(which, down: true, at: at)

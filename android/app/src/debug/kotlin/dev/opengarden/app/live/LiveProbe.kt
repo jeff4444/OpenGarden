@@ -58,6 +58,8 @@ import kotlin.math.sin
  *         encrypted, instead of the stand-in connection
  *     ... --es what codecs     the decoders and encoders, and which have a low-latency mode
  *     ... --es what offer      what this phone offers now
+ *     ... --es what control --es json '{"t":"switch","display":"DISPLAY1"}'
+ *         sends that control message on the session this phone is watching, as the viewer would
  *
  * (two dashes before es, ei and ez). The viewer's input comes back here and is counted by kind.
  */
@@ -123,6 +125,16 @@ class LiveProbe : Activity() {
                     garden.live.start(device.id, request, Output.WINDOW).whenComplete { id, error ->
                         say(if (error == null) "watching ${device.name} (session ${id.take(6)}) in ${SystemClock.elapsedRealtime() - started} ms" else "refused: ${(error.cause ?: error).message}")
                     }
+                }
+            }
+            "control" -> {
+                val garden = (application as me.kavishdevar.librepods.LibrePodsApplication).garden
+                val message = kotlinx.serialization.json.Json.parseToJsonElement(intent.getStringExtra("json") ?: "{}") as kotlinx.serialization.json.JsonObject
+                val watching = garden.live.sessions.filter { !it.sending }
+                if (watching.isEmpty()) say("control: not watching anything")
+                for (session in watching) {
+                    garden.live.control(session.id, message)
+                    say("control: sent ${message} on ${session.id.take(6)}")
                 }
             }
             "invite", "sessions", "stop" -> {
