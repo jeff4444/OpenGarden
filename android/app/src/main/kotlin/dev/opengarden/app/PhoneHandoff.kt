@@ -193,7 +193,7 @@ class PhoneHandoff(private val context: Context, private val garden: GardenHost,
     // Since when the phone has been out of the person's hands.
     private var lastInUse = System.currentTimeMillis()
 
-    // The garden key this phone's beacons were last made with.
+    // The garden key, and the five minutes, this phone's beacons were last made for.
     private var sayingWith = ""
 
     init {
@@ -251,8 +251,9 @@ class PhoneHandoff(private val context: Context, private val garden: GardenHost,
             pair.engine.tick(seen, now)
         }
 
-        // A new garden key makes new beacons: say this phone's again. (What it listens for is worked out below each time.)
-        val keyId = garden.member.state.keyId
+        // A new garden key, or the next five minutes, makes new beacons: say this phone's again.
+        // (What it listens for is worked out below each time.)
+        val keyId = garden.member.state.keyId + "/" + Beacon.window()
         if (keyId != sayingWith) {
             sayingWith = keyId
             for (pair in current) pair.engine.sayAgain()

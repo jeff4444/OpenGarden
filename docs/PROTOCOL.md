@@ -713,8 +713,16 @@ it is in place.
 A Bluetooth LE broadcast of one 128-bit service UUID:
 
 ```
-UUID = first 16 bytes of HMAC-SHA256(beacon key, device id + "/" + earbuds id + "/" + state)
+UUID = first 16 bytes of HMAC-SHA256(beacon key, "v2/" + window + "/" + device id + "/" + earbuds id + "/" + state)
 ```
+
+`window` is the five minutes it is said in: Unix time in milliseconds divided by 300 000, rounded
+down, in decimal. A device says its beacon again as each five minutes begin, and a listener takes
+those of the five minutes before its own and after it too (clocks differ a little). So the same
+device saying the same thing has a new UUID every five minutes: nobody outside the garden can
+follow it by its beacon, and one recorded and played back later than that means nothing
+(1.0.0-beta.3; before, without the window, a beacon never changed, and those two versions don't
+hear each other's).
 
 States: `BUSY`, `IDLE`, `AWAY`, said by the device that has the earbuds, and `TAKING`, said by a
 device about to take them from one that is playing.
