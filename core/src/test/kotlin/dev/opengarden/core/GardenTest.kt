@@ -25,7 +25,7 @@ class GardenTest {
         val b = Registry("bb")
         a.put(phone("aa", "Pixel 10 Pro"))
         b.put(DeviceRecord(id = "bb", kind = DeviceKind.MAC, name = "MacBook Pro"))
-        b.put(DeviceRecord(id = "54:2A:43:22:E8:78", kind = DeviceKind.EARBUDS, name = "AirPods Pro", details = mapOf("irk" to "00")))
+        b.put(DeviceRecord(id = "AA:BB:CC:00:00:01", kind = DeviceKind.EARBUDS, name = "AirPods Pro", details = mapOf("irk" to "00")))
         assertNotEquals(a.digest(), b.digest())
         a.merge(b.snapshot())
         b.merge(a.snapshot())
