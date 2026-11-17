@@ -8,10 +8,13 @@
 #                           tool signed in, nothing uncommitted, and the commit already pushed.
 #   ./release.sh upload     make that release from what build/release/ already holds, without
 #                           building again: for when those very files have just been tried out.
+#   ... --replace           (after publish or upload) replace a version published before.
 #
-# Publishing a version that was published before replaces that release's phone and Mac files and
-# its notes, and moves its tag to the commit that is checked out. Files this script doesn't build
-# stay: the Windows installer, with its line in SHA256SUMS.txt.
+# A version that was published before is never changed unless asked, with `--replace` after
+# publish or upload: then that release's phone and Mac files and its notes are replaced, and its
+# tag moves to the commit that is checked out (anyone who downloaded the first files has files
+# the tag no longer describes). Files this script doesn't build stay: the Windows installer, with
+# its line in SHA256SUMS.txt.
 #
 # The phone app is the release build, signed with the release key: in local.properties
 # (RELEASE_STORE_FILE, RELEASE_STORE_PASSWORD, RELEASE_KEY_ALIAS and RELEASE_KEY_PASSWORD; never
@@ -87,6 +90,7 @@ notes="docs/releases/$version.md"
 [ -f "$notes" ] || { echo "Write $notes first: what is in this release and how to install it." >&2; exit 1; }
 
 if gh release view "v$version" >/dev/null 2>&1; then
+    [ "$2" = "--replace" ] || { echo "v$version is published already. To replace its files and move its tag, run again with --replace; or raise the version." >&2; exit 1; }
     # Published before under this version: the same release gets these files in place of its
     # own earlier ones, and these notes, and its tag moves to this commit, so that the source
     # behind the tag is the source of the files. Files this script doesn't build (the Windows

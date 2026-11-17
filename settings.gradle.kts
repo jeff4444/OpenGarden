@@ -17,7 +17,12 @@ dependencyResolutionManagement {
     repositories {
         google()
         mavenCentral()
-        maven("https://jitpack.io")
+        // Only the phone's on-device adb libraries come from JitPack, which builds whatever a
+        // GitHub repository holds: nothing else is ever looked for there (security #26).
+        exclusiveContent {
+            forRepository { maven("https://jitpack.io") }
+            filter { includeGroupByRegex("com\\.github\\.MuntashirAkon(\\..*)?") }
+        }
     }
 }
 
