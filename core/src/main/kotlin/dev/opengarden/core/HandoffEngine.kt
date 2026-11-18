@@ -115,6 +115,8 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
     private var settlingUntil = 0L
     // When a take last ended without the earbuds coming.
     private var failedAt = Long.MIN_VALUE / 2
+    /** When bringing the earbuds over ahead of time (nothing playing) last failed: only that waits after it. */
+    private var followFailedAt = Long.MIN_VALUE / 2
 
     /** A short account of what the engine last decided, for a screen or a log. */
     @Volatile var last: String = ""
@@ -164,7 +166,10 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
             hands.quiet(false)
         }
         last = if (success) "Connected" else "Couldn't connect"
-        if (!success) failedAt = ticked
+        // A take for a sound that failed holds off the next one (it would only pause the song again);
+        // one that tried to bring them over ahead of time only holds off more of those. Seen on a PC:
+        // a failed follow made the person's own press of play a moment later wait a whole minute.
+        if (!success) if (takeForSound) failedAt = ticked else followFailedAt = ticked
         if (success && takeForSound) settlingUntil = ticked + SETTLE_FOR
         hands.note("take ended: $last${detail?.let { " ($it)" } ?: ""}")
     }
@@ -276,6 +281,7 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
             // They didn't come a moment ago. Trying again at once would only pause the song again
             // (a take holds what is playing until they arrive); the person can still ask for them.
             now - failedAt < RETRY_AFTER -> Handoff.Decision.Leave(Handoff.Why.DID_NOT_COME)
+            now - followFailedAt < RETRY_AFTER && !seen.playing && !seen.callHere -> Handoff.Decision.Leave(Handoff.Why.DID_NOT_COME)
             // Another device is in the middle of taking them: let it finish (two takes at once
             // pull them back and forth). A call here still goes ahead.
             someoneTaking && !seen.callHere -> Handoff.Decision.Leave(Handoff.Why.ANOTHER_TAKING)

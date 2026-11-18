@@ -297,6 +297,24 @@ class HandoffEngineTest {
     }
 
     @Test
+    fun `a failed bring-over ahead of time doesn't make the person's own play wait`() = with(Device(DeviceKind.PC)) {
+        // A PC, 17 Nov: it tried to bring the AirPods over while Jeff used it (nothing playing),
+        // that failed, and his press of play a moment later was told "didn't come" for a minute.
+        engine.heard("phone", DeviceKind.PHONE, Beacon.State.AWAY, now)
+        pass(1_000, during = { engine.heard("phone", DeviceKind.PHONE, Beacon.State.AWAY, now); touch() })
+        val follows = did.count { it == "take" }
+        assertTrue(follows >= 1, "it brought them over ahead of time")
+        engine.takeEnded(false, "no sound output")
+        // No second follow straight away...
+        pass(25_000, during = { engine.heard("phone", DeviceKind.PHONE, Beacon.State.AWAY, now); touch() })
+        assertEquals(follows, did.count { it == "take" })
+        // ...but pressing play takes them at once.
+        touch(); play()
+        pass(300, during = { engine.heard("phone", DeviceKind.PHONE, Beacon.State.AWAY, now) })
+        assertEquals(follows + 1, did.count { it == "take" })
+    }
+
+    @Test
     fun `a Mac that only has a link to them can't make them look free while another device plays them`() = with(Device(DeviceKind.PHONE)) {
         // AirPods stay linked to every Mac on the account: the one playing says busy, the other away.
         host = PLAYING
