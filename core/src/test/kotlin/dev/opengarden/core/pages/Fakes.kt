@@ -249,7 +249,7 @@ fun <T> CompletableFuture<T>.failure(seconds: Long = 10): ServiceError {
 
 /** A TCP relay between a member and the port it listens on, so a test can cut the link. */
 class Proxy(private val target: Int, private val bytesPerSecond: Long = 0) : Closeable {
-    private val server = ServerSocket(0)
+    private val server = dev.opengarden.core.Listening.on()
     private val sockets = CopyOnWriteArrayList<Socket>()
     val port: Int get() = server.localPort
 

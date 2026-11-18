@@ -101,7 +101,7 @@ class Node(
 
     /** Starts listening. Asks for [preferredPort] and takes any free one if it is taken. */
     fun start(preferredPort: Int = 0) {
-        val socket = runCatching { ServerSocket(preferredPort) }.getOrElse { ServerSocket(0) }
+        val socket = runCatching { Listening.on(preferredPort) }.getOrElse { Listening.on(0) }
         server = socket
         daemon("garden-accept") {
             while (!closed) {

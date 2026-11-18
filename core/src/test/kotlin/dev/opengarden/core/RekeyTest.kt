@@ -550,7 +550,7 @@ class RekeyTest {
     private inner class OlderApp(val key: GardenKey, val id: String = Registry.newDeviceId()) {
         val registry = Registry(id).also { it.put(DeviceRecord(id, DeviceKind.PHONE, "Old phone")) }
         private val sync = DeviceListSync(registry)
-        private val server = ServerSocket(0).also { closeables += it }
+        private val server = Listening.on().also { closeables += it }
         val port get() = server.localPort
         val heard = CopyOnWriteArrayList<Int>()
 

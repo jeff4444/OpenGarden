@@ -177,7 +177,7 @@ class LiveChannel private constructor(
         private val id = sessionId(session)
         // Its own copy, forgotten once the watcher is in, or when it gives up.
         private val key = key.copyOf()
-        private val server = ServerSocket(0)
+        private val server = dev.opengarden.core.Listening.on()
         private val bound = server.localPort
         @Volatile private var over = false
 

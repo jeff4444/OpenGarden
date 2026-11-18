@@ -136,7 +136,7 @@ object Join {
     ) : Closeable {
         private val key = Crypto.randomBytes(GardenKey.SIZE)
         private val invite = AdmissionProof.inviteId(key)
-        private val server = ServerSocket(0)
+        private val server = Listening.on()
         @Volatile private var until = System.currentTimeMillis() + KEPT_MS
 
         /** What to show, as a QR code. */
@@ -318,7 +318,7 @@ object Join {
 
     /** On the new device: makes the code to show. [device] is how it will describe itself, [identity] the key it will hold. */
     fun wait(device: DeviceRecord, hosts: List<String>, identity: Identity = Identity.create()): Waiting {
-        val server = ServerSocket(0)
+        val server = Listening.on()
         return Waiting(JoinRequest.create(device, hosts, server.localPort), server, identity)
     }
 

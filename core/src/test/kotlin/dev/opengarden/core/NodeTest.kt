@@ -235,4 +235,12 @@ class NodeTest {
         c.found(d.selfId, here, nobody)
         eventually("C can't reach D") { c.health(d.selfId).state == LinkHealth.State.UNREACHABLE }
     }
+
+    @Test
+    fun `under test every listener is on the loopback alone, so another program on this computer can't take its connections`() {
+        assertTrue(Listening.loopbackOnly)
+        Listening.on(Node.DEFAULT_PORT).use { assertTrue(it.inetAddress.isLoopbackAddress) }
+        val a = node(Garden.start(device("A")))
+        assertTrue(a.port != 0)
+    }
 }
