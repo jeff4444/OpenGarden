@@ -83,8 +83,14 @@ internal class Incident {
 
     /** [x] and [y] link, on the key they are both on: each lets the other in, as a member or one that joined since. */
     private fun link(x: Garden, y: Garden) {
-        check(x.keys.admit(y.selfId, y.identity.publicKey, x.key) != GardenKeys.Admission.REFUSED)
-        check(y.keys.admit(x.selfId, x.identity.publicKey, y.key) != GardenKeys.Admission.REFUSED)
+        fun takes(a: Garden, b: Garden) = when (a.keys.admit(b.selfId, b.identity.publicKey, a.key)) {
+            GardenKeys.Admission.MEMBER -> true
+            // Beta 3 took a device it didn't know, holding the newest key, as one that joined since.
+            GardenKeys.Admission.PENDING -> a.keys.joinedSince(b.selfId, b.identity.publicKey, a.key)
+            GardenKeys.Admission.REFUSED -> false
+        }
+        check(takes(x, y))
+        check(takes(y, x))
     }
 
     private fun copy(entry: KeyEntry) = KeyEntry(entry.generation, entry.key, entry.creator, entry.members, entry.signature, sealed = entry.sealed)

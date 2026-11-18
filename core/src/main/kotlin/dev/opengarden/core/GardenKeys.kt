@@ -209,12 +209,10 @@ class GardenKeys internal constructor(
         /** A member, proven. */
         MEMBER,
         /**
-         * A device that holds the newest key but isn't on its list or proven: it joined since,
-         * through a member on a version before proofs (taken only while there are such members,
-         * see [strict]). This device vouches for it ([vouch]).
+         * Unknown here: it may show its proof of admission ([learn]) before anything else is said.
+         * If that doesn't let this device know it, or it is an older app that shows nothing,
+         * [joinedSince] says whether to take it all the same.
          */
-        JOINED,
-        /** Unknown here: it may show its proof of admission ([learn]) before anything else is said. */
         PENDING,
     }
 
@@ -228,13 +226,23 @@ class GardenKeys internal constructor(
         if (registry.removed(peer) || proven == null) return Admission.REFUSED
         val expected = known()[peer]
         if (expected != null) return if (expected == proven) Admission.MEMBER else Admission.REFUSED
-        // Unknown to every key here and unproven: given the newest key since it was made, by a
-        // member on a version that makes no proofs (1.0.0-beta.3's rule), while there are any.
-        if (used == chosen().key && !strict()) {
-            joiners[peer] = proven
-            return Admission.JOINED
-        }
+        // Unknown to every key and proof here: it is heard out first. A device with a proof shows
+        // it, and is never taken on the weaker rule below (which would say a device on an older
+        // version let it in, though one on this version did).
         return Admission.PENDING
+    }
+
+    /**
+     * Whether to take [peer], unknown here and with no proof that lets this device know it, as one
+     * that joined since, by 1.0.0-beta.3's rule: it holds the newest key ([used]), which only a
+     * member could have given it, and some member makes no proofs ([strict] is false). If so it is
+     * taken, and this device vouches for it ([vouch]).
+     */
+    @Synchronized
+    internal fun joinedSince(peer: String, proven: String?, used: GardenKey): Boolean {
+        if (proven == null || registry.removed(peer) || peer in known() || used != chosen().key || strict()) return false
+        joiners[peer] = proven
+        return true
     }
 
     /**
@@ -424,6 +432,11 @@ class GardenKeys internal constructor(
         val joined: List<AdmissionProof>,
         /** Proofs that are forged: signed by no one their maker is, giving a device another identity, or of a code another device came in by. */
         val forged: List<AdmissionProof>,
+        /**
+         * Proofs taken of devices known before only as joined since ([AdmissionProof.KEY]): they
+         * say who really let the device in.
+         */
+        val better: List<AdmissionProof>,
         /** Whether anything was taken, to save and pass on. */
         val changed: Boolean,
     )
@@ -439,6 +452,7 @@ class GardenKeys internal constructor(
     @Synchronized
     internal fun learn(entries: List<KeyState>, proofs: List<AdmissionProof>): Learnt {
         val before = known().keys
+        val startedWith = admissions.size
         for (proof in proofs) {
             if (!proof.wellFormed() || proof.garden != gardenId) continue
             if (admissions.any { it.proof.key == proof.key } || waiting.any { it.key == proof.key }) continue
@@ -480,8 +494,15 @@ class GardenKeys internal constructor(
         while (waiting.size > MAX_WAITING) waiting.removeAt(0)
         while (shown.size > MAX_SHOWN) shown.remove(shown.values.minWith(compareBy<KeyState> { it.g }.thenBy { it.kid }).kid)
         val now = known()
-        val joined = admissions.map { it.proof }.filter { it.device in now && it.device !in before && it.device != selfId }.distinctBy { it.device }
-        return Learnt(joined, forged, changed)
+        // Of each device newly known, the proof that best says who let it in: one that names the
+        // member, rather than one that says only that it held the key.
+        val joined = admissions.map { it.proof }.filter { it.device in now && it.device !in before && it.device != selfId }
+            .groupBy { it.device }.map { (_, theirs) -> theirs.firstOrNull { it.how != AdmissionProof.KEY } ?: theirs.first() }
+        val taken = admissions.drop(startedWith).map { it.proof }
+        val better = taken.filter { it.how != AdmissionProof.KEY && it.device in before && it.device != selfId }
+            .filter { proof -> admissions.any { it.proof.device == proof.device && it.proof.how == AdmissionProof.KEY } }
+            .distinctBy { it.device }
+        return Learnt(joined, forged, better, changed)
     }
 
     /**
@@ -527,14 +548,14 @@ class GardenKeys internal constructor(
         since += device
     }
 
-    /** As [admit] takes a device that joined since: for tests that play a member on a version before proofs. */
+    /** As 1.0.0-beta.3 took a device that joined since: for tests that play a member on that version. */
     @Synchronized
     internal fun takeAsJoined(peer: String, proven: String) {
         joiners[peer] = proven
     }
 
     /**
-     * [peer], which proved [proven], was taken as one that joined since ([Admission.JOINED]): this
+     * [peer], which proved [proven], was taken as one that joined since ([joinedSince]): this
      * device says so, so that every member knows it once all make proofs.
      */
     @Synchronized

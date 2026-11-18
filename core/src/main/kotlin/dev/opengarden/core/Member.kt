@@ -309,6 +309,18 @@ class Member(private val platform: Platform, private val changed: (State) -> Uni
             notice { it.followed(consent.by, byName, others) }
         }
 
+        override fun better(proofs: List<AdmissionProof>) {
+            turn.execute {
+                val garden = garden ?: return@execute
+                // A notice still waiting, made from the weak proof: it says who really let it in.
+                for (proof in proofs) {
+                    val waiting = joining[proof.device] ?: continue
+                    if (waiting.first.how == AdmissionProof.KEY) joining[proof.device] = proof to waiting.second
+                }
+                tellJoins(garden)
+            }
+        }
+
         override fun forged(proofs: List<AdmissionProof>) {
             turn.execute {
                 val garden = garden ?: return@execute

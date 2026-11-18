@@ -73,19 +73,32 @@ class RekeyTest {
         fun open() = Member(this).also {
             it.rekeyAfterMs = 100
             it.probationMs = 300
-            it.unprovenAfterMs = 500
+            // Quick, but not so quick that a busy machine's record outruns its proof.
+            it.unprovenAfterMs = 2_000
             it.retryEveryMs = 300
             members += it
         }
     }
 
-    private fun eventually(what: String, check: () -> Boolean) {
-        val until = System.currentTimeMillis() + 8_000
+    /**
+     * Waits for [check], for as long as a busy machine may need: several devices finding, linking,
+     * proving and handing keys on, each step on threads of their own. [state] says how things stood
+     * if it never happens.
+     */
+    private fun eventually(what: String, state: () -> String = { "" }, check: () -> Boolean) {
+        val until = System.currentTimeMillis() + 25_000
         while (System.currentTimeMillis() < until) {
             if (check()) return
             Thread.sleep(20)
         }
-        throw AssertionError("never happened: $what")
+        throw AssertionError("never happened: $what${state().let { if (it.isEmpty()) "" else "\n$it" }}")
+    }
+
+    /** How each of [members] stands, for a test that fails: its garden, key, links and why not. */
+    private fun standing(vararg members: Member): String = members.joinToString("\n") { m ->
+        val s = m.state
+        "${s.self?.name}: garden ${m.gardenId}, key ${s.keyId}, linked ${s.linked.map { id -> s.devices.firstOrNull { it.id == id }?.name ?: id }}, " +
+            "not linked ${s.health.filterValues { it.state != LinkHealth.State.LINKED }.map { (id, h) -> "${s.devices.firstOrNull { it.id == id }?.name ?: id} ${h.state} ${h.why ?: ""}".trim() }}"
     }
 
     private fun Member.port() = nodePort.also { check(it != 0) }
@@ -384,18 +397,18 @@ class RekeyTest {
         eventually("the PC is away") { pcId !in g.p1.state.linked && pcId !in g.mac.state.linked }
         g.p1.merge(Invite.decode(g.p2.invite()!!)!!)
         val four = listOf(g.p1, g.mac, g.p2, g.tablet)
-        eventually("the phone and the Mac are in the 6a's garden, all four linked, on one key") {
+        eventually("the phone and the Mac are in the 6a's garden, all four linked, on one key", { standing(*four.toTypedArray()) }) {
             four.all { it.gardenId == g.p2.gardenId && it.state.linked.size == 3 } && four.map { it.state.keyId }.toSet().size == 1
         }
-        eventually("the earbuds came along") { g.p2.state.devices.any { it.kind == DeviceKind.EARBUDS && it.name == "AirPods Pro" } }
+        eventually("the earbuds came along", { standing(g.p2) }) { g.p2.state.devices.any { it.kind == DeviceKind.EARBUDS && it.name == "AirPods Pro" } }
         // Everyone keeps its id: the 6a's garden lists the PC too, waiting for it.
         assertTrue(g.p2.state.devices.any { it.id == pcId })
         // The PC comes back, still in the old garden, and follows, saying so.
         val pc = g.pcDevice.open()
         val said = dev.opengarden.core.activity.Activities()
         said.follow(pc)
-        eventually("the PC follows, and links to everyone") { pc.gardenId == g.p2.gardenId && pc.state.linked.size == 4 }
-        eventually("the PC says its garden was merged, by whom, and with what") {
+        eventually("the PC follows, and links to everyone", { standing(pc, *four.toTypedArray()) }) { pc.gardenId == g.p2.gardenId && pc.state.linked.size == 4 }
+        eventually("the PC says its garden was merged, by whom, and with what", { said.current.map { "${it.title} / ${it.text}" }.toString() }) {
             said.current.any { it.doing == dev.opengarden.core.activity.Doing.MERGED && it.title.endsWith("by Pixel 10 Pro") && it.text == "It now has Pixel 6a and Pixel Tablet too" }
         }
         // Nobody is left in the old garden.

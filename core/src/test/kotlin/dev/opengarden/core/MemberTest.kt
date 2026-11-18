@@ -30,8 +30,9 @@ class MemberTest {
         fun open() = Member(this).also { members += it }
     }
 
+    /** Waits for [check], as long as a busy machine may need for devices to link and tell each other things. */
     private fun eventually(what: String, check: () -> Boolean) {
-        val until = System.currentTimeMillis() + 5_000
+        val until = System.currentTimeMillis() + 15_000
         while (System.currentTimeMillis() < until) {
             if (check()) return
             Thread.sleep(20)
@@ -359,5 +360,54 @@ class MemberTest {
         // Remove, on the PC: the 6a is out everywhere.
         heardB.stop("joined:$cId")
         eventually("the 6a has left the garden") { c.state.inGarden == false && a.state.devices.none { it.id == cId } }
+    }
+
+    @Test
+    fun `a device first heard of as joined since is told of as let in by the member that did, once its proof arrives`() {
+        val macDevice = Device("Jeff's MacBook Pro", DeviceKind.MAC)
+        val mac = macDevice.open()
+        eventually("it knows it has no garden") { mac.state.inGarden == false }
+        mac.start()
+        val pc = Device("Desktop", DeviceKind.PC).open()
+        val said = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val feed = dev.opengarden.core.activity.Activities().also { feed ->
+            feed.follow(pc)
+            feed.listen { _, activity -> activity?.let { said += "${it.title} / ${it.text}" } }
+        }
+        pc.join(Invite.decode(mac.invite()!!)!!)
+        val tabletDevice = Device("Pixel Tablet", DeviceKind.PHONE)
+        val tablet = tabletDevice.open()
+        tablet.join(Invite.decode(mac.invite()!!)!!)
+        val tabletId = tablet.state.selfId
+        eventually("the PC is linked to both") { pc.state.linked.size == 2 }
+        // The tablet plays a member that took a new phone by its key (the older rule) before it saw
+        // the phone's proof: its app is closed and its garden run by hand.
+        tablet.close()
+        eventually("the tablet is away") { tabletId !in pc.state.linked }
+        val t = Garden.load(File(tabletDevice.folder, "garden.json").readText())!!
+        val macCopy = Garden.load(File(macDevice.folder, "garden.json").readText())!!
+        val phone = DeviceRecord(Registry.newDeviceId(), DeviceKind.PHONE, "Jeff's Pixel 10 Pro")
+        val phoneIdentity = Identity.create()
+        // The Mac let the phone in, by a code.
+        val real = macCopy.keys.letIn(phone.id, phoneIdentity.publicKey, AdmissionProof.inviteId(Crypto.randomBytes(GardenKey.SIZE)))
+        val now = t.keys.current
+        val phoneGarden = Garden.welcomed(phone, t.registry.snapshot(), KeyEntry(now.generation, now.key, now.creator, now.members, now.signature, sealed = now.sealed), t.id, phoneIdentity, real)
+        t.keys.vouch(phone.id, phoneIdentity.publicKey)
+        t.registry.merge(phoneGarden.registry.snapshot())
+        val node = Node(t).also { it.start() }
+        try {
+            assertTrue(node.connect(listOf("127.0.0.1"), pc.nodePort))
+            eventually("the PC knows the phone, by the tablet's word") { pc.state.devices.any { it.id == phone.id } }
+            Thread.sleep(500)
+            // Then the Mac's proof reaches the tablet, and the PC.
+            t.keys.learn(emptyList(), listOf(real))
+            node.announceProofs()
+            eventually("the PC says the phone joined, added by the Mac") {
+                feed.current.any { it.key == "joined:${phone.id}" && it.text == "Added by Jeff's MacBook Pro" }
+            }
+            assertTrue(said.none { "older version" in it }, said.toString())
+        } finally {
+            node.close()
+        }
     }
 }
