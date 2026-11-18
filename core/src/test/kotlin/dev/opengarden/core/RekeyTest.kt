@@ -1,6 +1,8 @@
 package dev.opengarden.core
 
 import dev.opengarden.core.activity.follow
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
 import java.io.File
 import java.net.ServerSocket
 import java.net.Socket
@@ -73,19 +75,32 @@ class RekeyTest {
         fun open() = Member(this).also {
             it.rekeyAfterMs = 100
             it.probationMs = 300
-            it.unprovenAfterMs = 500
+            // Quick, but not so quick that a busy machine's record outruns its proof.
+            it.unprovenAfterMs = 2_000
             it.retryEveryMs = 300
             members += it
         }
     }
 
-    private fun eventually(what: String, check: () -> Boolean) {
-        val until = System.currentTimeMillis() + 8_000
+    /**
+     * Waits for [check], for as long as a busy machine may need: several devices finding, linking,
+     * proving and handing keys on, each step on threads of their own. [state] says how things stood
+     * if it never happens.
+     */
+    private fun eventually(what: String, state: () -> String = { "" }, check: () -> Boolean) {
+        val until = System.currentTimeMillis() + 25_000
         while (System.currentTimeMillis() < until) {
             if (check()) return
             Thread.sleep(20)
         }
-        throw AssertionError("never happened: $what")
+        throw AssertionError("never happened: $what${state().let { if (it.isEmpty()) "" else "\n$it" }}")
+    }
+
+    /** How each of [members] stands, for a test that fails: its garden, key, links and why not. */
+    private fun standing(vararg members: Member): String = members.joinToString("\n") { m ->
+        val s = m.state
+        "${s.self?.name}: garden ${m.gardenId}, key ${s.keyId}, linked ${s.linked.map { id -> s.devices.firstOrNull { it.id == id }?.name ?: id }}, " +
+            "not linked ${s.health.filterValues { it.state != LinkHealth.State.LINKED }.map { (id, h) -> "${s.devices.firstOrNull { it.id == id }?.name ?: id} ${h.state} ${h.why ?: ""}".trim() }}"
     }
 
     private fun Member.port() = nodePort.also { check(it != 0) }
@@ -384,18 +399,18 @@ class RekeyTest {
         eventually("the PC is away") { pcId !in g.p1.state.linked && pcId !in g.mac.state.linked }
         g.p1.merge(Invite.decode(g.p2.invite()!!)!!)
         val four = listOf(g.p1, g.mac, g.p2, g.tablet)
-        eventually("the phone and the Mac are in the 6a's garden, all four linked, on one key") {
+        eventually("the phone and the Mac are in the 6a's garden, all four linked, on one key", { standing(*four.toTypedArray()) }) {
             four.all { it.gardenId == g.p2.gardenId && it.state.linked.size == 3 } && four.map { it.state.keyId }.toSet().size == 1
         }
-        eventually("the earbuds came along") { g.p2.state.devices.any { it.kind == DeviceKind.EARBUDS && it.name == "AirPods Pro" } }
+        eventually("the earbuds came along", { standing(g.p2) }) { g.p2.state.devices.any { it.kind == DeviceKind.EARBUDS && it.name == "AirPods Pro" } }
         // Everyone keeps its id: the 6a's garden lists the PC too, waiting for it.
         assertTrue(g.p2.state.devices.any { it.id == pcId })
         // The PC comes back, still in the old garden, and follows, saying so.
         val pc = g.pcDevice.open()
         val said = dev.opengarden.core.activity.Activities()
         said.follow(pc)
-        eventually("the PC follows, and links to everyone") { pc.gardenId == g.p2.gardenId && pc.state.linked.size == 4 }
-        eventually("the PC says its garden was merged, by whom, and with what") {
+        eventually("the PC follows, and links to everyone", { standing(pc, *four.toTypedArray()) }) { pc.gardenId == g.p2.gardenId && pc.state.linked.size == 4 }
+        eventually("the PC says its garden was merged, by whom, and with what", { said.current.map { "${it.title} / ${it.text}" }.toString() }) {
             said.current.any { it.doing == dev.opengarden.core.activity.Doing.MERGED && it.title.endsWith("by Pixel 10 Pro") && it.text == "It now has Pixel 6a and Pixel Tablet too" }
         }
         // Nobody is left in the old garden.
@@ -412,6 +427,110 @@ class RekeyTest {
         val all = listOf(g.p1, g.mac, g.pc, g.p2, g.tablet)
         eventually("every device is in the 6a's garden, all linked") { all.all { it.gardenId == g.p2.gardenId && it.state.linked.size == 4 } }
         assertTrue(all.none { it.gardenId == old })
+    }
+
+    /** Jeff's garden of the evening of 17 November: the 6a, the Mac and the PC; and a lone Test Garden Mac's garden. */
+    private inner class Evening {
+        val sixADevice = Device("Jeff's Pixel 6a")
+        val macDevice = Device("MacBook Pro", DeviceKind.MAC)
+        val pcDevice = Device("Desktop", DeviceKind.PC)
+        val testMac = Device("Test Garden Mac", DeviceKind.MAC).open()
+        val sixA = sixADevice.open()
+        var mac = macDevice.open()
+        var pc = pcDevice.open()
+
+        init {
+            eventually("they know they have no garden") { testMac.state.inGarden == false && sixA.state.inGarden == false }
+            testMac.start()
+            sixA.start()
+            mac.join(Invite.decode(sixA.invite()!!)!!)
+            pc.join(Invite.decode(sixA.invite()!!)!!)
+            eventually("Jeff's garden is linked") { listOf(sixA, mac, pc).all { it.state.linked.size == 2 } }
+            // The 6a scans the Test Garden Mac's code, and Jeff says yes: his garden goes into it.
+            sixA.merge(Invite.decode(testMac.invite()!!)!!)
+            val all = listOf(testMac, sixA, mac, pc)
+            eventually("all four are in the Test Garden Mac's garden, linked", { standing(*all.toTypedArray()) }) {
+                all.all { it.gardenId == testMac.gardenId && it.state.linked.size == 3 }
+            }
+        }
+
+        val jeffs get() = listOf(sixA, mac, pc)
+        val ids get() = jeffs.map { it.state.selfId }.toSet()
+    }
+
+    @Test
+    fun `a garden merged into a lone Mac's, then that Mac removed - one key listing everyone, and nobody taken out`() {
+        val g = Evening()
+        val testMacId = g.testMac.state.selfId
+        val ids = g.ids
+        g.sixA.remove(testMacId)
+        eventually("the three are on one key that lists them all, linked to each other", { standing(*g.jeffs.toTypedArray()) }) {
+            g.jeffs.all { it.state.linked == ids - it.state.selfId } && g.jeffs.map { it.state.keyId }.toSet().size == 1 &&
+                listOf(g.sixADevice, g.macDevice, g.pcDevice).all { d -> Garden.load(d.file.readWhenFree())!!.keys.current.members!!.keys == ids }
+        }
+        // Longer than a device waits before taking out one nobody can show was let in.
+        Thread.sleep(3_000)
+        for (d in listOf(g.sixADevice, g.macDevice, g.pcDevice)) {
+            val saved = Garden.load(d.file.readWhenFree())!!
+            assertEquals(ids, saved.registry.devices().filter { it.kind != DeviceKind.EARBUDS }.map { it.id }.toSet())
+            assertTrue(ids.none { saved.registry.removed(it) })
+        }
+        assertEquals(1, g.jeffs.map { it.state.keyId }.toSet().size)
+    }
+
+    @Test
+    fun `the computers that took everyone out for want of proof heal, with this build, from what they hold`() {
+        val g = Evening()
+        val testMacId = g.testMac.state.selfId
+        val ids = g.ids
+        val sixAId = g.sixA.state.selfId
+        // The computers are closed; the 6a removes the Test Garden Mac.
+        g.mac.close()
+        g.pc.close()
+        g.sixA.remove(testMacId)
+        eventually("the 6a has moved to a new key") { Garden.load(g.sixADevice.file.readWhenFree())!!.keys.current.creator == sixAId }
+        g.testMac.close()
+        // As the computers' files were left by the build before this fix: each heard of the removal,
+        // made a key of its own that lists only itself, took every other member out for want of
+        // proof, and saved without the proofs of the devices it took out.
+        val removal = Garden.load(g.sixADevice.file.readWhenFree())!!.registry.snapshot().single { it.id == testMacId }
+        for (d in listOf(g.macDevice, g.pcDevice)) {
+            val garden = Garden.load(d.file.readWhenFree())!!
+            garden.registry.restore(listOf(removal))
+            val alone = KeyEntry(garden.keys.current.generation + 1, GardenKey.create(), garden.selfId, sortedMapOf(garden.selfId to garden.identity.publicKey), null)
+            val signed = KeyEntry(alone.generation, alone.key, alone.creator, alone.members, garden.identity.sign(GardenKeys.signed(garden.id, alone.public(garden.id))).toBase64Url())
+            assertTrue(garden.keys.offer(garden.keys.gift().copy(chain = listOf(signed.saved()))))
+            for (record in garden.registry.devices().filter { it.kind != DeviceKind.EARBUDS && it.id != garden.selfId }) {
+                garden.registry.refuse(record.id, record.kind, record.name, mapOf(Removal.UP_TO to "1", Removal.WHY to Removal.UNPROVEN))
+            }
+            d.file.writeText(asBefore(garden.save()))
+            java.io.File(d.folder, "garden-keys.json").delete()
+            assertTrue((ids - garden.selfId).all { Garden.load(asBefore(garden.save()))!!.registry.removed(it) || it in Garden.load(asBefore(garden.save()))!!.keys.members() })
+        }
+        // Started again on this build, the 6a first: the computers drop the removals they can see
+        // were wrong, know everyone again by the merge's consent, and end on one key listing all three.
+        g.mac = g.macDevice.open()
+        g.pc = g.pcDevice.open()
+        eventually("the three are linked again, on one key that lists them all", { standing(*g.jeffs.toTypedArray()) }) {
+            g.jeffs.all { it.state.linked == ids - it.state.selfId } && g.jeffs.map { it.state.keyId }.toSet().size == 1 &&
+                listOf(g.sixADevice, g.macDevice, g.pcDevice).all { d -> Garden.load(d.file.readWhenFree())!!.keys.current.members!!.keys == ids }
+        }
+        Thread.sleep(3_000)
+        for (d in listOf(g.sixADevice, g.macDevice, g.pcDevice)) {
+            val saved = Garden.load(d.file.readWhenFree())!!
+            assertTrue(ids.none { saved.registry.removed(it) }, "${d.name} holds a removal of a member")
+        }
+    }
+
+    /** A garden file as the build before the fix wrote it: no proofs of devices taken out, no notes of who signed a merge. */
+    private fun asBefore(text: String): String {
+        val json = kotlinx.serialization.json.Json.parseToJsonElement(text).jsonObject.toMutableMap()
+        val proofs = json["proofs"]!!.jsonObject.toMutableMap()
+        proofs["admissions"] = kotlinx.serialization.json.JsonArray(emptyList())
+        proofs.remove("once")
+        proofs["retired"] = kotlinx.serialization.json.JsonArray(proofs["retired"]!!.jsonArray.map { r -> kotlinx.serialization.json.JsonObject(r.jsonObject - "byKey") })
+        json["proofs"] = kotlinx.serialization.json.JsonObject(proofs)
+        return kotlinx.serialization.json.JsonObject(json).toString()
     }
 
     @Test

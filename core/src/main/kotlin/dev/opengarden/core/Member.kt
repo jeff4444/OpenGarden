@@ -270,6 +270,7 @@ class Member(private val platform: Platform, private val changed: (State) -> Uni
                 val garden = garden ?: return@execute
                 // Another device may have taken this one out of the garden.
                 if (garden.registry.removed(garden.selfId)) forget() else {
+                    withdrawWrongKicks(garden)
                     keepIdentity(garden)
                     // The maker of the key in use may have been taken out: an older key is in use now.
                     if (garden.keys.current.id != state.keyId) node?.rekeyed()
@@ -309,12 +310,26 @@ class Member(private val platform: Platform, private val changed: (State) -> Uni
             notice { it.followed(consent.by, byName, others) }
         }
 
+        override fun better(proofs: List<AdmissionProof>) {
+            turn.execute {
+                val garden = garden ?: return@execute
+                // A notice still waiting, made from the weak proof: it says who really let it in.
+                for (proof in proofs) {
+                    val waiting = joining[proof.device] ?: continue
+                    if (waiting.first.how == AdmissionProof.KEY) joining[proof.device] = proof to waiting.second
+                }
+                tellJoins(garden)
+            }
+        }
+
         override fun forged(proofs: List<AdmissionProof>) {
             turn.execute {
                 val garden = garden ?: return@execute
-                // Unless a key or another proof shows it is a member after all.
+                // Unless a key or another proof shows it is a member after all, or it was once.
                 val members = garden.keys.members()
-                val out = proofs.map { it.device }.distinct().filter { it !in members && it != garden.selfId && !garden.registry.removed(it) }
+                if (members.size <= 1) return@execute
+                val out = proofs.map { it.device }.distinct()
+                    .filter { it !in members && it != garden.selfId && !garden.registry.removed(it) && !garden.keys.knownOnce(it) }
                 if (out.isNotEmpty()) turnAway(garden, out, Removal.FORGED)
             }
         }
@@ -322,6 +337,7 @@ class Member(private val platform: Platform, private val changed: (State) -> Uni
         override fun keysChanged() {
             turn.execute {
                 val garden = garden ?: return@execute
+                withdrawWrongKicks(garden)
                 save()
                 // A device that joined by an invite has just learnt the garden's real name.
                 if (discovery != null && discoveryFor != garden.id) {
@@ -403,6 +419,16 @@ class Member(private val platform: Platform, private val changed: (State) -> Uni
         checkProofs()
     }
 
+    /**
+     * Drops removals made for want of proof of devices this one can vouch for ([GardenKeys.withdrawWrongKicks]),
+     * and asks the members for those devices' records again.
+     */
+    private fun withdrawWrongKicks(garden: Garden) {
+        if (garden.keys.withdrawWrongKicks().isEmpty()) return
+        save()
+        node?.reconcile()
+    }
+
     /** Since when each device in the list that no member has shown was let in has been so, by this device's clock. */
     private val unproven = HashMap<String, Long>()
 
@@ -421,8 +447,17 @@ class Member(private val platform: Platform, private val changed: (State) -> Uni
             return
         }
         val members = garden.keys.members()
+        // A device that can vouch for nobody but itself has lost track, and concludes nothing.
+        if (members.size <= 1) {
+            unproven.clear()
+            return
+        }
         val now = System.currentTimeMillis()
-        val unknown = garden.registry.devices().filter { it.kind != DeviceKind.EARBUDS && it.id != garden.selfId && it.id !in members }.map { it.id }.toSet()
+        // Never a device this one has known as a member: if its proof can't be seen here now, this
+        // device lost track of it, not the other way round.
+        val unknown = garden.registry.devices()
+            .filter { it.kind != DeviceKind.EARBUDS && it.id != garden.selfId && it.id !in members && !garden.keys.knownOnce(it.id) }
+            .map { it.id }.toSet()
         unproven.keys.retainAll(unknown)
         for (id in unknown) {
             if (id !in unproven) {

@@ -66,6 +66,8 @@ class Node(
         fun keysChanged() {}
         /** Devices this one didn't know before, each with the proof that let it in. */
         fun joined(proofs: List<AdmissionProof>) {}
+        /** Proofs that say who really let in a device known so far only as one that joined since. */
+        fun better(proofs: List<AdmissionProof>) {}
         /** Proofs that were forged: the devices they speak of are to be taken out, unless known otherwise. */
         fun forged(proofs: List<AdmissionProof>) {}
         /**
@@ -356,7 +358,10 @@ class Node(
             return Opened.FAILED
         }
         // A removed device, one claiming to be a device it isn't, or an app too old to say who it is.
+        val wasOut = garden.registry.removed(channel.peerId)
         val admission = garden.keys.admit(channel.peerId, channel.peerIdentity, channel.key)
+        // Taken out only for want of proof, wrongly: it is back, and the change is worth keeping.
+        if (wasOut && admission != GardenKeys.Admission.REFUSED) events.keysChanged()
         if (admission == GardenKeys.Admission.REFUSED) {
             val why = when {
                 channel.peerIdentity == null -> Refusal.TOO_OLD
@@ -368,13 +373,13 @@ class Node(
             events.refused(channel.peerId, why, byThem = false)
             return Opened.FAILED
         }
-        if (admission == GardenKeys.Admission.JOINED) {
-            garden.keys.vouch(channel.peerId, channel.peerIdentity!!)?.let { announceProofs(except = channel.peerId) }
-            events.keysChanged()
-        }
         socket.soTimeout = SILENT_FOR_MS
         val link = Link(socket, channel, initiatorId = if (initiator) garden.selfId else channel.peerId, verified = channel.peerIdentity != null)
         link.admitted = admission != GardenKeys.Admission.PENDING
+        // Who this end knows is a member, and how, before anything else goes over the link (and
+        // before any other thread can find it): either end may need it to know the other, and the
+        // other end takes a link whose first word isn't this for an app from before proofs.
+        if (link.verified) link.send(SecureChannel.KEYS, GardenKeys.proofsMessage(garden.keys.proofs()))
         val replaced = synchronized(links) {
             val old = links[link.peerId]
             if (old != null && old.keeps(link)) {
@@ -447,6 +452,7 @@ class Node(
             announceProofs(except = link.peerId)
         }
         if (learnt.joined.isNotEmpty()) events.joined(learnt.joined)
+        if (learnt.better.isNotEmpty()) events.better(learnt.better)
         // A device on probation is taken at its word only about itself: it can't get members
         // turned away by showing forgeries about them.
         val forged = if (link.admitted) learnt.forged else learnt.forged.filter { it.device == link.peerId }
@@ -456,8 +462,24 @@ class Node(
                 learnt.forged.any { it.device == link.peerId } -> refuse(link, Refusal.FORGED)
                 keys.admit(link.peerId, link.identity, link.key) == GardenKeys.Admission.MEMBER -> promote(link)
                 keys.admit(link.peerId, link.identity, link.key) == GardenKeys.Admission.REFUSED -> refuse(link, Refusal.NOT_ITSELF)
+                // What it showed doesn't let this device know it: maybe the older rule does.
+                else -> joinedSince(link)
             }
         }
+    }
+
+    /**
+     * [link]'s device, on probation, showed nothing that lets this device know it, or is an older
+     * app that shows nothing: if it holds the newest key while some member makes no proofs, it is
+     * taken as one that joined since ([GardenKeys.joinedSince]), vouched for, and its link kept.
+     */
+    private fun joinedSince(link: Link): Boolean {
+        val keys = garden.keys
+        if (!keys.joinedSince(link.peerId, link.identity, link.key)) return false
+        keys.vouch(link.peerId, link.identity!!)?.let { announceProofs(except = link.peerId) }
+        events.keysChanged()
+        promote(link)
+        return true
     }
 
     private fun drop(link: Link) {
@@ -628,16 +650,27 @@ class Node(
 
         fun read() {
             try {
-                // Who this end knows is a member, and how, first: either end may need it to know the other.
-                if (verified) send(SecureChannel.KEYS, GardenKeys.proofsMessage(garden.keys.proofs()))
                 if (admitted) begin()
                 while (true) {
                     val frame = channel.receive()
                     if (retired) break
-                    // On probation: only proofs (and why it closes) are heard.
+                    // On probation: only proofs (and why it closes) are heard. Anything else first
+                    // (its key or its device list) is an app from before proofs, which shows none:
+                    // taken by the older rule if it may be, its frame then heard as a member's;
+                    // turned away at once if not.
                     if (!admitted) {
-                        if (frame.channel == SecureChannel.KEYS && frame.body.firstOrNull().let { it == GardenKeys.PROOFS || it == GardenKeys.NO }) keys(this, frame.body)
-                        continue
+                        val type = frame.body.firstOrNull()
+                        when {
+                            frame.channel == SecureChannel.KEYS && (type == GardenKeys.PROOFS || type == GardenKeys.NO) -> {
+                                keys(this, frame.body)
+                                continue
+                            }
+                            frame.channel != SecureChannel.KEYS && frame.channel != DeviceListSync.CHANNEL -> continue
+                            !joinedSince(this) -> {
+                                refuse(this, Refusal.UNPROVEN)
+                                continue
+                            }
+                        }
                     }
                     when (frame.channel) {
                         SecureChannel.CONTROL -> Unit // a ping: hearing it is the point

@@ -80,7 +80,17 @@ data class MergeConsent(
  * links from its members that haven't followed yet, and the consent they follow.
  */
 @Serializable
-internal data class Retired(val garden: String, val keys: List<SavedKey>, val consent: MergeConsent)
+internal data class Retired(
+    val garden: String,
+    val keys: List<SavedKey>,
+    val consent: MergeConsent,
+    /**
+     * The identity key the consent's maker ([MergeConsent.by]) was known by when this device
+     * checked it (1.0.0-beta.4, after the first merges); null in files from before, when the
+     * maker is known again by the consent's signature as soon as it proves an identity on a link.
+     */
+    var byKey: String? = null,
+)
 
 /**
  * For a member of a retired garden that hasn't followed yet (message [GardenKeys.MERGED]): the

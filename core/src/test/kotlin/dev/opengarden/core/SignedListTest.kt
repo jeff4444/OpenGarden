@@ -139,4 +139,30 @@ class SignedListTest {
         other.registry.merge(opened.registry.snapshot())
         assertNotNull(other.registry.find(buds.id))
     }
+
+    @Test
+    fun `a removal for want of proof of a device this one can vouch for is refused, itself included, and dropped if held`() {
+        val g = Garden3(::phone)
+        val pc = g.phone.letIn(phone("Desktop").copy(kind = DeviceKind.PC))
+        for (x in listOf(g.phone, g.mac, g.evil, pc)) for (y in listOf(g.phone, g.mac, g.evil, pc)) x.hear(y)
+        // The PC, having lost track, takes everyone out, as the build before this fix did.
+        val kicks = listOf(g.phone, g.mac).map { pc.registry.refuse(it.selfId, it.self!!.kind, it.self!!.name, mapOf(Removal.UP_TO to "1", Removal.WHY to Removal.UNPROVEN))!! }
+        // The phone can vouch for itself and the Mac: it takes neither.
+        assertTrue(g.phone.registry.merge(kicks).isEmpty())
+        assertTrue(g.phone.registry.devices().any { it.id == g.mac.selfId })
+        // A stranger nobody let in, taken out for want of proof, is taken out.
+        val strangerId = Registry.newDeviceId()
+        val stranger = pc.registry.refuse(strangerId, DeviceKind.PHONE, "Stranger", mapOf(Removal.UP_TO to "1", Removal.WHY to Removal.UNPROVEN))!!
+        assertEquals(listOf(stranger), g.phone.registry.merge(listOf(stranger)))
+        // The person's own removal is taken as ever.
+        val real = assertNotNull(pc.remove(g.evil.selfId))
+        assertEquals(listOf(real), g.phone.registry.merge(listOf(real)))
+        // One held already (by a device on the build before) goes as soon as this device can vouch.
+        g.mac.registry.restore(kicks)
+        assertTrue(g.mac.registry.removed(g.phone.selfId))
+        assertEquals(setOf(g.phone.selfId, g.mac.selfId), g.mac.keys.withdrawWrongKicks().toSet())
+        assertTrue(!g.mac.registry.removed(g.phone.selfId) && !g.mac.registry.removed(g.mac.selfId))
+        g.mac.registry.merge(g.phone.registry.snapshot())
+        assertTrue(g.mac.registry.devices().any { it.id == g.phone.selfId })
+    }
 }
