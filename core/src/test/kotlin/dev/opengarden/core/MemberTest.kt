@@ -1,5 +1,6 @@
 package dev.opengarden.core
 
+import dev.opengarden.core.activity.follow
 import java.io.File
 import java.nio.file.Files
 import kotlin.test.AfterTest
@@ -330,5 +331,33 @@ class MemberTest {
         // The Mac goes away: called where it was, it doesn't answer.
         b.close()
         eventually("the phone can't reach it") { a.state.health[bId]?.state == LinkHealth.State.UNREACHABLE }
+    }
+
+    @Test
+    fun `every other member says a device joined, and who let it in, and Remove takes it out`() {
+        val a = Device("Jeff's MacBook Pro", DeviceKind.MAC).open()
+        eventually("it knows it has no garden") { a.state.inGarden == false }
+        a.start()
+        val b = Device("Desktop", DeviceKind.PC).open()
+        val heardB = dev.opengarden.core.activity.Activities().also { it.follow(b) }
+        val heardA = dev.opengarden.core.activity.Activities().also { it.follow(a) }
+        b.join(Invite.decode(a.invite()!!)!!)
+        eventually("linked") { a.state.linked.size == 1 && b.state.linked.size == 1 }
+        // The 6a joins through the Mac; the PC says so.
+        val c = Device("Jeff's Pixel 6a", DeviceKind.PHONE).open()
+        val heardC = dev.opengarden.core.activity.Activities().also { it.follow(c) }
+        c.join(Invite.decode(a.invite()!!)!!)
+        val cId = c.state.selfId
+        eventually("the PC says the 6a joined") { heardB.current.any { it.key == "joined:$cId" } }
+        val notice = heardB.current.single { it.key == "joined:$cId" }
+        assertEquals("Jeff's Pixel 6a joined your garden", notice.title)
+        assertEquals("Added by Jeff's MacBook Pro", notice.text)
+        // Not the Mac, which let it in, and not the 6a, of the devices there before it.
+        Thread.sleep(300)
+        assertTrue(heardA.current.none { it.doing == dev.opengarden.core.activity.Doing.JOINED })
+        assertTrue(heardC.current.none { it.doing == dev.opengarden.core.activity.Doing.JOINED })
+        // Remove, on the PC: the 6a is out everywhere.
+        heardB.stop("joined:$cId")
+        eventually("the 6a has left the garden") { c.state.inGarden == false && a.state.devices.none { it.id == cId } }
     }
 }

@@ -560,7 +560,10 @@ class Garden private constructor(val selfId: String, val registry: Registry, val
             gardenId: String?,
             identity: Identity = Identity.create(),
             proof: AdmissionProof? = null,
-        ): Garden = create(self, known, entry, gardenId, identity).also { garden -> proof?.let { garden.keys.own(it) } }
+        ): Garden = create(self, known, entry, gardenId, identity).also { garden ->
+            garden.keys.joinedWith(known.map { it.id })
+            proof?.let { garden.keys.own(it) }
+        }
 
         private fun create(self: DeviceRecord, known: Collection<DeviceRecord>, entry: KeyEntry, gardenId: String?, identity: Identity = Identity.create()): Garden {
             val registry = Registry(self.id, identity)

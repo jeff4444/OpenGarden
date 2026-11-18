@@ -115,6 +115,61 @@ class Member(private val platform: Platform, private val changed: (State) -> Uni
         fun received(member: String, body: ByteArray)
     }
 
+    /**
+     * What every device tells the person about the garden itself, as it happens (see [listen]).
+     * Called on the features' thread; be quick.
+     */
+    interface Notices {
+        /**
+         * [device] ([name]) joined the garden, let in by [by] ([byName], if this device knows it)
+         * as [how] says ([AdmissionProof]). Said once per device, of devices that join while this
+         * one is in the garden, and not of those this device let in itself.
+         */
+        fun joined(device: String, name: String, by: String, byName: String?, how: String) {}
+
+        /** [device] isn't in the garden any more. */
+        fun left(device: String) {}
+
+        /** This device took [device] ([name]) out: it couldn't show it was let in ([why], one of [Removal]'s). */
+        fun turnedAway(device: String, name: String, why: String) {}
+    }
+
+    private val noticeListeners = java.util.concurrent.CopyOnWriteArrayList<Notices>()
+
+    /** Tells [notices] what happens to the garden from now on, until the returned [Closeable] is closed. */
+    fun listen(notices: Notices): Closeable {
+        noticeListeners += notices
+        return Closeable { noticeListeners -= notices }
+    }
+
+    private fun notice(block: (Notices) -> Unit) {
+        for (listener in noticeListeners) featureTurn.execute { runCatching { block(listener) } }
+    }
+
+    /** Devices that joined, waiting for their record (and so their name) before they are told of. */
+    private val joining = HashMap<String, Pair<AdmissionProof, Long>>()
+
+    /**
+     * Tells of the devices in [joining] whose record has arrived, or that have waited
+     * [NAME_WAIT_MS] for it: those taken out since are left out.
+     */
+    private fun tellJoins(garden: Garden) {
+        val now = System.currentTimeMillis()
+        for ((id, waiting) in joining.entries.toList()) {
+            if (garden.registry.removed(id)) {
+                joining.remove(id)
+                continue
+            }
+            val record = garden.registry.find(id)
+            if (record == null && now - waiting.second < NAME_WAIT_MS) continue
+            joining.remove(id)
+            val proof = waiting.first
+            val byName = garden.registry.find(proof.by)?.name
+            notice { it.joined(id, record?.name ?: "A new device", proof.by, byName, proof.how) }
+        }
+        if (joining.isNotEmpty()) runCatching { turn.schedule({ runCatching { this.garden?.let(::tellJoins) } }, NAME_WAIT_MS, TimeUnit.MILLISECONDS) }
+    }
+
     /** Earbuds this device is paired with, as its earbuds code knows them. */
     data class Earbuds(val address: String, val name: String, val model: String, val details: Map<String, String> = emptyMap())
 
@@ -197,7 +252,25 @@ class Member(private val platform: Platform, private val changed: (State) -> Uni
                     for (feature in features.values) featureTurn.execute { runCatching { feature.devicesChanged() } }
                     rekeyIfNeeded()
                     checkProofs()
+                    for (record in changed) if (record.removed && record.kind != DeviceKind.EARBUDS) notice { it.left(record.id) }
+                    tellJoins(garden)
                 }
+            }
+        }
+
+        override fun joined(proofs: List<AdmissionProof>) {
+            turn.execute {
+                val garden = garden ?: return@execute
+                val now = System.currentTimeMillis()
+                // Devices that join while this one is in the garden: not those already there when it
+                // joined, nor those it hears of only long after.
+                val before = garden.keys.joinedWith()
+                for (proof in proofs) {
+                    if (proof.device == garden.selfId || proof.by == garden.selfId || proof.device in before) continue
+                    if (now - proof.at > Registry.AHEAD_MS) continue
+                    joining.putIfAbsent(proof.device, proof to now)
+                }
+                tellJoins(garden)
             }
         }
 
@@ -335,6 +408,7 @@ class Member(private val platform: Platform, private val changed: (State) -> Uni
             val record = garden.registry.find(id)
             garden.keys.mayHold(id)
             garden.registry.refuse(id, record?.kind ?: DeviceKind.PHONE, record?.name ?: "", garden.removal(why))
+                ?.also { notice { n -> n.turnedAway(id, record?.name ?: "", why) } }
         }
         unproven.keys.removeAll(ids.toSet())
         if (gone.isEmpty()) return
@@ -419,7 +493,9 @@ class Member(private val platform: Platform, private val changed: (State) -> Uni
      */
     fun remove(id: String) = inTurn {
         val garden = garden ?: return@inTurn
+        if (garden.registry.removed(id)) return@inTurn
         val gone = garden.remove(id) ?: return@inTurn
+        notice { it.left(id) }
         save()
         node?.announce(listOf(gone))
         node?.prune()
@@ -738,6 +814,8 @@ class Member(private val platform: Platform, private val changed: (State) -> Uni
         private const val RETRY_EVERY_MS = 30_000L
         private const val FIRST_TICK_MS = 1_000L
         private const val UNPROVEN_AFTER_MS = 120_000L
+        /** How long a notice that a device joined waits for its record, to say its name. */
+        private const val NAME_WAIT_MS = 10_000L
         private const val REKEY_AFTER_MS = 10_000L
 
         /** This device's IPv4 addresses on local networks, Wi-Fi and Ethernet before anything else. */

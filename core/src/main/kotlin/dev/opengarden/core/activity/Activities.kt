@@ -18,6 +18,8 @@
 
 package dev.opengarden.core.activity
 
+import dev.opengarden.core.AdmissionProof
+import dev.opengarden.core.Removal
 import java.io.Closeable
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
@@ -51,6 +53,10 @@ enum class Doing {
     SENT_TEXT,
     /** Replied to, or pressed a button on, one of this device's notifications. Once, quietly. */
     ANSWERED_NOTIFICATION,
+    /** A device joined the garden, let in by another member. Once, with Remove. */
+    JOINED,
+    /** This device took out a device that couldn't show it was let into the garden. Once. */
+    TURNED_AWAY,
 }
 
 /**
@@ -74,6 +80,8 @@ data class Activity(
     /** For [Doing.SENT_FILES]: where they were put here, for an Open or Show button. */
     val placed: List<String> = emptyList(),
     val at: Long = System.currentTimeMillis(),
+    /** What the button that stops it says, when it can be stopped: "Stop", or [ActivityWords.REMOVE] for a device that joined. */
+    val stopLabel: String = ActivityWords.STOP,
 )
 
 fun interface ActivityListener {
@@ -120,7 +128,8 @@ class Activities(private val clock: () -> Long = System::currentTimeMillis) {
      */
     private fun forgetOld() {
         val at = clock()
-        val over = now.values.filter { !it.ongoing }.sortedByDescending { it.at }
+        // A device that joined keeps its Remove until the person clears it.
+        val over = now.values.filter { !it.ongoing && it.doing != Doing.JOINED }.sortedByDescending { it.at }
         for ((index, activity) in over.withIndex()) {
             if (index >= KEEP_COUNT || at - activity.at > KEEP_MS) {
                 now.remove(activity.key, activity)
@@ -195,6 +204,29 @@ class Activities(private val clock: () -> Long = System::currentTimeMillis) {
         show(Activity("answered:$device", device, name, Doing.ANSWERED_NOTIFICATION, ActivityWords.answered(name, replied), app, quiet = true, at = clock()))
     }
 
+    // ---- What the garden itself says --------------------------------------------------------
+
+    /**
+     * [device] ([name]) joined the garden, let in by [byName] (null if this device doesn't know it)
+     * [how] ([AdmissionProof]): said on every device but the one that let it in, with Remove,
+     * which [remove] does. The person sees every device that comes in, whoever let it in.
+     */
+    fun joined(device: String, name: String, byName: String?, how: String, remove: () -> Unit) {
+        show(
+            Activity("joined:$device", device, name, Doing.JOINED, ActivityWords.joined(name), ActivityWords.addedBy(byName, how), stoppable = true, at = clock(), stopLabel = ActivityWords.REMOVE),
+            remove,
+        )
+    }
+
+    /** [device] isn't in the garden any more: a notice that it joined has nothing left to remove. */
+    fun left(device: String) = gone("joined:$device")
+
+    /** This device took [device] ([name]) out, as it couldn't show it was let in ([why], one of [Removal]'s). */
+    fun turnedAway(device: String, name: String, why: String) {
+        gone("joined:$device")
+        show(Activity("turned:$device", device, name, Doing.TURNED_AWAY, ActivityWords.turnedAway(name), ActivityWords.turnedAwayWhy(why), at = clock()))
+    }
+
     private fun tell(key: String, activity: Activity?) {
         for (listener in listeners) runCatching { listener.changed(key, activity) }
     }
@@ -230,6 +262,30 @@ object ActivityWords {
     fun playing(device: String) = "Playing on $device"
 
     fun camera(device: String, here: String) = "$device is using $here’s camera"
+
+    /** "Pixel 6a joined your garden". */
+    fun joined(device: String) = "$device joined your garden"
+
+    /** Who let it in, under [joined]: "Added by MacBook Pro". */
+    fun addedBy(by: String?, how: String): String = when (how) {
+        AdmissionProof.MERGE -> if (by != null) "Brought in by $by, with the rest of its garden" else "Brought in from another garden"
+        AdmissionProof.KEY -> "Let in through a device on an older version"
+        else -> if (by != null) "Added by $by" else "Added by another of your devices"
+    }
+
+    /** "Pixel 6a was taken out of your garden". */
+    fun turnedAway(device: String) = "${device.ifEmpty { "A device" }} was taken out of your garden"
+
+    fun turnedAwayWhy(why: String) = when (why) {
+        Removal.FORGED -> "What it showed to join was forged"
+        else -> "None of your devices could show it was let in"
+    }
+
+    /** The button that stops something. */
+    const val STOP = "Stop"
+
+    /** The button that takes a device that joined out again. */
+    const val REMOVE = "Remove"
 
     fun list(things: List<String>): String = when (things.size) {
         0 -> ""

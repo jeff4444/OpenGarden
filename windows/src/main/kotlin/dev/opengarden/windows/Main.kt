@@ -228,7 +228,7 @@ object WindowsHost : Host {
         val file = DesktopActivities.files(activity).firstOrNull()
         // Low priority (looked at): only in the notification centre. Shown again in the place of
         // the first (more files): no sound a second time.
-        shown.show(activity.key, activity.title, activity.text.orEmpty(), quiet = activity.quiet, silent = again, stoppable = activity.stoppable, file = file)
+        shown.show(activity.key, activity.title, activity.text.orEmpty(), quiet = activity.quiet, silent = again, stoppable = activity.stoppable, file = file, stopLabel = activity.stopLabel)
     }
 
     override fun activityAnswers(answers: ActivityAnswers) {

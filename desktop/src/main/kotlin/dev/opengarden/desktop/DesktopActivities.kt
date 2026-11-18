@@ -18,6 +18,7 @@
 
 package dev.opengarden.desktop
 
+import dev.opengarden.core.Member
 import dev.opengarden.core.activity.Activities
 import dev.opengarden.core.activity.Activity
 import dev.opengarden.core.activity.ActivityWords
@@ -100,12 +101,15 @@ class DesktopActivities(
      * devices do through the pages, and follows [live]'s sessions that send from here. [here] is
      * "this Mac" or "this PC"; [names] names a device by its id.
      */
-    fun start(services: DeviceServices, live: Live, here: String, names: (String) -> String?): Closeable {
+    fun start(services: DeviceServices, live: Live, here: String, member: Member, names: (String) -> String?): Closeable {
         host.activityAnswers(this)
         val telling = feed.listen { key, activity -> runCatching { host.notify(key, activity) } }
         services.activities = feed
+        // Every device that joins the garden, with Remove; every device this computer turns away.
+        val joining = feed.follow(member)
         val following = feed.follow(live, here, names)
         return Closeable {
+            joining.close()
             following.close()
             services.activities = null
             telling.close()

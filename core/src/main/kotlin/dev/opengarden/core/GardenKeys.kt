@@ -109,6 +109,14 @@ class GardenKeys internal constructor(
     private var own: AdmissionProof? = kept.own
     // Devices let in (by a proof taken here) since the key in use was made: they may hold it.
     private val since = HashSet(kept.since)
+    // The devices in the list this device was handed when it joined: there before it.
+    private val before = HashSet(kept.before)
+
+    /** The devices in the list this device was handed when it joined: there before it, so not news to it. */
+    @Synchronized
+    fun joinedWith(): Set<String> = HashSet(before)
+
+    internal fun joinedWith(ids: Collection<String>) = synchronized(this) { before += ids }
     // Proofs whose maker this device doesn't know yet: tried again whenever it learns more.
     private val waiting = ArrayList<AdmissionProof>()
 
@@ -504,7 +512,7 @@ class GardenKeys internal constructor(
     @Synchronized
     internal fun saved() = Saved(
         knownGardenId(), entries.map { it.saved() }, HashMap(joiners),
-        KeptProofs(admissions.filter { !registry.removed(it.proof.device) }, shown.values.toList(), own, since.toSet()),
+        KeptProofs(admissions.filter { !registry.removed(it.proof.device) }, shown.values.toList(), own, since.toSet(), before.toSet()),
     )
 
     /**
@@ -701,6 +709,8 @@ internal data class KeptProofs(
     val own: AdmissionProof? = null,
     /** Devices let in since the key in use was made. */
     val since: Set<String> = emptySet(),
+    /** The devices in the list this device was handed when it joined. */
+    val before: Set<String> = emptySet(),
 )
 
 /** A proof of admission taken, with the identity its maker was known by when it was checked. */

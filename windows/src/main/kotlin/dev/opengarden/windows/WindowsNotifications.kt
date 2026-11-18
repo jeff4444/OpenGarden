@@ -73,7 +73,7 @@ internal class WindowsNotifications(
      * centre only, with no banner or sound; [silent] shows it without a sound. [file], sent here,
      * gives it Show in Explorer.
      */
-    fun show(key: String, title: String, text: String, quiet: Boolean, silent: Boolean, stoppable: Boolean, file: File? = null) = queue.execute {
+    fun show(key: String, title: String, text: String, quiet: Boolean, silent: Boolean, stoppable: Boolean, file: File? = null, stopLabel: String = "Stop") = queue.execute {
         native.ask("notify.show") {
             put("key", key)
             put("title", title)
@@ -81,6 +81,8 @@ internal class WindowsNotifications(
             put("quiet", quiet)
             put("silent", silent)
             put("stoppable", stoppable)
+            // Remove, for a device that joined; a native layer from before it says Stop.
+            put("stopLabel", stopLabel)
             file?.let { put("file", it.absolutePath) }
         }
     }

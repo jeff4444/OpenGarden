@@ -158,7 +158,7 @@ fun desktopApp(host: Host, args: Array<String>) {
         // What other devices are doing with this computer: the panel's card and the system's notifications.
         val activities = remember {
             DesktopActivities(host, reveal = { file -> DesktopPageHost(desktop).reveal(file) }, opened = { panelAskedFor.value++ }).also { made ->
-                made.start(services, live, desktop.self) { id -> member.state.devices.firstOrNull { it.id == id }?.name }
+                made.start(services, live, desktop.self, member) { id -> member.state.devices.firstOrNull { it.id == id }?.name }
                 if (debug) made.debug(platform.folder, desktop.self)
             }
         }

@@ -75,7 +75,8 @@ class MacNotices(
             when {
                 activity.stoppable -> {
                     put("button", "stop")
-                    put("buttonTitle", "Stop")
+                    // Stop, or Remove for a device that joined.
+                    put("buttonTitle", activity.stopLabel)
                 }
                 DesktopActivities.files(activity).isNotEmpty() -> {
                     put("button", "show")

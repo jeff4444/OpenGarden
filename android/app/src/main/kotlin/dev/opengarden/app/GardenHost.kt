@@ -206,6 +206,8 @@ class GardenHost(private val context: Context) {
         // Told before the pages start serving, so nothing another device does here goes untold.
         services.activities = activities
         activities.follow(live, "this phone") { id -> state.value.devices.firstOrNull { it.id == id }?.name }
+        // Every device that joins the garden, with Remove; every device this phone turns away.
+        activities.follow(member)
         member.add(services)
         // What is fetched here from other devices lands in the phone's own Download folder.
         services.downloads = android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS)
