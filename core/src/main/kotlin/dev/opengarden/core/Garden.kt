@@ -288,6 +288,12 @@ class Registry(private val selfId: String, private val signer: Identity? = null)
     @Synchronized
     fun removal(id: String): DeviceRecord? = records[id]?.takeIf { it.removed }
 
+    /** Forgets every record but those [keep] says to: of a garden this device has followed into another. */
+    @Synchronized
+    internal fun keepOnly(keep: (DeviceRecord) -> Boolean) {
+        records.values.removeAll { !keep(it) }
+    }
+
     /**
      * Takes in records another member sent over its link ([from]). Returns the ones that changed
      * here. Each is taken only if it is signed by a member allowed to make it (see the class).
@@ -452,6 +458,36 @@ class Garden private constructor(val selfId: String, val registry: Registry, val
      * ([Removal.UP_TO]) and, if it wasn't the person's doing, [why].
      */
     fun remove(id: String, why: String? = null): DeviceRecord? = registry.remove(id, removal(why))
+
+    /**
+     * This device has just been let into this garden, carrying [old] (the garden it was in) over
+     * with its person's consent: it signs the consent, lets each of [old]'s members in with a proof
+     * of its own, brings their records and the earbuds along, and keeps [old]'s keys for its
+     * members to follow on (see [MergeConsent]).
+     */
+    internal fun absorb(old: Garden): MergeConsent {
+        val carried = old.keys.members().filterKeys { it != selfId && !old.registry.removed(it) }.toSortedMap()
+        val consent = MergeConsent(old.id, id, keys.current.id, selfId, System.currentTimeMillis(), carried).signed(identity)
+        keys.retire(old.keys, consent)
+        for ((device, key) in carried) keys.keep(keys.letIn(device, key, consent.invite(device), AdmissionProof.MERGE))
+        // Their own records, as they signed them; the earbuds, as this device's word.
+        registry.restore(old.registry.devices().filter { it.kind != DeviceKind.EARBUDS && it.id in carried })
+        for (buds in old.registry.devices().filter { it.kind == DeviceKind.EARBUDS }) registry.put(buds)
+        keys.joinedWith(carried.keys)
+        return consent
+    }
+
+    /**
+     * A device that merged this device's garden into another handed it [merged]: follow it there
+     * ([GardenKeys.follow]). The device list keeps the members carried over and the earbuds, and
+     * takes the new garden's. True if this device is now in the new garden.
+     */
+    internal fun follow(merged: Merged): Boolean {
+        if (!keys.follow(merged)) return false
+        registry.keepOnly { it.id == selfId || (!it.removed && (it.kind == DeviceKind.EARBUDS || it.id in merged.consent.members)) }
+        registry.merge(merged.gift.records)
+        return true
+    }
 
     internal fun removal(why: String?): Map<String, String> =
         mapOf(Removal.UP_TO to keys.current.generation.toString()) + (why?.let { mapOf(Removal.WHY to it) } ?: emptyMap())

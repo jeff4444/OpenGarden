@@ -27,3 +27,17 @@ internal fun Garden.asBeta3(): Garden {
     registry.put(self!!.copy(features = self!!.features - Garden.ADMITS))
     return this
 }
+
+/**
+ * [other], a member of another garden, let into [this] one as itself (its id and identity), as a
+ * device does to merge its garden into this one.
+ */
+internal fun Garden.letInAs(other: Garden): Garden {
+    val proof = keys.letIn(other.selfId, other.identity.publicKey, AdmissionProof.inviteId(Crypto.randomBytes(GardenKey.SIZE)))
+    keys.keep(proof)
+    val now = keys.current
+    val entry = KeyEntry(now.generation, now.key, now.creator, now.members, now.signature, sealed = now.sealed)
+    val joined = Garden.welcomed(other.self!!.copy(details = emptyMap(), features = emptySet()), registry.snapshot(), entry, id, other.identity, proof)
+    registry.merge(joined.registry.snapshot())
+    return joined
+}

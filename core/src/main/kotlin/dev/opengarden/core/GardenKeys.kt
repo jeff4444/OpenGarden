@@ -111,6 +111,8 @@ class GardenKeys internal constructor(
     private val since = HashSet(kept.since)
     // The devices in the list this device was handed when it joined: there before it.
     private val before = HashSet(kept.before)
+    // Gardens this one was merged out of: their keys, for their members to link on and follow.
+    private val retired = ArrayList(kept.retired)
 
     /** The devices in the list this device was handed when it joined: there before it, so not news to it. */
     @Synchronized
@@ -131,7 +133,70 @@ class GardenKeys internal constructor(
     @Synchronized
     fun all(): List<GardenKey> {
         val now = chosen()
-        return listOf(now.key) + entries.filter { it !== now }.sortedWith(OLDEST_FIRST.reversed()).map { it.key }
+        val held = listOf(now.key) + entries.filter { it !== now }.sortedWith(OLDEST_FIRST.reversed()).map { it.key }
+        // Last, the keys of gardens merged into this one: their members that haven't followed yet link on them.
+        return held + retired.flatMap { old -> old.keys.mapNotNull { it.entry()?.key } }.filter { it !in held }
+    }
+
+    /** The gardens this one was merged out of, by name. */
+    @Synchronized
+    fun retired(): Set<String> = retired.map { it.garden }.toSet()
+
+    /**
+     * This device's garden was merged into this one with [consent], out of [old]: its keys are
+     * kept to let its members that haven't followed yet link and follow, as are those of the
+     * gardens merged into it before.
+     */
+    @Synchronized
+    internal fun retire(old: GardenKeys, consent: MergeConsent) {
+        val (theirs, keys) = synchronized(old) { old.retired.toList() to old.entries.filter { it.confirmed }.map { it.saved() } }
+        retired += theirs.filter { gone -> retired.none { it.garden == gone.garden } }
+        retired += Retired(old.gardenId, keys, consent)
+    }
+
+    /**
+     * What to hand a member of [garden], a garden this one was merged out of, that hasn't followed:
+     * the consent, this garden's keys and its proofs ([Merged]). Null if it isn't such a garden.
+     */
+    @Synchronized
+    internal fun mergedFor(garden: String): Merged? =
+        retired.lastOrNull { it.garden == garden }?.let { Merged(it.consent, gift(), proofs()) }
+
+    /**
+     * A device that merged this device's garden into another handed it [merged]: follow, if the
+     * consent is signed by a member this device knows that isn't taken out, is for this garden,
+     * lists this device with its own identity, and comes with a chain of the new garden's keys
+     * that starts from the one it names (checked as that key's maker signed it, as [confirm] does,
+     * then each next one as [offer] does). Never back into a garden this one was merged out of.
+     * True if this device is now in the new garden; what it held of the old one is kept, so its
+     * members can follow in turn.
+     */
+    @Synchronized
+    internal fun follow(merged: Merged): Boolean {
+        val consent = merged.consent
+        if (provisional || consent.from != gardenId || consent.to == gardenId || retired.any { it.garden == consent.to }) return false
+        val byKey = known()[consent.by] ?: return false
+        if (registry.removed(consent.by) || !consent.signedBy(byKey)) return false
+        if (consent.members[selfId] != identity.publicKey) return false
+        if (merged.gift.garden != consent.to) return false
+        val anchor = merged.gift.chain.orEmpty().mapNotNull { it.entry() }.firstOrNull { it.id == consent.key } ?: return false
+        if (!selfSigned(consent.to, anchor.public(consent.to))) return false
+        retired += Retired(gardenId, entries.filter { it.confirmed }.map { it.saved() }, consent)
+        name = consent.to
+        entries.clear()
+        entries += anchor
+        joiners.clear()
+        since.clear()
+        shown.clear()
+        admissions.clear()
+        waiting.clear()
+        own = null
+        offer(merged.gift)
+        learn(merged.proofs.entries, merged.proofs.admissions)
+        own = admissions.firstOrNull { it.proof.device == selfId }?.proof
+        // Nothing of either garden is news here.
+        before += consent.members.keys + merged.gift.records.map { it.id }
+        return true
     }
 
     /** Devices that joined since a key listing them was made, with the identity each proved. */
@@ -512,7 +577,7 @@ class GardenKeys internal constructor(
     @Synchronized
     internal fun saved() = Saved(
         knownGardenId(), entries.map { it.saved() }, HashMap(joiners),
-        KeptProofs(admissions.filter { !registry.removed(it.proof.device) }, shown.values.toList(), own, since.toSet(), before.toSet()),
+        KeptProofs(admissions.filter { !registry.removed(it.proof.device) }, shown.values.toList(), own, since.toSet(), before.toSet(), retired.toList()),
     )
 
     /**
@@ -621,6 +686,8 @@ class GardenKeys internal constructor(
         const val NO: Byte = 6
         /** On [SecureChannel.KEYS]: where the sender is, and the members it is linked to ([Here]). */
         const val HERE: Byte = 7
+        /** On [SecureChannel.KEYS]: the garden the receiver's was merged into, for it to follow ([Merged]). */
+        const val MERGED: Byte = 8
 
         /** Other members' keys kept as proof of who they list. */
         private const val MAX_SHOWN = 16
@@ -638,6 +705,8 @@ class GardenKeys internal constructor(
         internal fun readRefusal(text: String): Refusal? = runCatching { json.decodeFromString<Refusal>(text) }.getOrNull()
         internal fun readHere(text: String): Here? = runCatching { json.decodeFromString<Here>(text) }.getOrNull()
         internal fun hereMessage(here: Here): ByteArray = SecureChannel.message(HERE, json.encodeToString(here))
+        internal fun readMerged(text: String): Merged? = runCatching { json.decodeFromString<Merged>(text) }.getOrNull()
+        internal fun mergedMessage(merged: Merged): ByteArray = SecureChannel.message(MERGED, json.encodeToString(merged))
 
         internal fun proofsMessage(proofs: Proofs): ByteArray = SecureChannel.message(PROOFS, json.encodeToString(proofs))
         internal fun refusalMessage(why: String): ByteArray = SecureChannel.message(NO, json.encodeToString(Refusal(why)))
@@ -711,6 +780,8 @@ internal data class KeptProofs(
     val since: Set<String> = emptySet(),
     /** The devices in the list this device was handed when it joined. */
     val before: Set<String> = emptySet(),
+    /** Gardens this one was merged out of. */
+    val retired: List<Retired> = emptyList(),
 )
 
 /** A proof of admission taken, with the identity its maker was known by when it was checked. */

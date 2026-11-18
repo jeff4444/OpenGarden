@@ -471,6 +471,86 @@ class Member(private val platform: Platform, private val changed: (State) -> Uni
     /** Stops waiting to be let in; the code shown stops working. */
     fun stopRequest() = inTurn { stopWaiting() }
 
+    /**
+     * For a device already in a garden that scanned another's code ([invite], an `OG2.` code):
+     * that garden's devices, so its person can say whether to merge the two, and whether it is
+     * this device's own garden after all ([Join.Preview.gardenId]). Nothing changes; the code stays
+     * good. Throws [java.io.IOException] if the member can't be reached or the code isn't good.
+     */
+    fun peek(invite: Invite): Join.Preview {
+        val self = inTurn { garden?.self } ?: error("not in a garden")
+        return Join.peek(invite, self)
+    }
+
+    /** The name of the garden this device is in, or null; for telling whether a code is its own garden's. */
+    val gardenId: String? get() = garden?.id
+
+    /**
+     * The person said yes to "Merge your two gardens?" for [invite]: this device joins that garden
+     * as itself (its id and identity), and carries its own garden over: every member, let in with
+     * a proof it signs, follows when it next links to a device that has merged; the earbuds come
+     * along; the old garden is retired (see [MergeConsent]). Throws [java.io.IOException] if the
+     * member showing the code can't be reached, and [IllegalStateException] for a code of this
+     * device's own garden, or of one merged into it before.
+     */
+    fun merge(invite: Invite) = inTurn {
+        val old = checkNotNull(garden) { "not in a garden" }
+        val self = checkNotNull(old.self) { "no record of this device" }
+        stopWaiting()
+        val joined = Join.accept(invite, self, old.identity)
+        mergeInto(old, joined)
+    }
+
+    /**
+     * For a computer already in a garden whose person chose to merge it with another: the code to
+     * show a phone of that garden, as [request] makes for a device in none. When the phone lets it
+     * in, this device merges its garden into the phone's ([merge]). Asking again makes a new code.
+     */
+    fun requestMerge(): String = inTurn {
+        val old = checkNotNull(garden) { "not in a garden" }
+        val self = checkNotNull(old.self) { "no record of this device" }
+        stopWaiting()
+        val waiting = Join.wait(self.copy(details = emptyMap(), features = emptySet()), platform.addresses(), old.identity)
+        this.waiting = waiting
+        thread(name = "garden-merging", isDaemon = true) {
+            val joined = runCatching { waiting.await() }.getOrNull() ?: return@thread
+            turn.execute {
+                if (this.waiting === waiting && garden === old) {
+                    this.waiting = null
+                    runCatching { mergeInto(old, joined) }
+                }
+            }
+        }
+        waiting.request.encode()
+    }
+
+    /** This device was let into [joined]'s garden, carrying [old] over: it moves there, and calls [old]'s members to follow. */
+    private fun mergeInto(old: Garden, joined: Join.Joined) {
+        val fresh = joined.garden
+        check(fresh.id != old.id) { "that code is of this device's own garden" }
+        check(fresh.id !in old.keys.retired()) { "that garden was merged into this one" }
+        fresh.absorb(old)
+        // The old garden's node and finding go; the new one's take their place. Where members were
+        // heard to be stays: the old garden's are called there, to follow.
+        hosting?.close()
+        hosting = null
+        rekeyLater?.cancel(false)
+        rekeyLater = null
+        discovery?.close()
+        discovery = null
+        node?.close()
+        node = null
+        for (feature in features.values) for (id in linkedBefore) featureTurn.execute { runCatching { feature.unlinked(id) } }
+        linkedBefore = emptySet()
+        garden = fresh
+        inviter = listOf(joined.memberHost) to joined.memberPort
+        save()
+        open(fresh)
+        publish()
+        reach()
+        for (feature in features.values) featureTurn.execute { runCatching { feature.devicesChanged() } }
+    }
+
     /** Lets in a device whose join request was scanned. Throws if it can't be reached. */
     fun admit(request: JoinRequest): DeviceRecord = inTurn {
         val garden = checkNotNull(garden) { "not in a garden" }

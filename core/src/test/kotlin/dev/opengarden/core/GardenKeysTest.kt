@@ -398,4 +398,42 @@ class GardenKeysTest {
         assertTrue(a.keys.strict())
         assertFalse(a.keys.needsNew())
     }
+
+    @Test
+    fun `a member follows its garden into another only by a consent one of its members signed, listing it, with the new garden's keys`() {
+        val one = Three(::phone)
+        val two = Garden.start(phone("Other phone"))
+        // A is let into garden two as itself, and carries garden one over.
+        val a = two.letInAs(one.a)
+        val consent = a.absorb(one.a)
+        assertEquals(setOf(one.b.selfId, one.r.selfId), consent.members.keys)
+        val merged = a.keys.mergedFor(one.a.id)!!
+        // A neighbour's consent: signed by a device no member of garden one knows.
+        val neighbour = Identity.create()
+        assertFalse(one.b.follow(merged.copy(consent = consent.copy(by = two.selfId).signed(neighbour))))
+        // One that leaves B out.
+        assertFalse(one.b.follow(merged.copy(consent = consent.copy(members = consent.members - one.b.selfId).signed(one.a.identity))))
+        // One that names a key not handed over.
+        assertFalse(one.b.follow(merged.copy(consent = consent.copy(key = "0000000000000000").signed(one.a.identity))))
+        // One changed on the way: A's signature no longer holds.
+        assertFalse(one.b.follow(merged.copy(consent = consent.copy(members = consent.members + (Registry.newDeviceId() to neighbour.publicKey)))))
+        // One for another garden than B's.
+        assertFalse(two.follow(merged))
+        assertEquals(one.a.id, one.b.id)
+
+        // The real one: B is in garden two, on its key, knowing its members.
+        assertTrue(one.b.follow(merged))
+        assertEquals(two.id, one.b.id)
+        assertEquals(a.keys.current.id, one.b.keys.current.id)
+        assertEquals(GardenKeys.Admission.MEMBER, one.b.keys.admit(two.selfId, two.identity.publicKey, two.key))
+        assertEquals(setOf(one.a.id), one.b.keys.retired())
+        // Garden two's members know B and R by A's proofs.
+        two.hear(a)
+        assertEquals(one.b.identity.publicKey, two.keys.members()[one.b.selfId])
+        assertEquals(AdmissionProof.MERGE, two.keys.proofs().admissions.first { it.device == one.r.selfId }.how)
+        // Never back into the garden it left.
+        val back = Merged(MergeConsent(two.id, one.a.id, one.a.keys.current.id, two.selfId, 0, mapOf(one.b.selfId to one.b.identity.publicKey)).signed(two.identity), one.a.keys.gift(), one.a.keys.proofs())
+        assertFalse(one.b.follow(back))
+        assertEquals(two.id, one.b.id)
+    }
 }

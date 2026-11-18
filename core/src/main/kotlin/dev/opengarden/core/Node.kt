@@ -310,6 +310,13 @@ class Node(
                 // On probation: not a member here yet, so nothing to say of keys.
                 !link.admitted -> Unit
                 !keys.eligible(link.peerId, link.identity) -> retire(link)
+                // Still in a garden merged into this one: hand it the way.
+                link.heard?.garden?.let { it in keys.retired() } == true -> if (!link.toldMerged) {
+                    keys.mergedFor(link.heard!!.garden)?.let {
+                        link.toldMerged = true
+                        link.send(SecureChannel.KEYS, GardenKeys.mergedMessage(it))
+                    }
+                }
                 link.heard?.let { keys.compare(it) == GardenKeys.Order.MINE_NEWER } == true -> link.send(SecureChannel.KEYS, keys.giftMessage())
                 state != null -> link.send(SecureChannel.KEYS, state)
             }
@@ -478,9 +485,35 @@ class Node(
                 events.refused(link.peerId, it.why.take(64), byThem = true)
             }
             GardenKeys.HERE -> if (link.admitted) here(link, text)
+            GardenKeys.MERGED -> {
+                val merged = GardenKeys.readMerged(text) ?: return
+                if (garden.follow(merged)) {
+                    // In the new garden now: say so on every link, and end those of devices that aren't members of it.
+                    events.keysChanged()
+                    events.devicesChanged(emptyList())
+                    rekeyed()
+                    reconcile()
+                }
+            }
             GardenKeys.STATE -> {
                 val theirs = GardenKeys.readState(text) ?: return
+                val before = link.heard
                 link.heard = theirs
+                // A member of a garden merged into this one, that hasn't followed: hand it the way.
+                if (theirs.garden in keys.retired()) {
+                    val merged = keys.mergedFor(theirs.garden)
+                    if (merged != null && !link.toldMerged && keys.eligible(link.peerId, link.identity)) {
+                        link.toldMerged = true
+                        link.send(SecureChannel.KEYS, GardenKeys.mergedMessage(merged))
+                    }
+                    return
+                }
+                // One that just followed: what it needs to know as a member of this garden.
+                if (before != null && before.garden in keys.retired() && theirs.garden == keys.gardenId) {
+                    link.send(SecureChannel.KEYS, GardenKeys.proofsMessage(keys.proofs()))
+                    link.send(DeviceListSync.CHANNEL, sync.hello())
+                    link.send(SecureChannel.KEYS, hereMessage())
+                }
                 when (keys.compare(theirs)) {
                     GardenKeys.Order.SAME -> if (keys.confirm(theirs)) {
                         events.keysChanged()
@@ -540,6 +573,8 @@ class Node(
         @Volatile var heard: KeyState? = null
         /** The key this end last handed over in answer to the other end's keys. */
         @Volatile var gave: String? = null
+        /** Whether this end has handed the other the garden its own was merged into. */
+        @Volatile var toldMerged = false
         @Volatile var retired = false
         private val since = System.currentTimeMillis()
         val localAddress: java.net.InetAddress? get() = socket.localAddress

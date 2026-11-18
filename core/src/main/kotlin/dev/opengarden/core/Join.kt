@@ -109,9 +109,16 @@ object Join {
         )
     }
 
-    /** What a device that scanned an invite says first: how it describes itself, and (1.0.0-beta.4) its identity. */
+    /**
+     * What a device that scanned an invite says first: how it describes itself, and (1.0.0-beta.4)
+     * its identity, or that it only wants to see the garden's devices ([peek]) before its person
+     * says whether to merge their own garden into this one.
+     */
     @Serializable
-    private data class Hello(val device: DeviceRecord, val identity: String? = null)
+    private data class Hello(val device: DeviceRecord, val identity: String? = null, val peek: Boolean? = null)
+
+    /** What a member's code leads to, before the person says whether to merge with it: the garden's name and devices. */
+    class Preview(val gardenId: String?, val devices: List<DeviceRecord>)
 
     /**
      * A member's invite (an `OG2.` code) and the listener behind it: one device may join through
@@ -164,6 +171,12 @@ object Join {
                     if (first.channel != CHANNEL) continue
                     val hello = json.decodeFromString<Hello>(first.body.toString(Charsets.UTF_8))
                     if (!hello.device.wellFormed() || hello.device.id == garden.selfId || garden.registry.removed(hello.device.id)) continue
+                    // Only a look at the garden's devices, for the person to say whether to merge: no key, and the code stays good.
+                    if (hello.peek == true) {
+                        val preview = welcome(garden, nodePort).copy(key = "", members = null, sig = null)
+                        channel.send(CHANNEL, json.encodeToString(preview).toByteArray(Charsets.UTF_8))
+                        continue
+                    }
                     // A version that makes no proof, joining a garden where every member shows one: it couldn't link.
                     if (hello.identity == null && garden.keys.strict()) continue
                     val proof = hello.identity?.let { garden.keys.letIn(hello.device.id, it, invite) }
@@ -215,6 +228,38 @@ object Join {
                 val garden = welcome.garden(device, identity, proof)
                 channel.send(CHANNEL, OK)
                 return Joined(garden, host, welcome.port)
+            } catch (e: IOException) {
+                last = e
+            } catch (e: Exception) {
+                last = IOException("the member's answer couldn't be read", e)
+            } finally {
+                runCatching { socket.close() }
+            }
+        }
+        throw last
+    }
+
+    /**
+     * On a device already in a garden that scanned [invite]: the garden the code is for, and its
+     * devices, without joining it, so its person can say whether to merge the two. The code stays
+     * good. A member on a version before merges hands its whole welcome over: only the list is read
+     * of it, and the device doesn't say it has it, so it isn't let in.
+     */
+    fun peek(invite: Invite, device: DeviceRecord, timeoutMs: Int = TIMEOUT_MS): Preview {
+        require(invite.oneTime) { "only a one-time code can be looked at" }
+        var last = IOException("the code has no address in it")
+        val oneTime = GardenKey(invite.key.base64UrlToBytes())
+        for (host in invite.hosts) {
+            val socket = Socket()
+            try {
+                socket.connect(InetSocketAddress(host, invite.port), timeoutMs)
+                socket.soTimeout = timeoutMs
+                val channel = SecureChannel.open(socket.getInputStream(), socket.getOutputStream(), oneTime, device.id, initiator = true)
+                channel.send(CHANNEL, json.encodeToString(Hello(device, peek = true)).toByteArray(Charsets.UTF_8))
+                val frame = channel.receive()
+                if (frame.channel != CHANNEL) throw IOException("the member didn't answer")
+                val welcome = json.decodeFromString<Welcome>(frame.body.toString(Charsets.UTF_8))
+                return Preview(welcome.garden, welcome.records.filter { !it.removed })
             } catch (e: IOException) {
                 last = e
             } catch (e: Exception) {
