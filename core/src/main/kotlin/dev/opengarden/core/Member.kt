@@ -184,6 +184,10 @@ class Member(private val platform: Platform, private val changed: (State) -> Uni
             }
             val record = garden.registry.find(id)
             if (record == null && now - waiting.second < NAME_WAIT_MS) continue
+            // Known so far only by its key: a better proof, naming who let it in, is likely on its
+            // way (seen on a PC: the notice said "a device on an older version" though the 6a that
+            // let the phone in runs this one). Wait for it as long as for a name.
+            if (waiting.first.how == AdmissionProof.KEY && now - waiting.second < NAME_WAIT_MS) continue
             joining.remove(id)
             val proof = waiting.first
             val byName = garden.registry.find(proof.by)?.name
@@ -290,7 +294,12 @@ class Member(private val platform: Platform, private val changed: (State) -> Uni
                 for (proof in proofs) {
                     if (proof.device == garden.selfId || proof.by == garden.selfId || proof.device in before) continue
                     if (now - proof.at > Registry.AHEAD_MS) continue
-                    joining.putIfAbsent(proof.device, proof to now)
+                    // The device may first be heard of only by holding the newest key (the
+                    // "older version" path, [AdmissionProof.KEY]); the member that let it in sends
+                    // its real proof a moment later. That one names who let it in: it replaces it.
+                    val waiting = joining[proof.device]
+                    if (waiting == null) joining[proof.device] = proof to now
+                    else if (waiting.first.how == AdmissionProof.KEY && proof.how != AdmissionProof.KEY) joining[proof.device] = proof to waiting.second
                 }
                 tellJoins(garden)
             }
