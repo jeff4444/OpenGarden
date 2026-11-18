@@ -19,6 +19,8 @@
 package dev.opengarden.app
 
 import dev.opengarden.core.Member
+import dev.opengarden.core.DeviceKind
+import dev.opengarden.core.hexToBytes
 import dev.opengarden.core.toHex
 import me.kavishdevar.librepods.core.bluetooth.aacp.types.MagicKeyType
 import me.kavishdevar.librepods.core.devices.AirPodsModel
@@ -53,8 +55,22 @@ fun describedForGarden(device: Device<*, *, *>): Member.Earbuds {
 
 /**
  * What lets another member tell these AirPods' broadcasts from anyone else's: their identity key
- * ("irk"), which they gave this phone. A Mac's own Bluetooth recognises AirPods it is paired with;
- * a Windows PC can't ask the AirPods for the key, so it learns it from the garden.
+ * ("irk"), and the key their broadcasts' private part is read with ("enc": in the ears, in the
+ * case, the lid), both of which they gave this phone. A Mac's own Bluetooth recognises AirPods it
+ * is paired with; a Windows PC can't ask the AirPods for them, and neither can a phone the AirPods
+ * haven't connected to since the app was installed, so both learn them from the garden
+ * ([gardenAirPodsKeys]). The garden is the person's own devices, linked and encrypted.
  */
-fun airPodsKeys(state: AppleState): Map<String, String> =
-    state.magicKeys[MagicKeyType.IRK]?.let { mapOf("irk" to it.toHex()) } ?: emptyMap()
+fun airPodsKeys(state: AppleState): Map<String, String> = buildMap {
+    state.magicKeys[MagicKeyType.IRK]?.let { put("irk", it.toHex()) }
+    state.magicKeys[MagicKeyType.ENC_KEY]?.let { put("enc", it.toHex()) }
+}
+
+/** The keys another member shared for the AirPods at [address] ([airPodsKeys]), as this phone stores them. */
+fun gardenAirPodsKeys(state: Member.State, address: String): Map<MagicKeyType, ByteArray> {
+    val record = state.devices.firstOrNull { it.kind == DeviceKind.EARBUDS && !it.removed && it.id.equals(address, ignoreCase = true) } ?: return emptyMap()
+    return buildMap {
+        record.details["irk"]?.let { runCatching { it.hexToBytes() }.getOrNull() }?.takeIf { it.size == 16 }?.let { put(MagicKeyType.IRK, it) }
+        record.details["enc"]?.let { runCatching { it.hexToBytes() }.getOrNull() }?.takeIf { it.size == 16 }?.let { put(MagicKeyType.ENC_KEY, it) }
+    }
+}

@@ -58,6 +58,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -73,6 +74,7 @@ import me.kavishdevar.librepods.audio.EldDecoder
 import me.kavishdevar.librepods.audio.WavWriter
 import dev.opengarden.app.PhoneHandoff
 import dev.opengarden.app.describedForGarden
+import dev.opengarden.app.gardenAirPodsKeys
 import me.kavishdevar.librepods.core.bluetooth.MacAddress
 import me.kavishdevar.librepods.core.bluetooth.aacp.types.ControlCommandIdentifier
 import me.kavishdevar.librepods.core.bluetooth.aacp.types.MagicKeyType
@@ -1046,6 +1048,9 @@ class LibrePodsService: Service() {
     private val handoffPhone = object : PhoneHandoff.Phone {
         override fun airPods(): List<AppleDevice> = devices.value.values.filterIsInstance<AppleDevice>()
 
+        override fun recognises(device: AppleDevice): Boolean =
+            irkMap[device.macAddress] != null && encKeyMap[device.macAddress] != null
+
         override fun heardAgo(device: AppleDevice): Long? = bleManager.heardAgo(device.macAddress)
 
         override fun here(device: AppleDevice): Boolean =
@@ -1197,6 +1202,30 @@ class LibrePodsService: Service() {
         )
         val garden = (application as me.kavishdevar.librepods.LibrePodsApplication).garden
         phoneHandoff = PhoneHandoff(this, garden, serviceCoroutineScope, handoffPhone)
+        // AirPods that haven't connected to this phone since the app was installed (a new phone in
+        // the garden, the app put on again) can't be heard: their broadcasts are read with keys they
+        // hand over on connecting. Without them hand-off never knew they were in the person's ears
+        // and never asked for them. Another member shared the keys in the garden: use those until
+        // the AirPods give this phone its own (which then take their place).
+        serviceCoroutineScope.launch {
+            combine(garden.state, devices) { state, known -> state to known }.collect { (state, known) ->
+                for (device in known.values.filterIsInstance<AppleDevice>()) {
+                    val shared = gardenAirPodsKeys(state, device.macAddress.value)
+                    val learnt = ArrayList<String>()
+                    shared[MagicKeyType.IRK]?.takeIf { irkMap[device.macAddress] == null }?.let {
+                        irkMap[device.macAddress] = it
+                        bleManager.updateIrkMap(irkMap)
+                        learnt += "identity"
+                    }
+                    shared[MagicKeyType.ENC_KEY]?.takeIf { encKeyMap[device.macAddress] == null }?.let {
+                        encKeyMap[device.macAddress] = it
+                        bleManager.updateEncKeyMap(encKeyMap)
+                        learnt += "status"
+                    }
+                    if (learnt.isNotEmpty()) phoneHandoff?.log("using the AirPods' ${learnt.joinToString(" and ")} key from the garden: they haven't connected to this phone yet")
+                }
+            }
+        }
         // The garden knows this phone's earbuds whether or not the app is open. (Saying the same again changes nothing.)
         serviceCoroutineScope.launch {
             while (isActive) {
