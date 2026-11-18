@@ -484,7 +484,8 @@ class Garden private constructor(val selfId: String, val registry: Registry, val
      */
     internal fun follow(merged: Merged): Boolean {
         if (!keys.follow(merged)) return false
-        registry.keepOnly { it.id == selfId || (!it.removed && (it.kind == DeviceKind.EARBUDS || it.id in merged.consent.members)) }
+        val consent = merged.consent
+        registry.keepOnly { it.id == selfId || (!it.removed && (it.kind == DeviceKind.EARBUDS || it.id in consent.members || it.id == consent.by)) }
         registry.merge(merged.gift.records)
         return true
     }

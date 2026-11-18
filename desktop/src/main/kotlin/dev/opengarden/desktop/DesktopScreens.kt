@@ -71,6 +71,7 @@ import dev.opengarden.core.Member
 import dev.opengarden.core.Qr
 import dev.opengarden.core.pages.Destination
 import dev.opengarden.ui.Banner
+import dev.opengarden.ui.PillButton
 import dev.opengarden.ui.DevicePagePane
 import dev.opengarden.ui.LocalDevicePages
 import dev.opengarden.ui.LocalPageHost
@@ -202,7 +203,19 @@ class DesktopClipboardView(val on: Boolean, val with: String, val last: String?,
 class DesktopEarbudsView(val id: String, val name: String, val picture: PictureOf, val line: String, val live: Boolean, val here: Boolean, val choices: List<Boolean>)
 
 /** What the add-a-device pane shows besides its fixed words. */
-class DesktopAdd(val code: Qr?, val problem: String?, val joined: String?)
+class DesktopAdd(
+    val code: Qr?,
+    val problem: String?,
+    val joined: String?,
+    /** Merging another garden with this one: the code to show a phone of it, once the person said yes; null before. */
+    val mergeCode: Qr? = null,
+    /** The person chose to merge another garden with this one: they are asked first. */
+    val onMerge: (() -> Unit)? = null,
+    /** They changed their mind while the code shows. */
+    val onStopMerge: (() -> Unit)? = null,
+    /** The two gardens became one, just now. */
+    val merged: Boolean = false,
+)
 
 /** The garden window: every device down the side, and one place at a time beside it. */
 @Composable
@@ -695,6 +708,29 @@ private fun ColumnScope.AddPane(add: DesktopAdd) {
                     Say("Open OpenGarden on it. It shows a code: scan that with a phone in your garden.", look.type.note, color = look.colors.quiet)
                 }
             }
+            // Two gardens made by mistake, or one for each device: one scan merges them.
+            if (add.onMerge != null) {
+                Card {
+                    Column(Modifier.padding(22.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Say("Another garden", look.type.cardTitle)
+                            Say(
+                                if (add.mergeCode != null) "On a phone in your other garden, tap Add a device, then A Mac or PC, and scan this code."
+                                else "Merge it with this one. A phone in that garden scans a code shown here.",
+                                look.type.note, color = look.colors.quiet,
+                            )
+                        }
+                        when {
+                            add.mergeCode != null -> {
+                                QrPicture(add.mergeCode, box = 236.dp, code = 200.dp)
+                                PillButton("Keep them apart", { add.onStopMerge?.invoke() }, strong = false)
+                            }
+                            else -> PillButton("Merge with another garden", add.onMerge, strong = false)
+                        }
+                    }
+                }
+            }
+            if (add.merged) Banner("Your two gardens are one.", "Devices that are off now join when they’re next on.", Modifier.widthIn(max = 560.dp))
             Card {
                 Column(Modifier.padding(22.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Say("Earbuds", look.type.cardTitle)

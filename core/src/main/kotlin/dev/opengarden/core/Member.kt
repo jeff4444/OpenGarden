@@ -132,17 +132,39 @@ class Member(private val platform: Platform, private val changed: (State) -> Uni
 
         /** This device took [device] ([name]) out: it couldn't show it was let in ([why], one of [Removal]'s). */
         fun turnedAway(device: String, name: String, why: String) {}
+
+        /**
+         * This device's garden was merged into another by [by] ([byName]) and it followed: it is
+         * now with [others], the new garden's devices that weren't in its own.
+         */
+        fun followed(by: String, byName: String?, others: List<String>) {}
     }
 
     private val noticeListeners = java.util.concurrent.CopyOnWriteArrayList<Notices>()
+    // Raised before anyone listened (the app's screens start after the garden): told to the first that does.
+    private val untold = ArrayList<(Notices) -> Unit>()
 
-    /** Tells [notices] what happens to the garden from now on, until the returned [Closeable] is closed. */
+    /**
+     * Tells [notices] what happens to the garden from now on, until the returned [Closeable] is
+     * closed; the first to listen also hears what happened before it did.
+     */
     fun listen(notices: Notices): Closeable {
-        noticeListeners += notices
+        val earlier = synchronized(untold) {
+            noticeListeners += notices
+            untold.toList().also { untold.clear() }
+        }
+        for (block in earlier) featureTurn.execute { runCatching { block(notices) } }
         return Closeable { noticeListeners -= notices }
     }
 
     private fun notice(block: (Notices) -> Unit) {
+        synchronized(untold) {
+            if (noticeListeners.isEmpty()) {
+                untold += block
+                while (untold.size > UNTOLD_KEPT) untold.removeAt(0)
+                return
+            }
+        }
         for (listener in noticeListeners) featureTurn.execute { runCatching { block(listener) } }
     }
 
@@ -272,6 +294,10 @@ class Member(private val platform: Platform, private val changed: (State) -> Uni
                 }
                 tellJoins(garden)
             }
+        }
+
+        override fun followed(consent: MergeConsent, byName: String?, others: List<String>) {
+            notice { it.followed(consent.by, byName, others) }
         }
 
         override fun forged(proofs: List<AdmissionProof>) {
@@ -896,6 +922,8 @@ class Member(private val platform: Platform, private val changed: (State) -> Uni
         private const val UNPROVEN_AFTER_MS = 120_000L
         /** How long a notice that a device joined waits for its record, to say its name. */
         private const val NAME_WAIT_MS = 10_000L
+        /** Notices kept for the first to listen. */
+        private const val UNTOLD_KEPT = 20
         private const val REKEY_AFTER_MS = 10_000L
 
         /** This device's IPv4 addresses on local networks, Wi-Fi and Ethernet before anything else. */

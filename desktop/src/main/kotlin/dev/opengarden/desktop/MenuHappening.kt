@@ -154,4 +154,5 @@ private fun icon(doing: Doing): ImageVector = when (doing) {
     Doing.ANSWERED_NOTIFICATION -> Icons.Bell
     Doing.JOINED -> Icons.Plus
     Doing.TURNED_AWAY -> Icons.Lock
+    Doing.MERGED -> Icons.Garden
 }

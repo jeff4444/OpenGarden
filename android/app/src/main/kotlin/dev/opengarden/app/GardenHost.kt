@@ -252,6 +252,15 @@ class GardenHost(private val context: Context) {
     /** Lets in a device whose join request was scanned (a Mac or a PC). Throws if it can't be reached. */
     suspend fun admit(request: JoinRequest): DeviceRecord = io { member.admit(request) }
 
+    /** Another garden's devices, from its code, for the person to say whether to merge the two. Throws if it can't be reached. */
+    suspend fun peek(invite: Invite): dev.opengarden.core.Join.Preview = io { member.peek(invite) }
+
+    /** The person said yes: this phone's garden merges into [invite]'s (see [Member.merge]). Throws if it can't be reached. */
+    suspend fun merge(invite: Invite) = io { member.merge(invite) }
+
+    /** The name of the garden this phone is in, or null. */
+    val gardenId: String? get() = member.gardenId
+
     /** Takes another device out of the garden. */
     suspend fun remove(id: String) = io { member.remove(id) }
 

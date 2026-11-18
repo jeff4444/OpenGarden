@@ -57,6 +57,8 @@ enum class Doing {
     JOINED,
     /** This device took out a device that couldn't show it was let into the garden. Once. */
     TURNED_AWAY,
+    /** This device's garden was merged into another, by one of its devices: it followed. Once. */
+    MERGED,
 }
 
 /**
@@ -221,6 +223,15 @@ class Activities(private val clock: () -> Long = System::currentTimeMillis) {
     /** [device] isn't in the garden any more: a notice that it joined has nothing left to remove. */
     fun left(device: String) = gone("joined:$device")
 
+    /**
+     * This device's garden was merged into another by [by] ([byName]), and it followed: it is now
+     * with [others] (their names). Said so a merge nobody here asked for (a member taken over) is
+     * seen; Remove on the merging device's page takes it out.
+     */
+    fun merged(by: String, byName: String?, others: List<String>) {
+        show(Activity("merged:$by", by, byName ?: "", Doing.MERGED, ActivityWords.merged(byName), ActivityWords.mergedWith(others), at = clock()))
+    }
+
     /** This device took [device] ([name]) out, as it couldn't show it was let in ([why], one of [Removal]'s). */
     fun turnedAway(device: String, name: String, why: String) {
         gone("joined:$device")
@@ -272,6 +283,12 @@ object ActivityWords {
         AdmissionProof.KEY -> "Let in through a device on an older version"
         else -> if (by != null) "Added by $by" else "Added by another of your devices"
     }
+
+    /** "Your garden was merged with another, by MacBook Pro". */
+    fun merged(by: String?) = if (by != null) "Your garden was merged with another, by $by" else "Your garden was merged with another"
+
+    /** "It now has Pixel 6a and Pixel Tablet too". */
+    fun mergedWith(others: List<String>) = if (others.isEmpty()) "Your devices are all in one garden now" else "It now has ${list(others)} too"
 
     /** "Pixel 6a was taken out of your garden". */
     fun turnedAway(device: String) = "${device.ifEmpty { "A device" }} was taken out of your garden"

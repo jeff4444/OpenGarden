@@ -33,4 +33,6 @@ fun Activities.follow(member: Member): Closeable = member.listen(object : Member
     override fun left(device: String) = this@follow.left(device)
 
     override fun turnedAway(device: String, name: String, why: String) = this@follow.turnedAway(device, name, why)
+
+    override fun followed(by: String, byName: String?, others: List<String>) = this@follow.merged(by, byName, others)
 })

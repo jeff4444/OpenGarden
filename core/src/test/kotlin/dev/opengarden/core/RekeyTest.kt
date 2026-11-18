@@ -1,5 +1,6 @@
 package dev.opengarden.core
 
+import dev.opengarden.core.activity.follow
 import java.io.File
 import java.net.ServerSocket
 import java.net.Socket
@@ -389,9 +390,14 @@ class RekeyTest {
         eventually("the earbuds came along") { g.p2.state.devices.any { it.kind == DeviceKind.EARBUDS && it.name == "AirPods Pro" } }
         // Everyone keeps its id: the 6a's garden lists the PC too, waiting for it.
         assertTrue(g.p2.state.devices.any { it.id == pcId })
-        // The PC comes back, still in the old garden, and follows.
+        // The PC comes back, still in the old garden, and follows, saying so.
         val pc = g.pcDevice.open()
+        val said = dev.opengarden.core.activity.Activities()
+        said.follow(pc)
         eventually("the PC follows, and links to everyone") { pc.gardenId == g.p2.gardenId && pc.state.linked.size == 4 }
+        eventually("the PC says its garden was merged, by whom, and with what") {
+            said.current.any { it.doing == dev.opengarden.core.activity.Doing.MERGED && it.title.endsWith("by Pixel 10 Pro") && it.text == "It now has Pixel 6a and Pixel Tablet too" }
+        }
         // Nobody is left in the old garden.
         assertTrue((four + pc).none { it.gardenId == old })
         assertEquals(old, Garden.load(g.pcDevice.file.readWhenFree())!!.keys.retired().single())

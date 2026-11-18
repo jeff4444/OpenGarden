@@ -77,6 +77,11 @@ class Node(
         fun healthChanged() {}
         /** Members said where they or others are ([whereabouts]): worth keeping. */
         fun whereaboutsChanged() {}
+        /**
+         * This device followed its garden into another, merged by [consent] on [byName]; [others]
+         * are the names of the new garden's devices that weren't in this one.
+         */
+        fun followed(consent: MergeConsent, byName: String?, others: List<String>) {}
     }
 
     /** When a member last showed this device its proofs of who is a member, by this device's clock; 0 if none has. */
@@ -487,10 +492,16 @@ class Node(
             GardenKeys.HERE -> if (link.admitted) here(link, text)
             GardenKeys.MERGED -> {
                 val merged = GardenKeys.readMerged(text) ?: return
+                // Named as this device knows them now: the one that merged, and the new garden's own devices.
+                val byName = garden.registry.find(merged.consent.by)?.name
+                val others = merged.gift.records.filter {
+                    !it.removed && it.kind != DeviceKind.EARBUDS && it.id !in merged.consent.members && it.id != merged.consent.by && it.id != garden.selfId
+                }.map { DeviceText.clean(it.name, DeviceText.NAME) }.sortedBy { it.lowercase() }
                 if (garden.follow(merged)) {
                     // In the new garden now: say so on every link, and end those of devices that aren't members of it.
                     events.keysChanged()
                     events.devicesChanged(emptyList())
+                    events.followed(merged.consent, byName, others)
                     rekeyed()
                     reconcile()
                 }

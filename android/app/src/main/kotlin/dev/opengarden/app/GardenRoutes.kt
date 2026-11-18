@@ -57,6 +57,9 @@ import dev.opengarden.core.JoinRequest
 import dev.opengarden.core.Member
 import dev.opengarden.core.Qr
 import dev.opengarden.ui.AddDeviceScreen
+import dev.opengarden.ui.MergeScreen
+import dev.opengarden.ui.MergeWords
+import dev.opengarden.ui.Merging
 import dev.opengarden.ui.AddView
 import dev.opengarden.helper.HelperLink
 import dev.opengarden.helper.HelperState
@@ -224,19 +227,56 @@ fun JoinScanRoute(onJoined: () -> Unit, onBack: () -> Unit) {
     }
 }
 
-/** A phone in the garden scanning the code a Mac or a PC shows, to let it in. */
+/**
+ * A phone in the garden scanning the code a Mac or a PC shows, to let it in; or another garden's
+ * code, to ask the person whether to merge the two gardens.
+ */
 @Composable
 fun MacScanRoute(onDone: () -> Unit, onBack: () -> Unit) {
     val host = LocalContext.current.app.garden
+    val state by host.state.collectAsState()
     val scope = rememberCoroutineScope()
     val camera = rememberAsk(scanNeeds)
     var scanning by remember { mutableStateOf<Scanning>(Scanning.Looking) }
+    // Another garden's code, and what it showed of its devices: the person is asked.
+    var other by remember { mutableStateOf<Pair<Invite, List<DeviceRecord>>?>(null) }
+    var merging by remember { mutableStateOf<Merging>(Merging.Asking) }
     Forgetting(scanning) { scanning = Scanning.Looking }
     GardenSurface {
+        val asking = other
+        if (asking != null) {
+            val (invite, theirs) = asking
+            BackHandler { other = null }
+            MergeScreen(
+                here = "this phone",
+                other = invite.fromName,
+                yours = state.devices,
+                theirs = theirs,
+                merging = merging,
+                onMerge = {
+                    merging = Merging.Working
+                    scope.launch {
+                        merging = try {
+                            host.merge(invite)
+                            onDone()
+                            Merging.Asking
+                        } catch (e: Exception) {
+                            Merging.Problem(MergeWords.couldNotReach(invite.fromName))
+                        }
+                    }
+                },
+                onKeepApart = {
+                    other = null
+                    merging = Merging.Asking
+                    scanning = Scanning.Looking
+                },
+            )
+            return@GardenSurface
+        }
         ScanScreen(
             step = null,
-            title = "Scan the computer’s code",
-            how = "Open OpenGarden on the Mac or PC. It shows a code: point this phone at it.",
+            title = "Scan the code",
+            how = "Open OpenGarden on the Mac or PC and point this phone at its code. To merge another garden with this one, point it at the code a phone there shows.",
             cameraAllowed = camera.granted,
             onAllowCamera = camera.ask,
             scanning = scanning,
@@ -248,6 +288,7 @@ fun MacScanRoute(onDone: () -> Unit, onBack: () -> Unit) {
                 // A problem with a way out stays until the person takes it.
                 if (scanning is Scanning.Working || (scanning as? Scanning.Problem)?.fix != null) return@CodeCamera
                 val request = JoinRequest.decode(text)
+                val invite = Invite.decode(text)
                 scanning = when {
                     request != null -> {
                         scope.launch {
@@ -255,13 +296,32 @@ fun MacScanRoute(onDone: () -> Unit, onBack: () -> Unit) {
                                 host.admit(request)
                                 onDone()
                                 Scanning.Working("${request.device.name} is in your garden.")
+                            } catch (e: dev.opengarden.core.Join.TooOldException) {
+                                Scanning.Problem("${request.device.name} runs an older version of OpenGarden. Update it, then show its code again.", fix = "Try again")
                             } catch (e: Exception) {
                                 Scanning.Problem("Couldn’t reach ${request.device.name}. Check that it’s on the same Wi-Fi as this phone, then try again.", fix = "Try again")
                             }
                         }
                         Scanning.Working("Letting ${request.device.name} in…")
                     }
-                    Invite.decode(text) != null -> Scanning.Problem("That code is for joining a garden, and this phone is already in one.")
+                    // Another garden's code: first a look at its devices, then the person is asked.
+                    invite != null && invite.oneTime -> {
+                        scope.launch {
+                            scanning = try {
+                                val preview = host.peek(invite)
+                                if (preview.gardenId != null && preview.gardenId == host.gardenId) {
+                                    Scanning.Problem(MergeWords.sameGarden(invite.fromName))
+                                } else {
+                                    other = invite to preview.devices
+                                    Scanning.Looking
+                                }
+                            } catch (e: Exception) {
+                                Scanning.Problem(MergeWords.couldNotReach(invite.fromName), fix = "Try again")
+                            }
+                        }
+                        Scanning.Working("Looking at ${invite.fromName}’s garden…")
+                    }
+                    invite != null -> Scanning.Problem(MergeWords.older(invite.fromName))
                     else -> Scanning.Problem("That isn’t an OpenGarden code.")
                 }
             }
