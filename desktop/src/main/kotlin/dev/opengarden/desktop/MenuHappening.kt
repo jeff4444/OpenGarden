@@ -125,8 +125,8 @@ private fun HappeningRow(activity: Activity, happening: MenuHappening) {
             }
         }
         if (activity.stoppable) {
-            Pressable({ happening.stop(activity.key) }, RoundedCornerShape(17.dp), look.colors.well, Modifier.height(34.dp), says = "Stop: ${activity.title}") {
-                Say("Stop", look.type.tinyLabel, Modifier.padding(horizontal = 12.dp))
+            Pressable({ happening.stop(activity.key) }, RoundedCornerShape(17.dp), look.colors.well, Modifier.height(34.dp), says = "${activity.stopLabel}: ${activity.title}") {
+                Say(activity.stopLabel, look.type.tinyLabel, Modifier.padding(horizontal = 12.dp))
             }
         }
         if (activity.doing == Doing.SENT_FILES && happening.canShow(activity)) {
@@ -152,4 +152,7 @@ private fun icon(doing: Doing): ImageVector = when (doing) {
     Doing.LOOKED -> Icons.Photos
     Doing.SENT_TEXT -> Icons.Messages
     Doing.ANSWERED_NOTIFICATION -> Icons.Bell
+    Doing.JOINED -> Icons.Plus
+    Doing.TURNED_AWAY -> Icons.Lock
+    Doing.MERGED -> Icons.Garden
 }

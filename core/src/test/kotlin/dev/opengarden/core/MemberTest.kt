@@ -1,5 +1,6 @@
 package dev.opengarden.core
 
+import dev.opengarden.core.activity.follow
 import java.io.File
 import java.nio.file.Files
 import kotlin.test.AfterTest
@@ -84,10 +85,12 @@ class MemberTest {
     }
 
     @Test
-    fun `a code from an older device, with the garden key in it, still joins`() {
-        val first = Device("MacBook Pro", DeviceKind.MAC).open()
-        eventually("the first knows it has no garden") { first.state.inGarden == false }
-        first.start()
+    fun `a code from an older device, with the garden key in it, still joins a garden from before proofs`() {
+        // A garden made by an older version: its first key lists nobody, and nobody makes proofs.
+        val mac = Device("MacBook Pro", DeviceKind.MAC)
+        File(mac.folder, "garden.json").writeText(Garden.open(GardenKey.create(), DeviceRecord(Registry.newDeviceId(), DeviceKind.MAC, "MacBook Pro")).save())
+        val first = mac.open()
+        eventually("the first opens its garden") { first.state.inGarden == true }
         val old = assertNotNull(Invite.decode(assertNotNull(first.inviteWithKey())))
         assertFalse(old.oneTime)
         val second = Device("Pixel 6a", DeviceKind.PHONE).open()
@@ -273,5 +276,88 @@ class MemberTest {
 
         // Something that isn't a picture, or is for a device nobody knows, is not kept.
         assertNull(latePictures.file("0000"))
+    }
+
+    @Test
+    fun `a device that joined through another member is on the next key, whoever makes it`() {
+        val aDevice = Device("Pixel 10 Pro", DeviceKind.PHONE)
+        val a = aDevice.open()
+        eventually("it knows it has no garden") { a.state.inGarden == false }
+        a.start()
+        val b = Device("MacBook Pro", DeviceKind.MAC).open()
+        b.join(Invite.decode(a.invite()!!)!!)
+        val d = Device("Pixel 6a", DeviceKind.PHONE).open()
+        d.join(Invite.decode(a.invite()!!)!!)
+        eventually("the Mac and the 6a are linked to the first") { a.state.linked.size == 2 }
+        // A tablet scans the Mac's code: the first knows it by the Mac's proof.
+        val c = Device("Pixel Tablet", DeviceKind.PHONE).open()
+        c.join(Invite.decode(b.invite()!!)!!)
+        val cId = c.state.selfId
+        eventually("the first knows the tablet") { a.state.devices.any { it.id == cId } }
+        val known = Garden.load(File(aDevice.folder, "garden.json").readText())!!
+        assertEquals(b.state.selfId, known.keys.proofs().admissions.single { it.device == cId }.by)
+        val before = a.state.keyId
+        a.remove(d.state.selfId)
+        eventually("the first makes a new key, and the tablet has it") { a.state.keyId != before && c.state.keyId == a.state.keyId }
+        val made = Garden.load(File(aDevice.folder, "garden.json").readText())!!.keys.current
+        assertTrue(cId in made.members!!)
+    }
+
+    @Test
+    fun `members that never found each other link anyway - each says where it and the members it is linked to are`() {
+        val a = Device("Pixel 10 Pro", DeviceKind.PHONE).open()
+        eventually("it knows it has no garden") { a.state.inGarden == false }
+        a.start()
+        // These devices find nobody by themselves: each joins through the first, and links to it.
+        val b = Device("MacBook Pro", DeviceKind.MAC).open()
+        b.join(Invite.decode(a.invite()!!)!!)
+        val c = Device("Desktop", DeviceKind.PC).open()
+        c.join(Invite.decode(a.invite()!!)!!)
+        eventually("each is linked to the two others") { listOf(a, b, c).all { it.state.linked.size == 2 } }
+        assertEquals(LinkHealth.State.LINKED, b.state.health[c.state.selfId]?.state)
+    }
+
+    @Test
+    fun `the garden says why a member isn't connected`() {
+        val a = Device("Pixel 10 Pro", DeviceKind.PHONE).open().also { it.retryEveryMs = 200 }
+        eventually("it knows it has no garden") { a.state.inGarden == false }
+        a.start()
+        val macDevice = Device("MacBook Pro", DeviceKind.MAC)
+        val b = macDevice.open()
+        b.join(Invite.decode(a.invite()!!)!!)
+        eventually("linked") { a.state.linked.size == 1 }
+        val bId = b.state.selfId
+        assertEquals(LinkHealth.State.LINKED, a.state.health[bId]?.state)
+        // The Mac goes away: called where it was, it doesn't answer.
+        b.close()
+        eventually("the phone can't reach it") { a.state.health[bId]?.state == LinkHealth.State.UNREACHABLE }
+    }
+
+    @Test
+    fun `every other member says a device joined, and who let it in, and Remove takes it out`() {
+        val a = Device("Jeff's MacBook Pro", DeviceKind.MAC).open()
+        eventually("it knows it has no garden") { a.state.inGarden == false }
+        a.start()
+        val b = Device("Desktop", DeviceKind.PC).open()
+        val heardB = dev.opengarden.core.activity.Activities().also { it.follow(b) }
+        val heardA = dev.opengarden.core.activity.Activities().also { it.follow(a) }
+        b.join(Invite.decode(a.invite()!!)!!)
+        eventually("linked") { a.state.linked.size == 1 && b.state.linked.size == 1 }
+        // The 6a joins through the Mac; the PC says so.
+        val c = Device("Jeff's Pixel 6a", DeviceKind.PHONE).open()
+        val heardC = dev.opengarden.core.activity.Activities().also { it.follow(c) }
+        c.join(Invite.decode(a.invite()!!)!!)
+        val cId = c.state.selfId
+        eventually("the PC says the 6a joined") { heardB.current.any { it.key == "joined:$cId" } }
+        val notice = heardB.current.single { it.key == "joined:$cId" }
+        assertEquals("Jeff's Pixel 6a joined your garden", notice.title)
+        assertEquals("Added by Jeff's MacBook Pro", notice.text)
+        // Not the Mac, which let it in, and not the 6a, of the devices there before it.
+        Thread.sleep(300)
+        assertTrue(heardA.current.none { it.doing == dev.opengarden.core.activity.Doing.JOINED })
+        assertTrue(heardC.current.none { it.doing == dev.opengarden.core.activity.Doing.JOINED })
+        // Remove, on the PC: the 6a is out everywhere.
+        heardB.stop("joined:$cId")
+        eventually("the 6a has left the garden") { c.state.inGarden == false && a.state.devices.none { it.id == cId } }
     }
 }

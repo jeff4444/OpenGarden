@@ -17,6 +17,15 @@ class WordingTest {
         assertEquals("Just this phone so far.", Wording.summary(1, emptyList()))
         assertEquals("Five devices, all in sync.", Wording.summary(5, emptyList()))
         assertEquals("Five devices. Pixel 6a isn’t connected.", Wording.summary(5, listOf("Pixel 6a")))
+        assertEquals(
+            "Five devices. Desktop isn’t connected: can’t reach it.",
+            Wording.summary(5, listOf("Desktop"), why = Wording.reason(dev.opengarden.core.LinkHealth(dev.opengarden.core.LinkHealth.State.UNREACHABLE))),
+        )
+        assertEquals(
+            "Refused, as nothing shows it was let in",
+            Wording.reasonLine(dev.opengarden.core.LinkHealth(dev.opengarden.core.LinkHealth.State.REFUSED_HERE, dev.opengarden.core.Refusal.UNPROVEN)),
+        )
+        assertEquals(null, Wording.reason(dev.opengarden.core.LinkHealth(dev.opengarden.core.LinkHealth.State.LINKED)))
         assertEquals("Five devices. Two aren’t connected.", Wording.summary(5, listOf("Pixel 6a", "Mac")))
         assertEquals("12 devices, all in sync.", Wording.summary(12, emptyList()))
     }

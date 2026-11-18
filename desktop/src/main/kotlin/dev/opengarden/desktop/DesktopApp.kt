@@ -51,6 +51,7 @@ import dev.opengarden.core.PictureShare
 import dev.opengarden.core.Qr
 import dev.opengarden.core.live.LiveService
 import dev.opengarden.ui.ConfirmSheet
+import dev.opengarden.ui.MergeWords
 import dev.opengarden.ui.LocalLook
 import dev.opengarden.ui.PictureOf
 import dev.opengarden.ui.Wording
@@ -158,7 +159,7 @@ fun desktopApp(host: Host, args: Array<String>) {
         // What other devices are doing with this computer: the panel's card and the system's notifications.
         val activities = remember {
             DesktopActivities(host, reveal = { file -> DesktopPageHost(desktop).reveal(file) }, opened = { panelAskedFor.value++ }).also { made ->
-                made.start(services, live, desktop.self) { id -> member.state.devices.firstOrNull { it.id == id }?.name }
+                made.start(services, live, desktop.self, member) { id -> member.state.devices.firstOrNull { it.id == id }?.name }
                 if (debug) made.debug(platform.folder, desktop.self)
             }
         }
@@ -648,6 +649,34 @@ private fun InGarden(
     }
     val joined = state.devices.firstOrNull { it.id !in before && it.kind != DeviceKind.EARBUDS }?.name.takeIf { place == Place.Add }
 
+    // Merging another garden with this one: asked first, then a code is shown while the pane is open.
+    var askingMerge by remember { mutableStateOf(false) }
+    var merging by remember { mutableStateOf(false) }
+    var mergeCode by remember { mutableStateOf<String?>(null) }
+    var mergedFrom by remember { mutableStateOf<String?>(null) }
+    val gardenNow = member.gardenId
+    LaunchedEffect(merging, place == Place.Add) {
+        mergeCode = null
+        if (!merging || place != Place.Add) return@LaunchedEffect
+        val from = gardenNow
+        var madeFor: List<String>? = null
+        while (member.gardenId == from) {
+            val addresses = withContext(Dispatchers.IO) { runCatching { member.addresses() }.getOrDefault(emptyList()) }
+            if (addresses != madeFor) {
+                madeFor = addresses
+                mergeCode = withContext(Dispatchers.IO) { runCatching { member.requestMerge() }.getOrNull() }
+                if (debug && mergeCode != null) println("MERGE-CODE $mergeCode")
+            }
+            delay(1_000)
+        }
+        // The two are one.
+        mergedFrom = from
+        merging = false
+    }
+    DisposableEffect(merging) {
+        onDispose { if (merging) thread { runCatching { member.stopRequest() } } }
+    }
+
     DesktopGardenScreen(
         state = state,
         place = place,
@@ -656,6 +685,13 @@ private fun InGarden(
             code = remember(invite) { invite?.takeIf { it.isNotEmpty() }?.let(Qr::encode) },
             problem = "Connect ${desktop.self} to Wi-Fi to add a device. The two need to be on the same network.".takeIf { invite == "" },
             joined = joined,
+            mergeCode = remember(mergeCode) { mergeCode?.let(Qr::encode) }.takeIf { merging },
+            onMerge = { askingMerge = true },
+            onStopMerge = {
+                merging = false
+                thread { runCatching { member.stopRequest() } }
+            },
+            merged = mergedFrom != null && mergedFrom != gardenNow,
         ),
         onRemove = { removing = it },
         clipboard = clipboard,
@@ -666,6 +702,20 @@ private fun InGarden(
         atLogin = atLogin,
         onAtLogin = onAtLogin,
     )
+
+    if (askingMerge) {
+        ConfirmSheet(
+            title = MergeWords.TITLE,
+            body = MergeWords.howHere(desktop.self),
+            yes = "Show the code",
+            onYes = {
+                askingMerge = false
+                merging = true
+            },
+            onNo = { askingMerge = false },
+            danger = false,
+        )
+    }
 
     val id = removing
     val record = state.devices.firstOrNull { it.id == id }

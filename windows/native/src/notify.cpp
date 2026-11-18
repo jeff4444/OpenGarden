@@ -15,12 +15,13 @@
 //
 //   notify.setup {icon?, app?}     the app ID, with its icon (a PNG), the class Windows calls back
 //                                  and the shortcut. Answers whether notifications are on.
-//   notify.show {key, title, text, quiet?, silent?, stoppable?, file?}
+//   notify.show {key, title, text, quiet?, silent?, stoppable?, stopLabel?, file?}
 //                                  one notification, replacing any of the same key; quiet goes
 //                                  straight into the centre, with no banner or sound, silent
-//                                  just makes no sound (shown again, in its place); Stop when
-//                                  stoppable, Show in Explorer for a [file] sent here (shown
-//                                  from here, in its folder: see Activator)
+//                                  just makes no sound (shown again, in its place); Stop (or
+//                                  stopLabel: Remove, for a device that joined) when stoppable,
+//                                  Show in Explorer for a [file] sent here (shown from here, in
+//                                  its folder: see Activator)
 //   notify.remove {key}            takes it away, from the notification centre too
 //   on notify.answered {key, action}  stop, open (a click on it), shown (Explorer has the file)
 //   on notify.cleared {key}        the person dismissed one, or cleared it from the centre
@@ -306,7 +307,9 @@ void show(JsonObject const& ask, Answer const& answer) {
     if (std::wstring words = text(ask, L"text"); !words.empty()) body += L"<text>" + xml(words) + L"</text>";
     body += L"</binding></visual>";
     std::wstring actions;
-    if (flag(ask, L"stoppable")) actions += L"<action content=\"Stop\" arguments=\"" + xml(L"stop " + key) + L"\"/>";
+    std::wstring stopLabel = text(ask, L"stopLabel");
+    if (stopLabel.empty()) stopLabel = L"Stop";
+    if (flag(ask, L"stoppable")) actions += L"<action content=\"" + xml(stopLabel) + L"\" arguments=\"" + xml(L"stop " + key) + L"\"/>";
     // Files sent here: their folder opens, with one of them chosen.
     std::wstring file = text(ask, L"file");
     if (!file.empty()) actions += L"<action content=\"Show in Explorer\" arguments=\"" + xml(L"show " + key) + L"\"/>";

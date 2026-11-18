@@ -433,6 +433,17 @@ fun AddDeviceScreen(view: AddView, onClose: () -> Unit, onScanMac: () -> Unit, o
                         Say("Scan", look.type.noteStrong, Modifier.clip(RoundedCornerShape(16.dp)).background(look.colors.accent).padding(horizontal = 14.dp, vertical = 8.dp), color = look.colors.onAccent)
                     }
                 }
+                // Two gardens made by mistake, or one for each device: one scan merges them.
+                Pressable(onScanMac, RoundedCornerShape(24.dp), look.colors.card, Modifier.fillMaxWidth().heightIn(min = 84.dp), align = Alignment.CenterStart) {
+                    Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                        Box(Modifier.size(56.dp).clip(CircleShape).background(look.colors.well), contentAlignment = Alignment.Center) { Icon(Icons.Garden, look.colors.accent, 26.dp) }
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Say("Another garden", look.type.cardTitle)
+                            Say("Merge it with this one: scan the code a phone there shows when you add a device.", look.type.note, color = look.colors.quiet)
+                        }
+                        Say("Scan", look.type.noteStrong, Modifier.clip(RoundedCornerShape(16.dp)).background(look.colors.well).padding(horizontal = 14.dp, vertical = 8.dp))
+                    }
+                }
                 Pressable(onPairEarbuds, RoundedCornerShape(24.dp), look.colors.card, Modifier.fillMaxWidth().heightIn(min = 84.dp), align = Alignment.CenterStart) {
                     Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                         DevicePicture(PictureOf(DeviceKind.EARBUDS), Modifier.size(56.dp))

@@ -16,12 +16,12 @@ class SignedListTest {
     /** A phone, a Mac and an attacker's device, members of one garden, each knowing the others. */
     private class Garden3(phone: (String) -> DeviceRecord) {
         val phone = Garden.start(phone("Pixel 10 Pro"))
-        val mac = Garden.open(this.phone.key, phone("MacBook Pro").copy(kind = DeviceKind.MAC))
-        val evil = Garden.open(this.phone.key, phone("Stolen tablet"))
+        val mac = this.phone.letIn(phone("MacBook Pro").copy(kind = DeviceKind.MAC))
+        val evil = this.phone.letIn(phone("Stolen tablet"))
         val all = listOf(this.phone, mac, evil)
 
         init {
-            repeat(2) { for (x in all) for (y in all) x.registry.merge(y.registry.snapshot()) }
+            repeat(2) { for (x in all) for (y in all) x.hear(y) }
         }
     }
 

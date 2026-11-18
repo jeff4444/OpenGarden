@@ -1,5 +1,6 @@
 package dev.opengarden.core
 
+import dev.opengarden.core.activity.follow
 import java.io.File
 import java.net.ServerSocket
 import java.net.Socket
@@ -69,7 +70,13 @@ class RekeyTest {
         override fun discover(gardenId: String, selfId: String, port: Int, found: (String, List<String>, Int) -> Unit): Member.Discovery? =
             if (onLan) lan.look(gardenId, selfId, port, found) else null
         val file get() = File(folder, "garden.json")
-        fun open() = Member(this).also { it.rekeyAfterMs = 100; members += it }
+        fun open() = Member(this).also {
+            it.rekeyAfterMs = 100
+            it.probationMs = 300
+            it.unprovenAfterMs = 500
+            it.retryEveryMs = 300
+            members += it
+        }
     }
 
     private fun eventually(what: String, check: () -> Boolean) {
@@ -88,11 +95,13 @@ class RekeyTest {
 
     /**
      * Whether [node] gets a link to the member at [port] that lasts. Its own end may think it is
-     * linked for a moment: the member hears who it is only then, and closes the link if it refuses.
+     * linked for a moment: the member hears who it is only then, and closes the link if it refuses,
+     * at once or after the probation a device it doesn't know has to show it was let in.
      */
     private fun lasts(node: Node, port: Int): Boolean {
         node.connect(here, port)
-        Thread.sleep(300)
+        // A device the member doesn't know is on probation (300 ms here) before it is turned away.
+        Thread.sleep(800)
         return node.linked().isNotEmpty()
     }
 
@@ -244,6 +253,165 @@ class RekeyTest {
             setOf(g.a.state.keyId, g.b.state.keyId, pc.state.keyId).size == 1 && pc.state.keyId != tabletKept.keys.current.id
         }
         assertFalse(lasts(keptNode(tabletKept), pc.port()))
+    }
+
+    @Test
+    fun `the 17 November garden converges by itself - one key, every pair linked, the PC with the new 6a`() {
+        val g = Incident()
+        val devices = listOf(
+            g.pc to Device("Desktop", DeviceKind.PC), g.mac to Device("MacBook Pro", DeviceKind.MAC),
+            g.tablet to Device("Pixel Tablet"), g.new10 to Device("Pixel 10 Pro"), g.new6a to Device("Pixel 6a"),
+        )
+        for ((garden, device) in devices) device.file.writeText(garden.save())
+        val opened = devices.map { it.second.open() }
+        val pc = opened[0]
+        val new6a = g.new6a.selfId
+        eventually("every device is on the garden's newest key and linked to the four others") {
+            opened.all { it.state.keyId == g.gen4.id && it.state.linked.size == 4 }
+        }
+        assertTrue(new6a in pc.state.linked)
+        // Nobody made another key to get there, and the PC keeps what it learnt.
+        Thread.sleep(500)
+        assertTrue(opened.all { it.state.keyId == g.gen4.id })
+        val saved = Garden.load(devices[0].second.file.readWhenFree())!!
+        assertEquals(g.gen4.id, saved.keys.current.id)
+        assertEquals(g.members.map { it.selfId }.toSet(), saved.keys.members().keys)
+    }
+
+    /** [this] key, as a device handed it would hold it. */
+    private fun KeyEntry.copy() = KeyEntry(generation, key, creator, members, signature, sealed = sealed)
+
+    /** Whether every one of [devices]' saved gardens has [id] taken out. */
+    private fun removedEverywhere(id: String, vararg devices: Device) =
+        devices.all { d -> runCatching { Garden.load(d.file.readWhenFree())!!.registry.removed(id) }.getOrDefault(false) }
+
+    @Test
+    fun `a device that shows a forged proof of admission is turned away, and taken out on every member`() {
+        val g = Three()
+        val before = g.a.state.keyId
+        val a = Garden.load(g.phone.file.readWhenFree())!!
+        // A stranger that got hold of the garden's key (from a member that leaked it, say) says A
+        // let it in, signing that itself.
+        val strangerId = Registry.newDeviceId()
+        val identity = Identity.create()
+        val forged = AdmissionProof(a.id, strangerId, identity.publicKey, "made up", System.currentTimeMillis(), a.selfId).signed(identity)
+        val stranger = Garden.welcomed(DeviceRecord(strangerId, DeviceKind.PHONE, "Stranger"), a.registry.snapshot(), a.keys.current.copy(), a.id, identity, forged)
+        assertFalse(lasts(keptNode(stranger), g.a.port()))
+        assertFalse(strangerId in g.a.state.linked)
+        eventually("every member has taken it out") { removedEverywhere(strangerId, g.phone, g.mac, g.lost) }
+        eventually("and the garden moves to a key it never held") { g.a.state.keyId != before && g.b.state.keyId == g.a.state.keyId }
+    }
+
+    @Test
+    fun `a device that got in through one member without a proof is taken out on every member, that one included`() {
+        val g = Three()
+        val before = g.a.state.keyId
+        // The lost phone plays a member that let a device in as 1.0.0-beta.3 did, without a proof:
+        // its app is closed, and its garden run by hand.
+        val rId = g.r.state.selfId
+        g.r.close()
+        eventually("the lost phone is away") { rId !in g.a.state.linked && rId !in g.b.state.linked }
+        val r = Garden.load(g.lost.file.readWhenFree())!!
+        val rNode = keptNode(r)
+        val sneakId = Registry.newDeviceId()
+        val identity = Identity.create()
+        val sneak = Garden.welcomed(DeviceRecord(sneakId, DeviceKind.PHONE, "Sneaky phone"), r.registry.snapshot(), r.keys.current.copy(), r.id, identity)
+        r.keys.takeAsJoined(sneakId, identity.publicKey)
+        val sneakNode = keptNode(sneak)
+        assertTrue(sneakNode.connect(here, rNode.port))
+        eventually("the lost phone has its record") { r.registry.find(sneakId) != null }
+        // The lost phone links to the others again, and passes the record on.
+        assertTrue(rNode.connect(here, g.a.port()))
+        assertTrue(rNode.connect(here, g.b.port()))
+        eventually("every member takes it out, the one it reached too") { removedEverywhere(sneakId, g.phone, g.mac) && r.registry.removed(sneakId) }
+        eventually("that one ends its link") { sneakId !in rNode.linked() }
+        eventually("the garden moves to a key it never held") { g.a.state.keyId != before && g.b.state.keyId == g.a.state.keyId }
+        assertTrue(sneakId !in g.a.state.devices.map { it.id })
+    }
+
+    /** Two gardens on one network: a phone that starts one with earbuds, a Mac and a PC; and a phone that starts another, and a tablet. */
+    private inner class TwoGardens {
+        val pcDevice = Device("Desktop", DeviceKind.PC)
+        val macDevice = Device("MacBook Pro", DeviceKind.MAC)
+        val p1 = Device("Pixel 10 Pro").open()
+        val mac = macDevice.open()
+        val pc = pcDevice.open()
+        val p2 = Device("Pixel 6a").open()
+        val tablet = Device("Pixel Tablet").open()
+
+        init {
+            eventually("the phones know they have no garden") { p1.state.inGarden == false && p2.state.inGarden == false }
+            p1.start()
+            p1.earbuds(listOf(Member.Earbuds("AA:BB:CC:DD:EE:FF", "AirPods Pro", "AirPods Pro 3")))
+            mac.join(Invite.decode(p1.invite()!!)!!)
+            pc.join(Invite.decode(p1.invite()!!)!!)
+            p2.start()
+            tablet.join(Invite.decode(p2.invite()!!)!!)
+            eventually("each garden is linked within itself") {
+                listOf(p1, mac, pc).all { it.state.linked.size == 2 } && p2.state.linked.size == 1 && tablet.state.linked.size == 1
+            }
+        }
+    }
+
+    @Test
+    fun `two gardens on one network stay apart, and a look at the other's devices changes nothing`() {
+        val g = TwoGardens()
+        Thread.sleep(800)
+        assertTrue(listOf(g.p1, g.mac, g.pc).all { it.state.linked.none { id -> id == g.p2.state.selfId || id == g.tablet.state.selfId } })
+        assertEquals(2, g.p2.state.devices.size)
+        assertNotEquals(g.p1.gardenId, g.p2.gardenId)
+        // The Pixel 10 Pro scans the 6a's code: it sees the other garden's devices, and that's all.
+        val code = Invite.decode(g.p2.invite()!!)!!
+        val preview = g.p1.peek(code)
+        assertEquals(setOf("Pixel 6a", "Pixel Tablet"), preview.devices.map { it.name }.toSet())
+        assertEquals(g.p2.gardenId, preview.gardenId)
+        Thread.sleep(500)
+        assertEquals(2, g.p2.state.devices.size)
+        assertEquals(4, g.p1.state.devices.size)
+        assertNotEquals(g.p1.gardenId, g.p2.gardenId)
+        // And the code is still good: the person may say yes after looking.
+        g.p1.merge(code)
+        eventually("the two gardens are one") { g.p2.state.devices.size == 6 }
+    }
+
+    @Test
+    fun `two gardens merge with the person's consent - every device in one garden, the earbuds too, and one that was away follows when back`() {
+        val g = TwoGardens()
+        val old = g.p1.gardenId
+        val pcId = g.pc.state.selfId
+        // The PC is away while it happens.
+        g.pc.close()
+        eventually("the PC is away") { pcId !in g.p1.state.linked && pcId !in g.mac.state.linked }
+        g.p1.merge(Invite.decode(g.p2.invite()!!)!!)
+        val four = listOf(g.p1, g.mac, g.p2, g.tablet)
+        eventually("the phone and the Mac are in the 6a's garden, all four linked, on one key") {
+            four.all { it.gardenId == g.p2.gardenId && it.state.linked.size == 3 } && four.map { it.state.keyId }.toSet().size == 1
+        }
+        eventually("the earbuds came along") { g.p2.state.devices.any { it.kind == DeviceKind.EARBUDS && it.name == "AirPods Pro" } }
+        // Everyone keeps its id: the 6a's garden lists the PC too, waiting for it.
+        assertTrue(g.p2.state.devices.any { it.id == pcId })
+        // The PC comes back, still in the old garden, and follows, saying so.
+        val pc = g.pcDevice.open()
+        val said = dev.opengarden.core.activity.Activities()
+        said.follow(pc)
+        eventually("the PC follows, and links to everyone") { pc.gardenId == g.p2.gardenId && pc.state.linked.size == 4 }
+        eventually("the PC says its garden was merged, by whom, and with what") {
+            said.current.any { it.doing == dev.opengarden.core.activity.Doing.MERGED && it.title.endsWith("by Pixel 10 Pro") && it.text == "It now has Pixel 6a and Pixel Tablet too" }
+        }
+        // Nobody is left in the old garden.
+        assertTrue((four + pc).none { it.gardenId == old })
+        assertEquals(old, Garden.load(g.pcDevice.file.readWhenFree())!!.keys.retired().single())
+    }
+
+    @Test
+    fun `a computer already in a garden merges it into another by showing a code`() {
+        val g = TwoGardens()
+        val old = g.mac.gardenId
+        val code = g.mac.requestMerge()
+        g.p2.admit(assertNotNull(JoinRequest.decode(code)))
+        val all = listOf(g.p1, g.mac, g.pc, g.p2, g.tablet)
+        eventually("every device is in the 6a's garden, all linked") { all.all { it.gardenId == g.p2.gardenId && it.state.linked.size == 4 } }
+        assertTrue(all.none { it.gardenId == old })
     }
 
     @Test

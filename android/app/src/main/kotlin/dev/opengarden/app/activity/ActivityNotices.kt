@@ -120,7 +120,8 @@ internal class ActivityNotices(private val context: Context, private val activit
             builder.setContentText(text).setStyle(Notification.BigTextStyle().bigText(if (names.size > 1) ActivityWords.list(names) else text))
         }
         if (activity.ongoing) builder.setOngoing(true) else builder.setAutoCancel(true)
-        if (activity.stoppable) builder.addAction(Notification.Action.Builder(null, "Stop", broadcast(ActivityActions.STOP, key)).build())
+        // Stop, or Remove for a device that joined.
+        if (activity.stoppable) builder.addAction(Notification.Action.Builder(null, activity.stopLabel, broadcast(ActivityActions.STOP, key)).build())
         try {
             manager.notify(key, ID, builder.build())
             posted[key] = ActivityNoticeRules.Posted(activity, now)

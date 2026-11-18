@@ -120,4 +120,30 @@ class ActivitiesTest {
         assertEquals(1, activities.current.count { !it.ongoing })
         assertTrue(activities.current.any { it.ongoing })
     }
+
+    @Test
+    fun `a device that joined is told of with Remove, kept until cleared, and gone once it is out`() {
+        var removed = 0
+        activities.joined("6a", "Jeff's Pixel 6a", "Jeff's MacBook Pro", dev.opengarden.core.AdmissionProof.INVITE) { removed++ }
+        val shown = activities.current.single()
+        assertEquals("Jeff's Pixel 6a joined your garden", shown.title)
+        assertEquals("Added by Jeff's MacBook Pro", shown.text)
+        assertEquals(ActivityWords.REMOVE, shown.stopLabel)
+        assertTrue(shown.stoppable && !shown.ongoing)
+        // Still there with its Remove long after, unlike a notice that is over.
+        now += Activities.KEEP_MS * 2
+        activities.looked("mac", "Jeff's MacBook Pro", "your photos")
+        assertTrue(activities.current.any { it.key == "joined:6a" })
+        activities.stop("joined:6a")
+        assertEquals(1, removed)
+        assertTrue(activities.current.none { it.key == "joined:6a" })
+        // Out some other way: the notice goes.
+        activities.joined("pc", "Desktop", null, dev.opengarden.core.AdmissionProof.MERGE) {}
+        assertEquals("Brought in from another garden", activities.current.first { it.key == "joined:pc" }.text)
+        activities.left("pc")
+        assertTrue(activities.current.none { it.key == "joined:pc" })
+        // Turned away.
+        activities.turnedAway("x", "Sneaky phone", dev.opengarden.core.Removal.UNPROVEN)
+        assertEquals("Sneaky phone was taken out of your garden", activities.current.first { it.key == "turned:x" }.title)
+    }
 }

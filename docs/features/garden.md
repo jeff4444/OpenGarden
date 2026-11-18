@@ -19,6 +19,20 @@ How your devices join, find and trust each other, and the shared clipboard, the 
 - **Removing a device is final.** The garden moves to a new key, signed and listing the devices
   it's for. A device that was away picks it up when it's back. A removed one can never link
   again, and what others kept about it is deleted.
+- **Every device is let in by one of yours, and all of them check.** The device that lets one in
+  signs a proof every other device checks. A device none of yours can show was let in is taken out
+  of every device, the one it reached included.
+- **You see every device that joins.** "Pixel 6a joined your garden, added by MacBook Pro", on every
+  other device, with Remove.
+- **Your devices find their way to each other.** Each tells the others where it and the devices it's
+  linked to are, so devices that never saw each other on the network still link. When two went
+  different ways (a new key made on each at once, say), every device ends on the same one.
+- **Two gardens merge, if you say so.** Scan the other garden's code from Add a device, check both
+  lists, and say yes; on a Mac or PC, show a code from Add a device. Every device of both ends up in
+  one garden, earbuds too, and devices that were off follow when they're back. A neighbour's garden
+  on the same Wi-Fi stays apart.
+- **When a device isn't connected, it says why**: can't reach it, refused and why, or on a
+  different key.
 - **Direct links over Wi-Fi.** Devices find each other by Bonjour/mDNS and keep one encrypted
   link per pair. A laptop announces itself again on a new network.
 - **Real pictures of your devices.** A Mac shares macOS's own picture of its model. Pixels from

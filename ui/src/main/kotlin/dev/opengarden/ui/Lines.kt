@@ -32,11 +32,18 @@ object Lines {
     /** The members this device can't reach right now, by name. */
     fun away(state: Member.State): List<String> = members(state).filter { it.id != state.selfId && it.id !in state.linked }.map { it.name }
 
+    /** Why the one member this device can't reach isn't connected; null if it is more than one, or nothing is known. */
+    fun awayWhy(state: Member.State): String? =
+        members(state).filter { it.id != state.selfId && it.id !in state.linked }.singleOrNull()?.let { Wording.reason(state.health[it.id]) }
+
     /** [toDo] is something still to be set up on this device, said on its own row ("Clipboard not set up"). */
     fun member(record: DeviceRecord, state: Member.State, toDo: String? = null): DeviceLine = when {
         record.id == state.selfId -> DeviceLine(record.id, PictureOf(record), record.name, detail = listOfNotNull(Wording.device(record.kind).replaceFirstChar { it.uppercase() }, toDo).joinToString(" · "))
         record.id in state.linked -> DeviceLine(record.id, PictureOf(record), record.name, live = "Connected · Wi-Fi")
-        else -> DeviceLine(record.id, PictureOf(record), record.name, detail = Wording.lastHere(state.lastHere[record.id]))
+        else -> DeviceLine(
+            record.id, PictureOf(record), record.name,
+            detail = listOfNotNull(Wording.lastHere(state.lastHere[record.id]), Wording.reasonLine(state.health[record.id])).joinToString(" · "),
+        )
     }
 
     /** Earbuds this device isn't paired with itself: all it knows is who is. */

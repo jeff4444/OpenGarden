@@ -36,12 +36,23 @@ removed (or leaves), the others move to a new key:
   identity key. The maker signs, with its identity key and ECDSA-SHA256, the UTF-8 text
   `"opengarden v1 key\n" + garden id + "\n" + generation + "\n" + key id + "\n" + maker + "\n"`
   followed by the members as `id=identity` lines, sorted by id.
-- It is handed over the links, on channel 6 (below), to each member on its list; each member
-  that takes it hands it on the same way. A member takes a key that is newer than its own (a
-  higher generation, or the same generation and a larger key id), was made by a member it knows
-  (on its current key's list, joined since, or, while the garden is on its first key, with that
-  identity in the device list) that hasn't been taken out, and is signed by that member's
-  identity key.
+- It is handed over the links, on channel 6 (below), to each member; each member that takes it
+  hands it on the same way, **with every other key it holds** (1.0.0-beta.4, `chain`). The
+  receiver takes each key that was made by a member it knows, by the identity it knows it by, is
+  signed with that identity key, and gives no member it knows another identity; each key taken
+  vouches for the members it lists, so the next key's maker may be one of those. (Before, only the
+  newest key was handed on, and one whose maker the receiver's own key didn't list was refused for
+  ever: the incident of 17 November, see [design/garden-sync.md](design/garden-sync.md).)
+- **The key in use** is the same on every device that holds the same keys: the newest (highest
+  generation, then the larger key id) whose maker may have made it. A removal says how far the
+  removed device's keys count, `upTo` in the removal's details (the generation of the remover's key
+  then): a key it says it made after that is refused, and not used by a device that took it before
+  it heard. A removal from 1.0.0-beta.3 says nothing: keys held from that device count, as before,
+  and none is taken from it.
+- A new key lists every member its maker knows: on any key it holds, let in with a proof of
+  admission (below), or joined since; less the devices taken out. Its generation is one more than
+  any key the maker has heard of. The device that made the removal makes it at once; the others
+  wait their turn, the linked members in order of id, 10 seconds apart and a little at random.
 - A device keeps the last 8 keys. Links are made on any of them (below), so a member that was
   away comes back on its older key, proves who it is, and is handed the newest one.
 
@@ -50,8 +61,9 @@ removed (or leaves), the others move to a new key:
 | The other end | Let in |
 |---|---|
 | Taken out of the garden | Never |
-| On the current key's list | If it proves the identity listed for it, on any key this device holds |
-| Not on the list | Only on the newest key, which only a member could have given it: it joined since, and is added to the list of the next key this device makes |
+| On a list of any key this device holds that counts | If it proves the identity listed for it, on any key this device holds |
+| Listed by no key, but let in with a proof this device took | If it proves the identity in the proof, on any key |
+| Neither | On probation (1.0.0-beta.4): it may show its proof (PROOFS) within 10 seconds; nothing else is said to it, and without one the link is closed (NO). While some member makes no proofs (1.0.0-beta.3), one on the newest key is taken as joined since, as before, and vouched for |
 | An app from before identities (0.1), which proves none | Never (since 1.0.0-beta.3: anyone holding the key could say it was one) |
 
 On its first key (generation 0, as every garden made by an older version is), the list is the
@@ -95,6 +107,38 @@ key changes, so finding each other is unchanged. A device that joins by an invit
 key in the code: it learns the garden's name, and which key it holds, from the first member it
 links to.
 
+## Proofs of admission
+
+Since 1.0.0-beta.4 the member that lets a device in signs an **admission proof**:
+`{garden, device, identity, invite, at, by, how, sig}`. The fields are the garden's name, the
+device's id and the identity key it proved over the code, and the code's id. That id is hex of the
+first 16 bytes of `SHA-256("opengarden v1 invite id" | one-time key)`; for a merge it is
+`merge:<consent id>:<device>`, for a vouch `key:<device>`. Then when, who let it in, and how:
+`invite`, `merge` or `key`. `sig` is `by`'s signature (ECDSA-SHA256, base64url) over the UTF-8 text
+`"opengarden v1 admission\n" + garden + "\n" + device + "\n" + identity + "\n" + invite + "\n" + at + "\n" + by + "\n" + how`.
+
+A member takes a proof if:
+
+- `by` is a member it knows, by the identity it knows it by;
+- `by` isn't taken out, or this device took it out (it carries over what that member let in);
+- it is for this garden;
+- it gives a device it knows the same identity;
+- no other device came in by the same `invite`.
+
+A proof that fails the signature, the identity or the `invite` is forged: the device it speaks of is
+taken out, unless a key or another proof shows it is a member. A device may let in another; proofs of
+makers not known yet wait.
+
+A garden is **strict** once its keys list who they are for and every member it knows has the
+feature `admits`. In a strict garden:
+
+- a phone, Mac or PC in the device list that no key lists and no proof vouches for is taken out;
+- that happens after two minutes, and only once a member has shown this device its proofs since;
+- the removal's details say `why: "unproven"` (or `"forged"`).
+
+A garden's first key lists its first device (1.0.0-beta.4). A garden whose keys list nobody moves to a
+key that lists its members once every member has `admits`.
+
 ## Joining
 
 A screen shows one of two codes, as a QR code. Both are a prefix followed by base64url of a
@@ -110,9 +154,13 @@ away: an invite is about 110 characters (a 45 to 49 square code), a join request
 
   The scanner connects to one of the addresses and opens a version 1 encrypted link (below,
   with no identities) keyed by the one-time key. On channel 4 it says how it describes itself,
-  `{device}` (a device record); the member answers with the same welcome as for a join request
-  (below), the scanner answers `ok`, the member puts it in the device list, and the scanner links
-  to the member's node as any member would. The member then closes its listener and forgets the
+  `{device, identity}` (a device record, and since 1.0.0-beta.4 its identity key); the member
+  answers with the same welcome as for a join request (below), with `admission`, the device's
+  proof of admission, if it said its identity. The scanner answers `ok`, the member puts it in the
+  device list and keeps the proof, and the scanner links to the member's node as any member would.
+  A scanner already in a garden may first say `{device, peek: true}`: the member answers with the
+  welcome less the key (`key` empty), and the code stays good. That is how a phone shows the other
+  garden's devices before asking to merge (see "Merging gardens"). The member then closes its listener and forgets the
   key: the code lets in one device. It stays good while the screen showing it keeps asking for it
   (every few seconds) and for a minute after, and a new one is made each time the old is used,
   goes stale, or the member's addresses change. So a photo or screenshot of a code shown in the
@@ -135,7 +183,10 @@ away: an invite is about 110 characters (a 45 to 49 square code), a join request
   garden's name `garden`, and the key's generation `g`, maker `creator`, `members`, `sig` and
   whether it is sealed `s` (all but `v` left out while it doesn't know them itself). The new device answers `ok` on
   channel 4, the connection closes, and the new device links to the member as any member
-  would. The one-time key is not used again.
+  would. The one-time key is not used again. A member that makes proofs (`v: 3`) adds `ask: true`:
+  a new device that makes them answers `{identity}` instead of `ok`, the member sends
+  `{admission}`, and the new device answers `ok`. An older device answers `ok` straight away and
+  gets no proof; in a strict garden the member then lets it in no further and says to update it.
 
 Text is a length byte (at most 127) and UTF-8. Addresses are a count, then each as text, except
 that an IPv4 address is the byte `0x84` and its four bytes. The codes are drawn with error
@@ -207,10 +258,46 @@ message one byte saying what it is and then JSON:
 | 3 | STATE | `{g, kid, garden, creator, members, sig, s}`: the key this member is on, as under "Keys", without the key (`s`: sealed). Sent first on every link, and again whenever its key changes |
 | 4 | KEY | the same, with `key` (base64url) and `records`, the sender's whole device list: sent to a member on the key's list whose STATE is older. The receiver takes the records first, so a removal they carry counts, then the key |
 
+| 5 | PROOFS | `{entries, admissions}`: every key the sender holds without the key itself (as STATE), those others showed it, and every proof of admission it took, its own among them. Sent first on every link, before anything else, and again whenever they change and every 30 seconds |
+| 6 | NO | `{why}`, just before an end closes a link it won't keep: `removed`, `not itself`, `unproven`, `forged`, `too old` |
+| 7 | HERE | `{hosts, port, linked}`: where the sender listens, and where the members it is linked to were last heard to be (`{id: {hosts, port, at}}`). Once both ends are members, again when it changes, and every 30 seconds. A member not linked to another member it knows calls it there; only members are ever called |
+| 8 | MERGED | `{consent, gift, proofs}`: for a member of a garden merged into this one that hasn't followed (see "Merging gardens") |
+
 A member that hears an older STATE answers with KEY; one that hears a newer STATE answers with
-its own STATE, so the other end knows to send KEY. A device that joined by an invite and has
-yet to learn which key it holds says no STATE; the first STATE it hears for its own key tells
-it. When a member moves to a new key it ends its links with devices the key isn't for.
+its own STATE, so the other end knows to send KEY. A KEY that leaves the receiver ahead is answered
+with KEY, once per link. A STATE whose key was made by a device the receiver has as taken out (past
+its `upTo`) is behind, whatever its number. A device that joined by an invite and has yet to learn
+which key it holds says no STATE; the first STATE it hears for its own key tells it. When a member
+moves to a new key it ends its links with devices that aren't members.
+
+## Merging gardens
+
+A device already in a garden that scans another garden's code looks at it first (`peek`, above), and
+on its person's yes (1.0.0-beta.4) it:
+
+- joins that garden as itself: the same id and identity;
+- signs a **merge consent** `{from, to, key, by, at, members, sig}`: the garden merged in, the garden
+  it went into, the id of the key of `to` it was let in on, itself, when, and every member of `from`
+  with its identity. The signature covers `"opengarden v1 merge\n" + from + "\n" + to + "\n" + key +
+  "\n" + by + "\n" + at + "\n"` followed by the members as `id=identity` lines, sorted by id. The
+  consent's id is hex of the first 8 bytes of SHA-256 of that text;
+- lets each member in with a proof (`how: "merge"`);
+- carries their records and the earbuds over;
+- keeps `from`'s keys, offered last on its links.
+
+A computer shows a join request for this, its person having said yes first.
+
+A member of `from` that links on one of those keys says a STATE of `from`, and is answered with
+MERGED. It follows only if:
+
+- the consent is signed by a member of `from` it knows, not taken out;
+- it lists the follower with its own identity;
+- the gift's chain holds the key `key`, signed by its maker as its own list names it.
+
+It then takes the chain from there as any KEY, takes the proofs, keeps `from`'s keys too, and keeps of
+its device list the members carried over, the earbuds, and `to`'s list. It never follows into a
+garden it left. Each device that follows hands MERGED on to the members of `from` it meets, and calls
+them where they were last heard to be.
 
 ## Channels
 
@@ -272,7 +359,8 @@ digest unlike its own sends `{"records": [...]}` with its whole list; after that
 the records it changes. A member passes on what it learns from one link over its others.
 
 **Removing a phone or a Mac is final for that id**: its removal beats any other change to its
-record, whenever each was made. A device that sees itself removed forgets the garden; to come
+record, whenever each was made. Since 1.0.0-beta.4 a removal's details say `upTo` (see "Keys") and,
+when it wasn't the person's doing, `why`. A device that sees itself removed forgets the garden; to come
 back it joins afresh with a new id. Earbuds can be added again.
 
 A member that learns of a removal ends its link with that device (after the news has had a

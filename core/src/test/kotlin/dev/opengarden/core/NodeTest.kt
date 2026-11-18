@@ -42,7 +42,8 @@ class NodeTest {
 
     @Test
     fun `a device that scanned an invite links and both end up with the same list`() {
-        val first = Garden.start(device("Pixel 10 Pro"))
+        // A garden made before proofs of admission, whose codes held the garden key.
+        val first = Garden.open(GardenKey.create(), device("Pixel 10 Pro"))
         first.registry.put(DeviceRecord(id = "AA:BB:CC:DD:EE:FF", kind = DeviceKind.EARBUDS, name = "AirPods Pro"))
         val a = node(first)
 
@@ -63,10 +64,10 @@ class NodeTest {
     fun `a change made on one member reaches the others, through a member in between`() {
         val key = Garden.start(device("A"))
         val a = node(key)
-        val gardenB = Garden.open(key.key, device("B"))
+        val gardenB = key.letIn(device("B"))
         val seenB = Seen()
         val b = node(gardenB, seenB)
-        val gardenC = Garden.open(key.key, device("C"))
+        val gardenC = key.letIn(device("C"))
         val seenC = Seen()
         val c = node(gardenC, seenC)
 
@@ -88,7 +89,7 @@ class NodeTest {
     @Test
     fun `two members that connect to each other at once keep one link`() {
         val first = Garden.start(device("A"))
-        val second = Garden.open(first.key, device("B"))
+        val second = first.letIn(device("B"))
         val a = node(first)
         val b = node(second)
 
@@ -109,7 +110,7 @@ class NodeTest {
     @Test
     fun `a feature's frames reach the other member and nobody else`() {
         val first = Garden.start(device("A"))
-        val second = Garden.open(first.key, device("B"))
+        val second = first.letIn(device("B"))
         val seen = Seen()
         val a = node(first)
         val b = node(second, seen)
@@ -138,7 +139,7 @@ class NodeTest {
     @Test
     fun `a member that goes away is no longer linked, and links again when found`() {
         val first = Garden.start(device("A"))
-        val second = Garden.open(first.key, device("B"))
+        val second = first.letIn(device("B"))
         val a = node(first)
         val b = node(second)
         assertTrue(b.connect(here, a.port))
@@ -209,5 +210,29 @@ class NodeTest {
         waiting.close()
         waiter.join(2_000)
         assertFalse(waiter.isAlive)
+    }
+
+    @Test
+    fun `a link turned away says why, at both ends`() {
+        val first = Garden.start(device("A"))
+        val second = first.letIn(device("B"))
+        first.remove(second.selfId)
+        val a = node(first)
+        val b = node(second)
+        // B doesn't know it was taken out: it calls, and is turned away.
+        b.connect(here, a.port)
+        eventually("A says it turned B away, as removed") {
+            a.health(second.selfId).let { it.state == LinkHealth.State.REFUSED_HERE && it.why == Refusal.REMOVED }
+        }
+        eventually("B says A turned it away, and why") {
+            b.health(first.selfId).let { it.state == LinkHealth.State.REFUSED_THERE && it.why == Refusal.REMOVED }
+        }
+        assertTrue(a.linked().isEmpty())
+        // Somewhere nothing answers.
+        val nobody = ServerSocket(0).use { it.localPort }
+        val c = node(first.letIn(device("C")))
+        val d = first.letIn(device("D"))
+        c.found(d.selfId, here, nobody)
+        eventually("C can't reach D") { c.health(d.selfId).state == LinkHealth.State.UNREACHABLE }
     }
 }
