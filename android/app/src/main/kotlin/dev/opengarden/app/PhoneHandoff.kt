@@ -67,6 +67,13 @@ class PhoneHandoff(private val context: Context, private val garden: GardenHost,
         /** The AirPods this phone is paired with. */
         fun airPods(): List<AppleDevice>
 
+        /**
+         * This phone has the keys to read [device]'s broadcasts: whether they're about, worn, and
+         * which device has them. The AirPods hand them over on connecting; until then another
+         * member may have shared them in the garden.
+         */
+        fun recognises(device: AppleDevice): Boolean
+
         /** How long ago their own broadcast was last heard; null if never. */
         fun heardAgo(device: AppleDevice): Long?
 
@@ -193,6 +200,9 @@ class PhoneHandoff(private val context: Context, private val garden: GardenHost,
     // Since when the phone has been out of the person's hands.
     private var lastInUse = System.currentTimeMillis()
 
+    // Says how to let this phone recognise the AirPods, when that's why they can't come.
+    private val connectOnce = ConnectOnceNotice(context)
+
     // The garden key, and the five minutes, this phone's beacons were last made for.
     private var sayingWith = ""
 
@@ -246,9 +256,16 @@ class PhoneHandoff(private val context: Context, private val garden: GardenHost,
                 playing = playing,
                 sinceTouched = if (inUse) 0 else now - lastInUse,
                 callHere = onCall,
+                // What counts as playing here is media already (a player's or a game's sound, not a
+                // notification's: see MediaController), so it may take at once when just started.
+                media = playing,
             )
             pair.seen = seen
             pair.engine.tick(seen, now)
+            // Something plays here and the AirPods are elsewhere, but this phone can't tell they're
+            // about or worn, so hand-off can't ask for them: say what to do rather than nothing.
+            if (playing && !seen.here && !phone.recognises(device)) connectOnce.needed(device.metadata.value.name)
+            else if (seen.here || phone.recognises(device)) connectOnce.notNeeded()
         }
 
         // A new garden key, or the next five minutes, makes new beacons: say this phone's again.

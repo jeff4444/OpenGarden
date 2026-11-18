@@ -21,6 +21,8 @@ class HandoffEngineTest {
         var touchedAt = 0L
         var callHere = false
         var heardEarbuds = true
+        /** What plays is media (a song, a video), as a phone or a Mac knows; false for a chime. */
+        var media = true
         val engine = HandoffEngine(kind, this, settings)
 
         override fun take() { did += "take" }
@@ -34,7 +36,7 @@ class HandoffEngineTest {
             repeat((ms / 100).toInt()) {
                 now += 100
                 during()
-                engine.tick(HandoffEngine.Seen(here, if (heardEarbuds) 100 else null, worn, host, playing, now - touchedAt, callHere), now)
+                engine.tick(HandoffEngine.Seen(here, if (heardEarbuds) 100 else null, worn, host, playing, now - touchedAt, callHere, media = playing && media), now)
             }
         }
         fun touch() { touchedAt = now }
@@ -69,6 +71,20 @@ class HandoffEngineTest {
         pass(200)
         assertTrue("unquiet" in did)
         assertEquals("say BUSY", did.last { it.startsWith("say") })
+    }
+
+    @Test
+    fun `a notification chiming while the person types never moves them`() = with(Device()) {
+        // A Mac, 17 Nov: Jeff was typing, a notification chimed for 0.2 s, and the AirPods came
+        // over from the phone that had just gone idle. The chime isn't media, so typing doesn't
+        // make it the person's: it would have to keep going, and chimes don't.
+        media = false
+        pass(1_000)
+        touch(); play()
+        pass(200)
+        playing = false
+        pass(2_000)
+        assertFalse(took())
     }
 
     @Test
@@ -278,6 +294,24 @@ class HandoffEngineTest {
         touch(); play()
         pass(300)
         assertEquals(3, did.count { it == "take" })
+    }
+
+    @Test
+    fun `a failed bring-over ahead of time doesn't make the person's own play wait`() = with(Device(DeviceKind.PC)) {
+        // A PC, 17 Nov: it tried to bring the AirPods over while Jeff used it (nothing playing),
+        // that failed, and his press of play a moment later was told "didn't come" for a minute.
+        engine.heard("phone", DeviceKind.PHONE, Beacon.State.AWAY, now)
+        pass(1_000, during = { engine.heard("phone", DeviceKind.PHONE, Beacon.State.AWAY, now); touch() })
+        val follows = did.count { it == "take" }
+        assertTrue(follows >= 1, "it brought them over ahead of time")
+        engine.takeEnded(false, "no sound output")
+        // No second follow straight away...
+        pass(25_000, during = { engine.heard("phone", DeviceKind.PHONE, Beacon.State.AWAY, now); touch() })
+        assertEquals(follows, did.count { it == "take" })
+        // ...but pressing play takes them at once.
+        touch(); play()
+        pass(300, during = { engine.heard("phone", DeviceKind.PHONE, Beacon.State.AWAY, now) })
+        assertEquals(follows + 1, did.count { it == "take" })
     }
 
     @Test

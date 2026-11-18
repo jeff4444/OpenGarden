@@ -21,9 +21,22 @@ class HandoffTest {
 
     @Test
     fun pressingPlayTakesThemFromAnIdleDeviceAlmostAtOnce() {
-        val pressed = elsewhere(Host.IDLE).copy(soundHere = true, startedByPerson = true)
+        val pressed = elsewhere(Host.IDLE).copy(soundHere = true, startedByPerson = true, soundIsMedia = true)
         assertEquals(Decision.Wait(150, Why.PLAY_STARTED), Handoff.decide(pressed.copy(soundFor = 0)))
         assertEquals(Decision.Take(Why.PLAY_STARTED), Handoff.decide(pressed.copy(soundFor = 150)))
+    }
+
+    @Test
+    fun aChimeWhileThePersonTypesDoesNotMoveThem() {
+        // Seen on a Mac, 17 Nov: a notification chimed (0.2 s) while Jeff typed, the phone that had
+        // the AirPods had just gone idle, and the Mac took them, because the typing made the chime
+        // look "started by the person". Only media gets the quick take; a chime must last longer
+        // than chimes do.
+        val chime = elsewhere(Host.IDLE).copy(soundHere = true, startedByPerson = true, soundIsMedia = false)
+        assertEquals(Decision.Wait(1_300, Why.SOUND_LASTED), Handoff.decide(chime.copy(soundFor = 200)))
+        assertTrue(Handoff.decide(chime.copy(soundFor = 1_000)) is Decision.Wait)
+        // Something that keeps going (a video in an app the Mac doesn't know) still takes them.
+        assertEquals(Decision.Take(Why.SOUND_LASTED), Handoff.decide(chime.copy(soundFor = 1_500)))
     }
 
     @Test

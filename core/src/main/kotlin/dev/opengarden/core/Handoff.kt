@@ -28,8 +28,9 @@ package dev.opengarden.core
  *
  * - The device that has them is on a call: never take.
  * - Sound starts here and that device is idle: take. At once if the person just touched this
- *   device (they pressed play); otherwise only once the sound has lasted a moment, so a
- *   notification never moves them.
+ *   device (they pressed play) and the sound is known to be media (music, a video, a game);
+ *   otherwise only once the sound has lasted a moment, so a notification never moves them, even
+ *   one that chimes while the person is typing.
  * - Sound starts here and that device is really playing: the newest play wins, but only if the
  *   person started it and it keeps going, and not for a while after that device took them
  *   straight back.
@@ -64,6 +65,12 @@ object Handoff {
         val soundFor: Long = 0,
         /** The person started that sound: they touched this device just before it began, or since. */
         val startedByPerson: Boolean = false,
+        /**
+         * The sound is known to be media: a player's or a browser's, not a notification's or an
+         * app's chime. Only then does a touch just before it make it take at once; a device that
+         * can't tell says false, and its sounds must last [SUSTAIN_OTHERWISE] first.
+         */
+        val soundIsMedia: Boolean = false,
         /** The person is using this device right now. */
         val inUse: Boolean = false,
         /** The other device took the earbuds straight back a few minutes ago ([Overrule]). */
@@ -126,7 +133,9 @@ object Handoff {
                 else -> after(SUSTAIN_OTHERWISE, now, Why.NEWEST_PLAY, interrupting = true)
             }
             Host.NONE, Host.IDLE ->
-                if (now.startedByPerson) after(SUSTAIN_STARTED, now, Why.PLAY_STARTED, interrupting = false)
+                // A chime while the person types counts as "started by the person" too: only media
+                // gets the quick take; anything else must last longer than a notification does.
+                if (now.startedByPerson && now.soundIsMedia) after(SUSTAIN_STARTED, now, Why.PLAY_STARTED, interrupting = false)
                 else after(SUSTAIN_OTHERWISE, now, Why.SOUND_LASTED, interrupting = false)
         }
     }

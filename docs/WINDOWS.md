@@ -99,15 +99,23 @@ instead.) Uninstalling leaves the two registry keys behind, like the Send to ent
   let apps open). So the phone puts the AirPods' identity key in the garden (`irk` in their
   record), once it has connected to them with this version, and the PC tells their broadcasts from
   anyone else's with it. Until it has the key, the closest AirPods (within a metre or two) are
-  taken to be them.
+  taken to be them. With their encryption key too (`enc`), the broadcasts say which device has
+  them: the end of its Bluetooth address, in the encrypted part. That counts more than Windows'
+  own word: Windows keeps the AirPods' output up for a long while after another device took them
+  (19 s seen, with a Mac), while the broadcast says so at once. So the PC is only "here" while the
+  broadcasts, since the output came up, don't name another device, and a take only succeeds then.
 - *Taking*: first a Bluetooth link to them (an uncached service query makes Windows open one). The
   AirPods drop the device that had them about half a second later, and the link counts as a
   source, so a Mac's Smart Routing leaves them alone; a query every 2 s keeps Windows from closing
   it. Then the Bluetooth audio driver's own one-shot connect (what the Connect button in Sound
   settings does). Windows ignores that until about 10 s after a fresh link, so the one-shots start
   8 s after it, every 1.5 s. A take from a busy device takes 11 to 13 s, with no sound anywhere
-  meanwhile; the core allows a PC 15 s. Without the link first, the one-shot does nothing while
-  another device holds them. Each take's stages and timings go into `handoff.log`.
+  meanwhile; the core allows a PC 15 s. The link can come late, though (10.9 s once, with a
+  phone playing to them), so a take that has its link goes on until 14 s after it, 25 s at most:
+  given up sooner, the link closes, the AirPods are free, and a Mac takes them. Without the link
+  first, the one-shot does nothing while another device holds them. Each take's stages and timings
+  go into `handoff.log`; one that failed while the broadcasts name another device says so, with
+  the end of that device's address.
 - *Letting go*: the driver's one-shot disconnect. While stereo audio is streaming, Windows accepts
   it but keeps the stereo connection (only the hands-free one goes), so a person sending them away
   mid-song doesn't work yet. Hand-off doesn't need it: the AirPods drop the PC themselves when
