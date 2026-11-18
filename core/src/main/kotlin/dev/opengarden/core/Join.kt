@@ -173,7 +173,9 @@ object Join {
                     if (!hello.device.wellFormed() || hello.device.id == garden.selfId || garden.registry.removed(hello.device.id)) continue
                     // Only a look at the garden's devices, for the person to say whether to merge: no key, and the code stays good.
                     if (hello.peek == true) {
-                        val preview = welcome(garden, nodePort).copy(key = "", members = null, sig = null)
+                        // Names and kinds: not the earbuds' keys or anything else a record's details hold.
+                        val shown = garden.registry.devices().map { it.copy(details = emptyMap(), features = emptySet(), sig = null) }
+                        val preview = welcome(garden, nodePort).copy(key = "", records = shown, members = null, sig = null)
                         channel.send(CHANNEL, json.encodeToString(preview).toByteArray(Charsets.UTF_8))
                         continue
                     }
@@ -255,7 +257,9 @@ object Join {
                 socket.connect(InetSocketAddress(host, invite.port), timeoutMs)
                 socket.soTimeout = timeoutMs
                 val channel = SecureChannel.open(socket.getInputStream(), socket.getOutputStream(), oneTime, device.id, initiator = true)
-                channel.send(CHANNEL, json.encodeToString(Hello(device, peek = true)).toByteArray(Charsets.UTF_8))
+                // Only what the other garden's screen needs to name this device.
+                val named = device.copy(details = emptyMap(), features = emptySet(), sig = null)
+                channel.send(CHANNEL, json.encodeToString(Hello(named, peek = true)).toByteArray(Charsets.UTF_8))
                 val frame = channel.receive()
                 if (frame.channel != CHANNEL) throw IOException("the member didn't answer")
                 val welcome = json.decodeFromString<Welcome>(frame.body.toString(Charsets.UTF_8))

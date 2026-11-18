@@ -375,7 +375,7 @@ class Node(
         socket.soTimeout = SILENT_FOR_MS
         val link = Link(socket, channel, initiatorId = if (initiator) garden.selfId else channel.peerId, verified = channel.peerIdentity != null)
         link.admitted = admission != GardenKeys.Admission.PENDING
-        synchronized(links) {
+        val replaced = synchronized(links) {
             val old = links[link.peerId]
             if (old != null && old.keeps(link)) {
                 link.close()
@@ -383,7 +383,11 @@ class Node(
             }
             old?.close()
             links[link.peerId] = link
+            old?.admitted == true
         }
+        // A link that takes the place of one the features already greeted over (two made at once,
+        // or the other end started afresh): they hear it went and came back, and greet again.
+        if (replaced) events.linksChanged(linked() - link.peerId)
         if (link.admitted) {
             troubles.remove(link.peerId)
             events.linksChanged(linked())

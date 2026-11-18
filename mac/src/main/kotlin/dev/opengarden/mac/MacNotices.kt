@@ -19,6 +19,7 @@
 package dev.opengarden.mac
 
 import dev.opengarden.core.activity.Activity
+import dev.opengarden.core.activity.ActivityWords
 import dev.opengarden.desktop.ActivityAnswers
 import dev.opengarden.desktop.ActivityNotices
 import dev.opengarden.desktop.DesktopActivities
@@ -74,8 +75,9 @@ class MacNotices(
             put("thread", "device:" + activity.device)
             when {
                 activity.stoppable -> {
-                    put("button", "stop")
-                    // Stop, or Remove for a device that joined.
+                    // Stop, or Remove for a device that joined: a button of its own, since Notices
+                    // keeps one title per button.
+                    put("button", if (activity.stopLabel == ActivityWords.REMOVE) "remove" else "stop")
                     put("buttonTitle", activity.stopLabel)
                 }
                 DesktopActivities.files(activity).isNotEmpty() -> {
@@ -104,7 +106,7 @@ class MacNotices(
                 val key = said["key"]?.jsonPrimitive?.content ?: return@on
                 val answers = answers ?: return@on
                 when (said["action"]?.jsonPrimitive?.content) {
-                    "stop" -> answers.stop(key)
+                    "stop", "remove" -> answers.stop(key)
                     "show" -> answers.show(key)
                     "open" -> answers.open(key)
                     "dismissed" -> answers.cleared(key)
