@@ -278,7 +278,7 @@ class MemberTest {
     }
 
     @Test
-    fun `a device that joined through another member is on the next key, though its maker never met it`() {
+    fun `a device that joined through another member is on the next key, whoever makes it`() {
         val aDevice = Device("Pixel 10 Pro", DeviceKind.PHONE)
         val a = aDevice.open()
         eventually("it knows it has no garden") { a.state.inGarden == false }
@@ -288,17 +288,47 @@ class MemberTest {
         val d = Device("Pixel 6a", DeviceKind.PHONE).open()
         d.join(Invite.decode(a.invite()!!)!!)
         eventually("the Mac and the 6a are linked to the first") { a.state.linked.size == 2 }
-        // A tablet scans the Mac's code: it links to the Mac alone (these devices find nobody by themselves).
+        // A tablet scans the Mac's code: the first knows it by the Mac's proof.
         val c = Device("Pixel Tablet", DeviceKind.PHONE).open()
         c.join(Invite.decode(b.invite()!!)!!)
-        eventually("the tablet is linked to the Mac, and the first knows it from the Mac's proof") {
-            c.state.linked == setOf(b.state.selfId) && a.state.devices.any { it.id == c.state.selfId }
-        }
-        assertFalse(c.state.selfId in a.state.linked)
+        val cId = c.state.selfId
+        eventually("the first knows the tablet") { a.state.devices.any { it.id == cId } }
+        val known = Garden.load(File(aDevice.folder, "garden.json").readText())!!
+        assertEquals(b.state.selfId, known.keys.proofs().admissions.single { it.device == cId }.by)
         val before = a.state.keyId
         a.remove(d.state.selfId)
-        eventually("the first makes a new key, and the tablet has it through the Mac") { a.state.keyId != before && c.state.keyId == a.state.keyId }
+        eventually("the first makes a new key, and the tablet has it") { a.state.keyId != before && c.state.keyId == a.state.keyId }
         val made = Garden.load(File(aDevice.folder, "garden.json").readText())!!.keys.current
-        assertTrue(c.state.selfId in made.members!!)
+        assertTrue(cId in made.members!!)
+    }
+
+    @Test
+    fun `members that never found each other link anyway - each says where it and the members it is linked to are`() {
+        val a = Device("Pixel 10 Pro", DeviceKind.PHONE).open()
+        eventually("it knows it has no garden") { a.state.inGarden == false }
+        a.start()
+        // These devices find nobody by themselves: each joins through the first, and links to it.
+        val b = Device("MacBook Pro", DeviceKind.MAC).open()
+        b.join(Invite.decode(a.invite()!!)!!)
+        val c = Device("Desktop", DeviceKind.PC).open()
+        c.join(Invite.decode(a.invite()!!)!!)
+        eventually("each is linked to the two others") { listOf(a, b, c).all { it.state.linked.size == 2 } }
+        assertEquals(LinkHealth.State.LINKED, b.state.health[c.state.selfId]?.state)
+    }
+
+    @Test
+    fun `the garden says why a member isn't connected`() {
+        val a = Device("Pixel 10 Pro", DeviceKind.PHONE).open().also { it.retryEveryMs = 200 }
+        eventually("it knows it has no garden") { a.state.inGarden == false }
+        a.start()
+        val macDevice = Device("MacBook Pro", DeviceKind.MAC)
+        val b = macDevice.open()
+        b.join(Invite.decode(a.invite()!!)!!)
+        eventually("linked") { a.state.linked.size == 1 }
+        val bId = b.state.selfId
+        assertEquals(LinkHealth.State.LINKED, a.state.health[bId]?.state)
+        // The Mac goes away: called where it was, it doesn't answer.
+        b.close()
+        eventually("the phone can't reach it") { a.state.health[bId]?.state == LinkHealth.State.UNREACHABLE }
     }
 }

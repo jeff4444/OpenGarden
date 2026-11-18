@@ -21,6 +21,8 @@ package dev.opengarden.ui
 import dev.opengarden.core.Clipboard
 import dev.opengarden.core.DeviceKind
 import dev.opengarden.core.DeviceRecord
+import dev.opengarden.core.LinkHealth
+import dev.opengarden.core.Refusal
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -34,13 +36,47 @@ object Wording {
 
     fun counted(n: Int): String = numbers.getOrElse(n) { n.toString() }
 
-    /** The line under "Your garden". [away] are the phones and computers this device can't reach now. */
-    fun summary(devices: Int, away: List<String>, self: DeviceKind = DeviceKind.PHONE): String = when {
+    /**
+     * The line under "Your garden". [away] are the phones and computers this device can't reach
+     * now; [why], for one, is the reason ([reason]).
+     */
+    fun summary(devices: Int, away: List<String>, self: DeviceKind = DeviceKind.PHONE, why: String? = null): String = when {
         devices <= 1 -> "Just ${device(self)} so far."
         away.isEmpty() -> "${counted(devices)} devices, all in sync."
+        away.size == 1 && why != null -> "${counted(devices)} devices. ${away[0]} isn’t connected: $why."
         away.size == 1 -> "${counted(devices)} devices. ${away[0]} isn’t connected."
         else -> "${counted(devices)} devices. ${counted(away.size)} aren’t connected."
     }
+
+    /**
+     * Why a phone or computer isn't connected, in a few words to follow "isn't connected: ", or
+     * null when it is, or nothing is known. A device that turned this one away says why.
+     */
+    fun reason(health: LinkHealth?): String? = when (health?.state) {
+        null, LinkHealth.State.LINKED, LinkHealth.State.OTHER_KEY -> null
+        LinkHealth.State.UNREACHABLE -> "can’t reach it"
+        LinkHealth.State.NOT_FOUND -> "not found on this network"
+        LinkHealth.State.NO_KEY_IN_COMMON -> "too far behind to catch up, so add it again"
+        LinkHealth.State.REFUSED_HERE -> "refused, " + when (health.why) {
+            Refusal.REMOVED -> "as it was removed"
+            Refusal.NOT_ITSELF -> "as it isn’t the device it says it is"
+            Refusal.UNPROVEN -> "as nothing shows it was let in"
+            Refusal.FORGED -> "as what it showed to join was forged"
+            Refusal.TOO_OLD -> "as its app is too old"
+            else -> "for a reason it didn’t say"
+        }
+        LinkHealth.State.REFUSED_THERE -> "it refused this device, " + when (health.why) {
+            Refusal.REMOVED -> "as it has this one as removed"
+            Refusal.NOT_ITSELF -> "as it knows this one by another key"
+            Refusal.UNPROVEN -> "as nothing shows it this one was let in"
+            Refusal.FORGED -> "as it takes this one’s proof of joining for forged"
+            Refusal.TOO_OLD -> "as it takes this one’s app for too old"
+            else -> "for a reason it didn’t say"
+        }
+    }
+
+    /** The same, as a line of its own on a device's row: "Can’t reach it". */
+    fun reasonLine(health: LinkHealth?): String? = reason(health)?.replaceFirstChar { it.uppercase() }
 
     /** When a member was last linked: "Last here yesterday". */
     fun lastHere(at: Long?, now: Long = System.currentTimeMillis(), zone: ZoneId = ZoneId.systemDefault()): String {

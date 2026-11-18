@@ -48,6 +48,10 @@ class Node(
     private val events: Events = object : Events {},
     /** How long a device no one here knows has to show it was let in. */
     private val probationMs: () -> Long = { PROBATION_MS },
+    /** Where members were last heard to be: kept up to date from what members say on links. */
+    val whereabouts: Whereabouts = Whereabouts(),
+    /** This device's addresses on its networks, the best first, for telling members where it is. */
+    private val addresses: () -> List<String> = { emptyList() },
 ) : Closeable {
 
     /** Called on the node's own threads; don't block in them. */
@@ -69,6 +73,10 @@ class Node(
          * true), for [why] (one of [Refusal]'s words, or another end's own).
          */
         fun refused(peer: String, why: String, byThem: Boolean) {}
+        /** How a link with a member stands changed in a way [health] says ([LinkHealth]). */
+        fun healthChanged() {}
+        /** Members said where they or others are ([whereabouts]): worth keeping. */
+        fun whereaboutsChanged() {}
     }
 
     /** When a member last showed this device its proofs of who is a member, by this device's clock; 0 if none has. */
@@ -102,7 +110,7 @@ class Node(
         }
     }
 
-    /** The platform found a member at these addresses. Links to it unless already linked. */
+    /** The platform found a member at these addresses (or a member said it is there). Links to it unless already linked. */
     fun found(deviceId: String, hosts: List<String>, port: Int) {
         // A device taken out may still be about, saying it is in the garden: it is not called.
         if (closed || deviceId == garden.selfId || garden.registry.removed(deviceId)) return
@@ -110,7 +118,19 @@ class Node(
             if (deviceId in links || !connecting.add(deviceId)) return
         }
         daemon("garden-connect") {
-            try { connect(hosts, port) } finally { synchronized(links) { connecting.remove(deviceId) } }
+            try {
+                when (reach(hosts, port, CONNECT_TIMEOUT_MS)) {
+                    Reached.LINKED -> Unit
+                    Reached.NO_ANSWER -> trouble(deviceId, LinkHealth.State.UNREACHABLE)
+                    Reached.NO_KEY -> trouble(deviceId, LinkHealth.State.NO_KEY_IN_COMMON)
+                    // Turned away (that was noted as it happened), or the link broke as it was made.
+                    Reached.FAILED -> if (troubles[deviceId]?.state.let { it != LinkHealth.State.REFUSED_HERE && it != LinkHealth.State.REFUSED_THERE }) {
+                        trouble(deviceId, LinkHealth.State.UNREACHABLE)
+                    }
+                }
+            } finally {
+                synchronized(links) { connecting.remove(deviceId) }
+            }
         }
     }
 
@@ -119,10 +139,24 @@ class Node(
      * the current key first; a member on a key this device doesn't hold is tried again with each
      * older key in turn, so two members whose keys went different ways still meet on one they share.
      */
-    fun connect(hosts: List<String>, port: Int, timeoutMs: Int = CONNECT_TIMEOUT_MS): Boolean {
+    fun connect(hosts: List<String>, port: Int, timeoutMs: Int = CONNECT_TIMEOUT_MS): Boolean = reach(hosts, port, timeoutMs) == Reached.LINKED
+
+    private enum class Reached {
+        LINKED,
+        /** Nothing answered at any of the addresses. */
+        NO_ANSWER,
+        /** Something answered, on garden keys this device holds none of. */
+        NO_KEY,
+        /** Something answered, and the link was refused or broke. */
+        FAILED,
+    }
+
+    private fun reach(hosts: List<String>, port: Int, timeoutMs: Int): Reached {
+        var answered = false
+        var otherKeys = true
         for (host in hosts) {
             for (offer in garden.keys.all()) {
-                if (closed) return false
+                if (closed) return Reached.FAILED
                 val socket = Socket()
                 try {
                     socket.connect(InetSocketAddress(host, port), timeoutMs)
@@ -130,14 +164,47 @@ class Node(
                     runCatching { socket.close() }
                     break
                 }
+                answered = true
                 when (adopt(socket, initiator = true, offer = offer)) {
-                    Opened.LINKED -> return true
+                    Opened.LINKED -> return Reached.LINKED
                     Opened.OTHER_KEY -> continue
-                    Opened.FAILED -> break
+                    Opened.FAILED -> {
+                        otherKeys = false
+                        break
+                    }
                 }
             }
         }
-        return false
+        return when {
+            !answered -> Reached.NO_ANSWER
+            otherKeys -> Reached.NO_KEY
+            else -> Reached.FAILED
+        }
+    }
+
+    /** Why each member this device isn't linked to isn't, as far as it knows. */
+    private val troubles = java.util.concurrent.ConcurrentHashMap<String, LinkHealth>()
+
+    private fun trouble(peer: String, state: LinkHealth.State, why: String? = null) {
+        val old = troubles[peer]
+        if (old?.state == state && old.why == why) return
+        troubles[peer] = LinkHealth(state, why, System.currentTimeMillis())
+        events.healthChanged()
+    }
+
+    /**
+     * How this device's link with [member] stands: linked (on the same key or not), or why not:
+     * turned away by one end or the other, called where it was last without an answer, no key in
+     * common, or nowhere known to call it.
+     */
+    fun health(member: String): LinkHealth {
+        val link = synchronized(links) { links[member] }?.takeIf { it.admitted }
+        if (link != null) {
+            val heard = link.heard
+            val other = heard != null && heard.garden == garden.keys.gardenId && heard.kid != garden.keys.current.id
+            return LinkHealth(if (other) LinkHealth.State.OTHER_KEY else LinkHealth.State.LINKED)
+        }
+        return troubles[member] ?: LinkHealth(LinkHealth.State.NOT_FOUND)
     }
 
     /** The members this device is linked to: not those on probation. */
@@ -165,12 +232,47 @@ class Node(
         val state = garden.keys.stateMessage()
         val proofs = GardenKeys.proofsMessage(garden.keys.proofs())
         val hello = sync.hello()
+        val here = hereMessage()
         for (link in current()) {
             if (!link.admitted) continue
             link.send(SecureChannel.KEYS, proofs)
             state?.let { link.send(SecureChannel.KEYS, it) }
             link.send(DeviceListSync.CHANNEL, hello)
+            link.send(SecureChannel.KEYS, here)
         }
+    }
+
+    /** Where this device is, and where the members it is linked to are ([Here]). */
+    private fun hereMessage(): ByteArray {
+        val linked = current().filter { it.admitted }.mapNotNull { link -> whereabouts.get(link.peerId)?.let { link.peerId to it } }.toMap()
+        return GardenKeys.hereMessage(Here(runCatching(addresses).getOrDefault(emptyList()), port, linked))
+    }
+
+    /**
+     * What [link]'s member said of where it and the members it is linked to are: kept, for members
+     * only. Where it is, as it says, with the address its link came from first: that one surely works.
+     */
+    private fun here(link: Link, text: String) {
+        val here = GardenKeys.readHere(text) ?: return
+        val members = garden.keys.members()
+        var changed = false
+        val from = link.remoteAddress?.hostAddress?.substringBefore('%')
+        if (here.port != 0) changed = whereabouts.put(link.peerId, listOfNotNull(from) + here.hosts, here.port) or changed
+        for ((id, place) in here.linked) {
+            if (id == garden.selfId || id !in members || garden.registry.removed(id)) continue
+            changed = whereabouts.put(id, place.hosts, place.port, minOf(place.at, System.currentTimeMillis())) or changed
+        }
+        if (changed) {
+            events.whereaboutsChanged()
+            // Members linked to this one may not know it yet.
+            tellWhere(except = link.peerId)
+        }
+    }
+
+    /** Tells every linked member (but [except]) where this device and the members it is linked to are. */
+    private fun tellWhere(except: String? = null) {
+        val here = hereMessage()
+        for (other in current()) if (other.admitted && other.peerId != except) other.send(SecureChannel.KEYS, here)
     }
 
     /** Shows every linked member this device's proofs of who is a member, which have changed. */
@@ -250,6 +352,7 @@ class Node(
                 else -> Refusal.NOT_ITSELF
             }
             say(channel, socket, why)
+            trouble(channel.peerId, LinkHealth.State.REFUSED_HERE, why)
             events.refused(channel.peerId, why, byThem = false)
             return Opened.FAILED
         }
@@ -269,7 +372,13 @@ class Node(
             old?.close()
             links[link.peerId] = link
         }
-        if (link.admitted) events.linksChanged(linked()) else daemon("garden-probation") { probation(link) }
+        if (link.admitted) {
+            troubles.remove(link.peerId)
+            events.linksChanged(linked())
+            tellWhere(except = link.peerId)
+        } else {
+            daemon("garden-probation") { probation(link) }
+        }
         if (initiator) daemon("garden-link") { link.read() } else link.read()
         return Opened.LINKED
     }
@@ -295,6 +404,7 @@ class Node(
     private fun refuse(link: Link, why: String) {
         if (link.retired) return
         link.send(SecureChannel.KEYS, GardenKeys.refusalMessage(why))
+        trouble(link.peerId, LinkHealth.State.REFUSED_HERE, why)
         events.refused(link.peerId, why, byThem = false)
         retire(link)
     }
@@ -303,7 +413,9 @@ class Node(
     private fun promote(link: Link) {
         if (link.admitted || link.retired) return
         link.admitted = true
+        troubles.remove(link.peerId)
         events.linksChanged(linked())
+        tellWhere(except = link.peerId)
         link.begin()
     }
 
@@ -361,7 +473,11 @@ class Node(
         val keys = garden.keys
         when (type) {
             GardenKeys.PROOFS -> proofs(link, text)
-            GardenKeys.NO -> GardenKeys.readRefusal(text)?.let { events.refused(link.peerId, it.why.take(64), byThem = true) }
+            GardenKeys.NO -> GardenKeys.readRefusal(text)?.let {
+                trouble(link.peerId, LinkHealth.State.REFUSED_THERE, it.why.take(64))
+                events.refused(link.peerId, it.why.take(64), byThem = true)
+            }
+            GardenKeys.HERE -> if (link.admitted) here(link, text)
             GardenKeys.STATE -> {
                 val theirs = GardenKeys.readState(text) ?: return
                 link.heard = theirs
@@ -427,6 +543,7 @@ class Node(
         @Volatile var retired = false
         private val since = System.currentTimeMillis()
         val localAddress: java.net.InetAddress? get() = socket.localAddress
+        val remoteAddress: java.net.InetAddress? get() = socket.inetAddress
 
         /**
          * Whether to keep this link rather than [other], a second one to the same member. Both ends
@@ -452,10 +569,11 @@ class Node(
             }
         }
 
-        /** What a member's link starts with: which key this end is on, and its device list's digest. */
+        /** What a member's link starts with: which key this end is on, its device list's digest, and where it and the members it is linked to are. */
         fun begin() {
             if (verified) garden.keys.stateMessage()?.let { send(SecureChannel.KEYS, it) }
             send(DeviceListSync.CHANNEL, sync.hello())
+            if (verified) send(SecureChannel.KEYS, hereMessage())
         }
 
         fun read() {

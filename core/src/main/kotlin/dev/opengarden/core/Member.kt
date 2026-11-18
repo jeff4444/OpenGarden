@@ -85,6 +85,11 @@ class Member(private val platform: Platform, private val changed: (State) -> Uni
          * of these: updating them (or taking them out) shuts it out.
          */
         val outdated: Set<String> = emptySet(),
+        /**
+         * How this device's link with each other phone, Mac and PC stands, and why it isn't
+         * linked when it isn't: for "Pixel 6a isn't connected: can't reach it".
+         */
+        val health: Map<String, LinkHealth> = emptyMap(),
     ) {
         val self: DeviceRecord? get() = devices.firstOrNull { it.id == selfId }
     }
@@ -125,6 +130,9 @@ class Member(private val platform: Platform, private val changed: (State) -> Uni
     private val features = java.util.concurrent.ConcurrentHashMap<Int, Feature>()
 
     private val gardenFile = File(platform.folder, "garden.json")
+    /** Where members were last heard to be ([Whereabouts]). */
+    private val whereFile = File(platform.folder, "garden-where.json")
+    private val whereabouts = Whereabouts()
     /** This device's identity and the garden's keys, which an older version would leave out of the garden file. */
     private val keysFile = File(platform.folder, "garden-keys.json")
     private val seenFile = File(platform.folder, "garden-seen.txt")
@@ -221,6 +229,19 @@ class Member(private val platform: Platform, private val changed: (State) -> Uni
                 checkProofs()
             }
         }
+
+        override fun healthChanged() {
+            turn.execute { if (garden != null) publish() }
+        }
+
+        override fun whereaboutsChanged() {
+            turn.execute {
+                if (garden == null) return@execute
+                write(whereFile, whereabouts.encode())
+                // A member this device isn't linked to may have been heard of: call it.
+                reach()
+            }
+        }
     }
 
     /** The members the garden's keys knew of when they last changed. */
@@ -236,6 +257,7 @@ class Member(private val platform: Platform, private val changed: (State) -> Uni
                 }
             }
             val saved = runCatching { gardenFile.readText() }.getOrNull()?.let { Garden.load(it, runCatching { keysFile.readText() }.getOrNull()) }
+            runCatching { whereabouts.restore(whereFile.readText()) }
             if (saved != null) {
                 garden = saved
                 refreshSelf(saved)
@@ -554,7 +576,7 @@ class Member(private val platform: Platform, private val changed: (State) -> Uni
     }
 
     private fun open(garden: Garden) {
-        node = Node(garden, events) { probationMs }.also { it.start(Node.DEFAULT_PORT) }
+        node = Node(garden, events, probationMs = { probationMs }, whereabouts = whereabouts, addresses = ::addresses).also { it.start(Node.DEFAULT_PORT) }
         discover(garden)
     }
 
@@ -606,13 +628,24 @@ class Member(private val platform: Platform, private val changed: (State) -> Uni
         node?.announce(listOf(garden.describe(self)))
     }
 
-    /** Tries everyone this device knows the whereabouts of and isn't linked to. */
+    /**
+     * Tries every member this device knows the whereabouts of and isn't linked to: where the
+     * network's own finding last saw it, and where members linked to it say it is.
+     */
     private fun reach() {
         val node = node ?: return
+        val garden = garden ?: return
         if (!platform.mayUseNetwork()) return
         inviter?.let { (hosts, port) -> thread(name = "garden-reach", isDaemon = true) { node.connect(hosts, port) } }
         val linked = node.linked()
-        discovery?.known()?.forEach { (id, where) -> if (id !in linked) node.found(id, where.first, where.second) }
+        val found = discovery?.known().orEmpty()
+        for ((id, where) in found) if (id !in linked) node.found(id, where.first, where.second)
+        // Only members: a device the garden's keys don't know is never called.
+        val members = garden.keys.members()
+        for ((id, place) in whereabouts.all()) {
+            if (id in linked || id in found || id !in members || garden.registry.removed(id)) continue
+            node.found(id, place.hosts, place.port)
+        }
     }
 
     private fun stopWaiting() {
@@ -636,6 +669,8 @@ class Member(private val platform: Platform, private val changed: (State) -> Uni
         gardenFile.delete()
         keysFile.delete()
         seenFile.delete()
+        whereFile.delete()
+        whereabouts.retain(emptySet())
         publish()
     }
 
@@ -666,10 +701,18 @@ class Member(private val platform: Platform, private val changed: (State) -> Uni
         state = if (garden == null) {
             State(inGarden = false)
         } else {
+            val node = node
+            // A phone, Mac or PC that no member can show was let in isn't shown as one of the
+            // garden's: it is on its way out (see checkProofs).
+            val strict = garden.keys.strict()
+            val members = garden.keys.members()
+            val devices = garden.registry.devices().filter { it.kind == DeviceKind.EARBUDS || !strict || it.id in members }
             State(
-                true, garden.selfId, garden.registry.devices(), node?.linked() ?: emptySet(), HashMap(lastHere),
+                true, garden.selfId, devices, node?.linked() ?: emptySet(), HashMap(lastHere),
                 keyId = garden.keys.current.id,
                 outdated = garden.keys.outdated(),
+                health = devices.filter { it.kind != DeviceKind.EARBUDS && it.id != garden.selfId }
+                    .associate { it.id to (node?.health(it.id) ?: LinkHealth(LinkHealth.State.NOT_FOUND)) },
             )
         }
         runCatching { changed(state) }

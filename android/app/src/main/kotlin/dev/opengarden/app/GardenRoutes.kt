@@ -562,7 +562,7 @@ fun GardenRoute(
 
     GardenSurface {
         GardenScreen(
-            view = GardenView(Wording.summary(earbuds.size + members.size, Lines.away(state)), earbuds, members.map { Lines.member(it, state, toDo) }),
+            view = GardenView(Wording.summary(earbuds.size + members.size, Lines.away(state), why = Lines.awayWhy(state)), earbuds, members.map { Lines.member(it, state, toDo) }),
             onSettings = onSettings,
             onDevice = { id ->
                 if (local[id]?.connection == ConnectionState.CONNECTED) onEarbudsPage(MacAddress(id)) else onDevice(id)

@@ -329,7 +329,7 @@ private fun ColumnScope.GardenPane(
     airPods: DesktopEarbudsView?,
     onBring: (Boolean) -> Unit,
 ) {
-    PaneTitle("Your garden", Wording.summary(earbuds.size + others.size, Lines.away(state), desktop.kind))
+    PaneTitle("Your garden", Wording.summary(earbuds.size + others.size, Lines.away(state), desktop.kind, Lines.awayWhy(state)))
     if (clipboard != null || airPods != null) {
         Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
             if (airPods != null) EarbudsCard(airPods, onBring, Modifier.weight(1f))

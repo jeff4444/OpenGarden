@@ -611,6 +611,8 @@ class GardenKeys internal constructor(
         const val PROOFS: Byte = 5
         /** On [SecureChannel.KEYS]: why this end won't keep the link, just before it closes it ([Refusal]). */
         const val NO: Byte = 6
+        /** On [SecureChannel.KEYS]: where the sender is, and the members it is linked to ([Here]). */
+        const val HERE: Byte = 7
 
         /** Other members' keys kept as proof of who they list. */
         private const val MAX_SHOWN = 16
@@ -626,6 +628,8 @@ class GardenKeys internal constructor(
         internal fun readGift(text: String): KeyGift? = runCatching { json.decodeFromString<KeyGift>(text) }.getOrNull()
         internal fun readProofs(text: String): Proofs? = runCatching { json.decodeFromString<Proofs>(text) }.getOrNull()
         internal fun readRefusal(text: String): Refusal? = runCatching { json.decodeFromString<Refusal>(text) }.getOrNull()
+        internal fun readHere(text: String): Here? = runCatching { json.decodeFromString<Here>(text) }.getOrNull()
+        internal fun hereMessage(here: Here): ByteArray = SecureChannel.message(HERE, json.encodeToString(here))
 
         internal fun proofsMessage(proofs: Proofs): ByteArray = SecureChannel.message(PROOFS, json.encodeToString(proofs))
         internal fun refusalMessage(why: String): ByteArray = SecureChannel.message(NO, json.encodeToString(Refusal(why)))
@@ -674,7 +678,7 @@ internal data class Proofs(
 
 /** Why an end won't keep a link (message [GardenKeys.NO]): one of [Refusal]'s words. */
 @Serializable
-internal data class Refusal(val why: String) {
+data class Refusal(val why: String) {
     companion object {
         /** Taken out of the garden. */
         const val REMOVED = "removed"

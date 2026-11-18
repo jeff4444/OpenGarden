@@ -211,4 +211,28 @@ class NodeTest {
         waiter.join(2_000)
         assertFalse(waiter.isAlive)
     }
+
+    @Test
+    fun `a link turned away says why, at both ends`() {
+        val first = Garden.start(device("A"))
+        val second = first.letIn(device("B"))
+        first.remove(second.selfId)
+        val a = node(first)
+        val b = node(second)
+        // B doesn't know it was taken out: it calls, and is turned away.
+        b.connect(here, a.port)
+        eventually("A says it turned B away, as removed") {
+            a.health(second.selfId).let { it.state == LinkHealth.State.REFUSED_HERE && it.why == Refusal.REMOVED }
+        }
+        eventually("B says A turned it away, and why") {
+            b.health(first.selfId).let { it.state == LinkHealth.State.REFUSED_THERE && it.why == Refusal.REMOVED }
+        }
+        assertTrue(a.linked().isEmpty())
+        // Somewhere nothing answers.
+        val nobody = ServerSocket(0).use { it.localPort }
+        val c = node(first.letIn(device("C")))
+        val d = first.letIn(device("D"))
+        c.found(d.selfId, here, nobody)
+        eventually("C can't reach D") { c.health(d.selfId).state == LinkHealth.State.UNREACHABLE }
+    }
 }
