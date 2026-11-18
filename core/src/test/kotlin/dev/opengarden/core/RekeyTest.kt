@@ -247,6 +247,29 @@ class RekeyTest {
     }
 
     @Test
+    fun `the 17 November garden converges by itself - one key, every pair linked, the PC with the new 6a`() {
+        val g = Incident()
+        val devices = listOf(
+            g.pc to Device("Desktop", DeviceKind.PC), g.mac to Device("MacBook Pro", DeviceKind.MAC),
+            g.tablet to Device("Pixel Tablet"), g.new10 to Device("Pixel 10 Pro"), g.new6a to Device("Pixel 6a"),
+        )
+        for ((garden, device) in devices) device.file.writeText(garden.save())
+        val opened = devices.map { it.second.open() }
+        val pc = opened[0]
+        val new6a = g.new6a.selfId
+        eventually("every device is on the garden's newest key and linked to the four others") {
+            opened.all { it.state.keyId == g.gen4.id && it.state.linked.size == 4 }
+        }
+        assertTrue(new6a in pc.state.linked)
+        // Nobody made another key to get there, and the PC keeps what it learnt.
+        Thread.sleep(500)
+        assertTrue(opened.all { it.state.keyId == g.gen4.id })
+        val saved = Garden.load(devices[0].second.file.readWhenFree())!!
+        assertEquals(g.gen4.id, saved.keys.current.id)
+        assertEquals(g.members.map { it.selfId }.toSet(), saved.keys.members().keys)
+    }
+
+    @Test
     fun `a device that leaves is shut out too, by whoever is left`() {
         val g = Three()
         val before = g.a.state.keyId

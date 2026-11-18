@@ -149,9 +149,9 @@ class Node(private val garden: Garden, private val events: Events = object : Eve
     }
 
     /**
-     * The garden's key changed (this device made a new one, or took one it was handed): hand it to
-     * each linked member it is for that is behind, tell the others, and end the links of devices
-     * it isn't for.
+     * The garden's key changed (this device made a new one, took one it was handed, or stopped
+     * using one whose maker was taken out): hand it to each linked member that is behind, tell the
+     * others, and end the links of devices that aren't members.
      */
     fun rekeyed() {
         val keys = garden.keys
@@ -251,20 +251,31 @@ class Node(private val garden: Garden, private val events: Events = object : Eve
                         events.keysChanged()
                         rekeyed()
                     }
-                    // It is behind: hand it the key, if it is one of those the key is for.
+                    // It is behind: hand it the keys, if it is a member.
                     GardenKeys.Order.MINE_NEWER -> if (keys.eligible(link.peerId, link.identity)) link.send(SecureChannel.KEYS, keys.giftMessage()) else retire(link)
-                    // This device is behind: say so, and the other end hands it the key.
+                    // This device is behind: say so, and the other end hands it the keys.
                     GardenKeys.Order.THEIRS_NEWER -> keys.stateMessage()?.let { link.send(SecureChannel.KEYS, it) }
+                    // Another garden's key: nothing to do with this one's.
+                    GardenKeys.Order.OTHER -> Unit
                 }
             }
             GardenKeys.KEY -> {
                 val gift = GardenKeys.readGift(text) ?: return
                 link.heard = KeyState(gift.g, gift.kid, gift.garden, gift.creator, gift.members, gift.sig)
-                // The device list first, so a removal it carries counts before the key is taken.
+                // The device list first, so a removal it carries counts before the keys are taken.
                 merged(link, garden.registry.merge(gift.records, link.source))
+                val before = keys.current.id
                 if (keys.offer(gift)) {
                     events.keysChanged()
-                    rekeyed()
+                    if (keys.current.id != before) rekeyed()
+                }
+                // What it handed over is older than the key in use here (a key whose maker was
+                // taken out, say): hand it this one, once, so two devices that disagree about a
+                // removal don't hand keys back and forth for ever.
+                val now = keys.current.id
+                if (link.gave != now && keys.compare(link.heard!!) == GardenKeys.Order.MINE_NEWER && keys.eligible(link.peerId, link.identity)) {
+                    link.gave = now
+                    link.send(SecureChannel.KEYS, keys.giftMessage())
                 }
             }
         }
@@ -288,6 +299,8 @@ class Node(private val garden: Garden, private val events: Events = object : Eve
         val source: RecordSource get() = RecordSource(peerId, identity)
         /** Which key the other end last said it is on. */
         @Volatile var heard: KeyState? = null
+        /** The key this end last handed over in answer to the other end's keys. */
+        @Volatile var gave: String? = null
         @Volatile var retired = false
         private val since = System.currentTimeMillis()
         val localAddress: java.net.InetAddress? get() = socket.localAddress

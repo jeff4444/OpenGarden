@@ -258,15 +258,35 @@ class Registry(private val selfId: String, private val signer: Identity? = null)
         return stamped
     }
 
-    /** Takes a device out of the garden, as this member. */
+    /**
+     * Takes a device out of the garden, as this member. [details] say what the removal needs to:
+     * how far the keys its device made still count ([Removal.UP_TO]), and why it was taken out.
+     */
     @Synchronized
-    fun remove(id: String): DeviceRecord? {
+    fun remove(id: String, details: Map<String, String> = emptyMap()): DeviceRecord? {
         val old = records[id] ?: return null
         // Keep only what identifies it: its details may hold keys.
-        val gone = signed(DeviceRecord(id = old.id, kind = old.kind, name = old.name, updatedAt = tick(), updatedBy = selfId, removed = true))
+        val gone = signed(DeviceRecord(id = old.id, kind = old.kind, name = old.name, details = details, updatedAt = tick(), updatedBy = selfId, removed = true))
         records[id] = gone
         return gone
     }
+
+    /**
+     * Takes out a device this one has no record of (one that tried to link without being let in),
+     * so that every member knows to refuse it.
+     */
+    @Synchronized
+    fun refuse(id: String, kind: DeviceKind, name: String, details: Map<String, String>): DeviceRecord? {
+        if (id in records) return remove(id, details)
+        if (!DeviceText.ID.matches(id)) return null
+        val gone = signed(DeviceRecord(id = id, kind = kind, name = DeviceText.clean(name, DeviceText.NAME), details = details, updatedAt = tick(), updatedBy = selfId, removed = true))
+        records[id] = gone
+        return gone
+    }
+
+    /** The record of [id]'s removal, if it was taken out. */
+    @Synchronized
+    fun removal(id: String): DeviceRecord? = records[id]?.takeIf { it.removed }
 
     /**
      * Takes in records another member sent over its link ([from]). Returns the ones that changed
@@ -426,6 +446,15 @@ class Garden private constructor(val selfId: String, val registry: Registry, val
 
     /** Changes how this device describes itself, keeping its id and its identity. */
     fun describe(self: DeviceRecord): DeviceRecord = registry.put(withIdentity(self.copy(id = selfId)))
+
+    /**
+     * Takes [id] out of the garden, as this member, saying how far the keys it made still count
+     * ([Removal.UP_TO]) and, if it wasn't the person's doing, [why].
+     */
+    fun remove(id: String, why: String? = null): DeviceRecord? = registry.remove(id, removal(why))
+
+    internal fun removal(why: String?): Map<String, String> =
+        mapOf(Removal.UP_TO to keys.current.generation.toString()) + (why?.let { mapOf(Removal.WHY to it) } ?: emptyMap())
 
     /**
      * [record] as this device describes itself: with its public identity key among its details,

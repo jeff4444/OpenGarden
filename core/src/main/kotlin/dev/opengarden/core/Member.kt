@@ -182,6 +182,8 @@ class Member(private val platform: Platform, private val changed: (State) -> Uni
                 // Another device may have taken this one out of the garden.
                 if (garden.registry.removed(garden.selfId)) forget() else {
                     keepIdentity(garden)
+                    // The maker of the key in use may have been taken out: an older key is in use now.
+                    if (garden.keys.current.id != state.keyId) node?.rekeyed()
                     save()
                     publish()
                     for (feature in features.values) featureTurn.execute { runCatching { feature.devicesChanged() } }
@@ -200,11 +202,17 @@ class Member(private val platform: Platform, private val changed: (State) -> Uni
                     discovery = null
                     discover(garden)
                 }
+                // A newer key, or a member known since: devices that couldn't be linked to may be now.
+                if (garden.keys.current.id != state.keyId || garden.keys.members().keys != knownBefore) reach()
+                knownBefore = garden.keys.members().keys
                 publish()
                 rekeyIfNeeded()
             }
         }
     }
+
+    /** The members the garden's keys knew of when they last changed. */
+    private var knownBefore: Set<String> = emptySet()
 
     init {
         turn.execute {
@@ -299,10 +307,11 @@ class Member(private val platform: Platform, private val changed: (State) -> Uni
      */
     fun remove(id: String) = inTurn {
         val garden = garden ?: return@inTurn
-        val gone = garden.registry.remove(id) ?: return@inTurn
+        val gone = garden.remove(id) ?: return@inTurn
         save()
         node?.announce(listOf(gone))
         node?.prune()
+        if (garden.keys.current.id != state.keyId) node?.rekeyed()
         rekeyIfNeeded()
         publish()
         for (feature in features.values) featureTurn.execute { runCatching { feature.devicesChanged() } }
@@ -311,7 +320,7 @@ class Member(private val platform: Platform, private val changed: (State) -> Uni
     /** Takes this device out of its garden and forgets the garden. */
     fun leave() = inTurn {
         val garden = garden ?: return@inTurn
-        garden.registry.remove(garden.selfId)?.let { gone ->
+        garden.remove(garden.selfId)?.let { gone ->
             node?.announce(listOf(gone))
             Thread.sleep(300) // let the goodbye leave before the links close
         }
@@ -467,8 +476,11 @@ class Member(private val platform: Platform, private val changed: (State) -> Uni
 
     /**
      * Moves the garden to a new key if a device the current one was made for has been taken out:
-     * at once if the removal was made here, otherwise after a while, if no member that made one
-     * has handed over a key by then.
+     * at once if the removal was made here, otherwise after a while, if no member has handed over
+     * a key by then. Members wait their turn, so two seldom make one at once: the linked members
+     * in order of their ids, each [rekeyAfterMs] after the one before, with a little chance on top.
+     * Two keys made at once are no harm, only extra work: every device ends on the same one (see
+     * [GardenKeys.current]).
      */
     private fun rekeyIfNeeded() {
         val garden = garden ?: return
@@ -479,7 +491,9 @@ class Member(private val platform: Platform, private val changed: (State) -> Uni
             return
         }
         if (rekeyLater != null) return
-        val wait = rekeyAfterMs + Random.nextLong(rekeyAfterMs + 1)
+        val members = keys.members()
+        val place = ((node?.linked().orEmpty() + garden.selfId).filter { it in members }.sorted().indexOf(garden.selfId)).coerceAtLeast(0)
+        val wait = rekeyAfterMs * (1 + place) + Random.nextLong(rekeyAfterMs + 1)
         rekeyLater = turn.schedule({
             rekeyLater = null
             if (this.garden === garden && keys.needsNew() && keys.mayMakeNew()) rekey(garden)

@@ -31,6 +31,13 @@ class GardenKeysTest {
         return to.keys.offer(gift)
     }
 
+    /** [this] gift with its newest key changed by [change], everywhere it is said: what an attacker would have to hand over. */
+    private fun KeyGift.altered(change: (SavedKey) -> SavedKey): KeyGift {
+        val newest = chain!!.maxBy { it.g }
+        val changed = change(newest)
+        return copy(creator = changed.creator, members = changed.members, chain = chain.map { if (it === newest) changed else it })
+    }
+
     @Test
     fun `a new key is for everyone but the device taken out, and a member takes it`() {
         val g = Three(::phone)
@@ -69,9 +76,12 @@ class GardenKeysTest {
         g.a.keys.rotate()
         val real = gift(g.a)
         // The same key said to come from someone else, or for other members, doesn't pass.
-        assertFalse(take(g.b, real.copy(creator = g.r.selfId)))
-        assertFalse(take(g.b, real.copy(members = real.members!! + (g.r.selfId to g.r.identity.publicKey))))
+        assertFalse(take(g.b, real.altered { it.copy(creator = g.r.selfId) }))
+        assertFalse(take(g.b, real.altered { it.copy(members = it.members!! + (g.r.selfId to g.r.identity.publicKey)) }))
         assertFalse(take(g.b, real.copy(garden = "0000000000000000")))
+        // Signed by the maker the list names, but the maker is no member B knows.
+        val stranger = Identity.create()
+        assertFalse(take(g.b, real.altered { k -> k.copy(members = k.members!! + (k.creator!! to stranger.publicKey)).let { it.copy(sig = stranger.sign(GardenKeys.signed(g.a.id, KeyState(it.g, it.entry()!!.id, g.a.id, it.creator, it.members, null))).toBase64Url()) } }))
         assertTrue(take(g.b, real))
         // Once B has a newer one, an older one is turned down.
         g.b.registry.remove(g.a.selfId)
@@ -182,5 +192,105 @@ class GardenKeysTest {
         val again = Garden.load(joined.save())!!
         assertEquals(a.id, again.id)
         assertTrue(again.keys.current.confirmed)
+    }
+
+    @Test
+    fun `the 17 November garden - the PC on its own gen 2 takes the newest key through the ones before it, and lets the new 6a in`() {
+        val g = Incident()
+        // As it was: the PC is on its own fork, which doesn't list the new 6a, and refuses it.
+        assertEquals(g.pcGen2.id, g.pc.keys.current.id)
+        assertFalse(g.new6a.selfId in g.pcGen2.members!!)
+        assertEquals(GardenKeys.Admission.REFUSED, g.pc.keys.admit(g.new6a.selfId, g.new6a.identity.publicKey, g.gen1.key))
+        // Handed only the newest key, as 1.0.0-beta.3 did, it can't check it: its maker is the new
+        // 6a, which no key the PC holds lists. That was the PC stuck for ever.
+        val only = g.gift(g.mac).copy(chain = null)
+        assertFalse(g.hand(g.mac, g.pc, only))
+        assertEquals(g.pcGen2.id, g.pc.keys.current.id)
+
+        // Handed the keys before it too: gen 2 (the Pixel's) by the new Pixel 10 Pro, whom the PC's
+        // own gen 2 lists; gen 3 by the same; gen 4 by the new 6a, whom those two list.
+        assertTrue(g.hand(g.mac, g.pc))
+        assertEquals(g.gen4.id, g.pc.keys.current.id)
+        assertEquals(GardenKeys.Admission.MEMBER, g.pc.keys.admit(g.new6a.selfId, g.new6a.identity.publicKey, g.gen1.key))
+        assertEquals(GardenKeys.Admission.MEMBER, g.new6a.keys.admit(g.pc.selfId, g.pc.identity.publicKey, g.gen4.key))
+        // Every device now knows every other by the same identity, and is on the same key.
+        for (x in g.members) {
+            assertEquals(g.gen4.id, x.keys.current.id)
+            assertEquals(g.members.associate { it.selfId to it.identity.publicKey }, x.keys.members())
+        }
+        // Nobody is behind any more, and the PC's own gen 2 is just an older key it still holds.
+        assertEquals(GardenKeys.Order.SAME, g.mac.keys.compare(g.pc.keys.state()!!))
+        assertEquals(GardenKeys.Order.MINE_NEWER, g.mac.keys.compare(g.pcGen2.public(g.pc.id)))
+    }
+
+    @Test
+    fun `two keys made at once - both devices end on the same one, whichever hands first`() {
+        val g = Three(::phone)
+        g.a.registry.remove(g.r.selfId)
+        g.b.registry.merge(g.a.registry.snapshot())
+        val fromA = g.a.keys.rotate()
+        val fromB = g.b.keys.rotate()
+        assertEquals(fromA.generation, fromB.generation)
+        val winner = listOf(fromA, fromB).maxBy { it.id }
+        // The one behind is told, and hands over or is handed: either way both end on the larger.
+        take(g.a, gift(g.b))
+        take(g.b, gift(g.a))
+        assertEquals(winner.id, g.a.keys.current.id)
+        assertEquals(winner.id, g.b.keys.current.id)
+        assertFalse(g.a.keys.needsNew() || g.b.keys.needsNew())
+    }
+
+    @Test
+    fun `a removed device's forged keys are refused, and one taken before the removal was known is dropped`() {
+        val g = Three(::phone)
+        val accomplice = Garden.open(g.a.key, phone("Accomplice"))
+        val kept = Garden.load(g.r.save())!!
+        // Taken out by this version: the removal says how far R's keys count.
+        g.a.remove(g.r.selfId)
+        g.a.keys.rotate()
+        g.b.registry.merge(g.a.registry.snapshot())
+        assertTrue(take(g.b, gift(g.a)))
+        val real = g.a.keys.current.id
+
+        // R kept its garden. It makes keys of its own with a higher generation, listing an
+        // accomplice, and signed... by R, since it can't sign as anyone else.
+        kept.registry.merge(accomplice.registry.snapshot())
+        kept.keys.rotate()
+        kept.keys.rotate()
+        val forged = gift(kept)
+        assertFalse(g.b.keys.offer(forged))
+        assertFalse(g.a.keys.offer(forged))
+        assertEquals(real, g.b.keys.current.id)
+        assertEquals(GardenKeys.Admission.REFUSED, g.b.keys.admit(accomplice.selfId, accomplice.identity.publicKey, kept.key))
+
+        // A device that hadn't heard of the removal took R's key; told of it, it stops using it,
+        // and takes the garden's real key from a member that knows.
+        val c = Garden.open(g.b.keys.all().last(), phone("C"))
+        for (x in listOf(g.a, g.b, kept)) c.registry.merge(x.registry.snapshot().filter { it.id != g.r.selfId || !it.removed })
+        assertTrue(c.keys.offer(gift(kept)))
+        assertEquals(kept.keys.current.id, c.keys.current.id)
+        c.registry.merge(g.a.registry.snapshot())
+        assertTrue(c.registry.removed(g.r.selfId))
+        assertTrue(kept.keys.current.id != c.keys.current.id)
+        assertEquals(GardenKeys.Order.MINE_NEWER, g.a.keys.compare(kept.keys.state()!!))
+        assertTrue(take(c, gift(g.a)))
+        assertEquals(real, c.keys.current.id)
+    }
+
+    @Test
+    fun `a key that gives a member another identity is refused`() {
+        val g = Three(::phone)
+        g.a.registry.remove(g.r.selfId)
+        // B, a member, makes a key that lists A with an identity B holds: it could then pass for A.
+        val swapped = Identity.create()
+        val b = g.b
+        val fake = KeyEntry(1, GardenKey.create(), b.selfId, sortedMapOf(b.selfId to b.identity.publicKey, g.a.selfId to swapped.publicKey), null)
+        val signed = KeyEntry(1, fake.key, fake.creator, fake.members, b.identity.sign(GardenKeys.signed(b.id, fake.public(b.id))).toBase64Url())
+        val gift = gift(b).copy(chain = listOf(signed.saved()))
+        val c = Garden.open(g.a.key, phone("C"))
+        c.registry.merge(g.a.registry.snapshot())
+        c.registry.merge(b.registry.snapshot())
+        assertFalse(c.keys.offer(gift))
+        assertEquals(g.a.identity.publicKey, c.keys.identityOf(g.a.selfId))
     }
 }
