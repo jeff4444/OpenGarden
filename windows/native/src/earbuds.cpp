@@ -2,11 +2,12 @@
 // go, pausing, keeping the speakers quiet, and the beacons devices tell each other with. No rules
 // here: when to do any of it is the shared core's HandoffEngine. The same commands as the Mac's:
 //
-//   earbuds.watch {addresses?, keys?, self?}  start reporting. addresses: the garden's AirPods, to
-//                                 pick which paired ones are meant; keys: their identity keys (hex),
-//                                 to tell their broadcasts from anyone else's; self: the app's pid,
-//                                 whose own sounds aren't the person playing something
-//   -> earbuds.seen {found, name, address, here, heardAgo, worn, state, playing, media, sinceInput, bluetooth}
+//   earbuds.watch {addresses?, keys?, encs?, self?}  start reporting. addresses: the garden's AirPods,
+//                                 to pick which paired ones are meant; keys: their identity keys (hex),
+//                                 to tell their broadcasts from anyone else's; encs: their encryption
+//                                 keys (hex), to read who has them from those broadcasts; self: the
+//                                 app's pid, whose own sounds aren't the person playing something
+//   -> earbuds.seen {found, name, address, here, heardAgo, worn, state, holder, holderIsMe, playing, media, sinceInput, bluetooth}
 //                                 ten times a second: everything the engine needs to see. playing:
 //                                 a sound of the person's in the last moment (never Windows' own
 //                                 chimes); media: one of those from an app for music or video (a
@@ -110,10 +111,15 @@ struct Advert {
     int state = 0;
     int rssi = -127;
     Clock::time_point at{};
+    /** The end of the Bluetooth address of the device that has them now, from the encrypted part (with an encryption key). */
+    std::optional<std::array<uint8_t, 3>> holder;
 };
 std::mutex advertLock;
 std::optional<Advert> advert;
 std::vector<Key> keys; // guarded by advertLock
+std::vector<Key> encs; // guarded by advertLock
+/** The end of this PC's own Bluetooth address, as the AirPods say a holder's (once known). */
+std::optional<std::array<uint8_t, 3>> ownTail; // guarded by advertLock
 
 std::mutex beaconLock;
 std::set<std::wstring> listening;
@@ -228,6 +234,24 @@ std::array<uint8_t, 16> e(Key const& key, std::array<uint8_t, 16> const& data) {
     return out;
 }
 
+/** AES-128 decryption of one block, the key and block as they are (as LibrePods reads the AirPods' broadcasts). */
+std::array<uint8_t, 16> decrypt(Key const& key, uint8_t const* block) {
+    static BCRYPT_ALG_HANDLE aes = [] {
+        BCRYPT_ALG_HANDLE handle = nullptr;
+        BCryptOpenAlgorithmProvider(&handle, BCRYPT_AES_ALGORITHM, nullptr, 0);
+        BCryptSetProperty(handle, BCRYPT_CHAINING_MODE, reinterpret_cast<PUCHAR>(const_cast<wchar_t*>(BCRYPT_CHAIN_MODE_ECB)), sizeof(BCRYPT_CHAIN_MODE_ECB), 0);
+        return handle;
+    }();
+    std::array<uint8_t, 16> in{}, out{};
+    std::copy(block, block + 16, in.begin());
+    BCRYPT_KEY_HANDLE handle = nullptr;
+    if (BCryptGenerateSymmetricKey(aes, &handle, nullptr, 0, const_cast<uint8_t*>(key.data()), 16, 0) != 0) return out;
+    ULONG got = 0;
+    BCryptDecrypt(handle, in.data(), 16, nullptr, nullptr, 0, out.data(), 16, &got, 0);
+    BCryptDestroyKey(handle);
+    return out;
+}
+
 /** Whether a broadcast's random address was made with this identity key (the specification's ah()). */
 bool resolves(uint64_t address, Key const& key) {
     std::array<uint8_t, 6> rpa; // least significant byte first, as LibrePods reverses the written address
@@ -255,7 +279,13 @@ void heardApple(std::vector<uint8_t> const& d, uint64_t from, int rssi) {
     if (!theirs) return;
     // Either bud in an ear: bits 1 and 3 of the status byte, whichever is the primary.
     uint8_t status = d[5];
-    advert = Advert{(status & 0x0A) != 0, d[10], rssi, Clock::now()};
+    Advert heard{(status & 0x0A) != 0, d[10], rssi, Clock::now()};
+    // Who has them: bytes 4 to 6 of the last 16, decrypted with their encryption key.
+    if (!encs.empty()) {
+        auto plain = decrypt(encs.front(), d.data() + d.size() - 16);
+        heard.holder = std::array<uint8_t, 3>{plain[4], plain[5], plain[6]};
+    }
+    advert = heard;
 }
 
 void heardServices(winrt::Windows::Foundation::Collections::IVector<winrt::guid> const& uuids) {
@@ -463,8 +493,41 @@ void refreshOutputs() {
     activeOutputs = active;
 }
 
+/** When their output here last came up (main thread): a broadcast from before then says nothing about it. */
+Clock::time_point outputUpSince{};
+
+/** Whether one of their outputs is up, as Windows says; notes since when. */
+bool outputUp() {
+    bool up = std::any_of(theirOutputs.begin(), theirOutputs.end(), [](auto const& device) { return stateOf(device.get()) == DEVICE_STATE_ACTIVE; });
+    if (!up) outputUpSince = {};
+    else if (outputUpSince == Clock::time_point{}) outputUpSince = Clock::now();
+    return up;
+}
+
+/**
+ * Whether the AirPods' own broadcast, heard since their output here came up, says another device
+ * has them. Windows keeps that output for a long while after another device took them (19 s seen,
+ * with a Mac), but the broadcast says so at once; and when they come here, it says this PC a
+ * moment before the output shows (0.3 to 1.4 s seen). False when it can't say: without their
+ * encryption key, or before this PC's own address is known.
+ */
+bool elsewhere() {
+    std::lock_guard<std::mutex> lock(advertLock);
+    return advert && advert->holder && ownTail && advert->at >= outputUpSince && *advert->holder != *ownTail;
+}
+
+/** The end of the address of the device their broadcast says has them, "3c:a7:23" (or empty). */
+std::wstring holderText() {
+    std::lock_guard<std::mutex> lock(advertLock);
+    if (!advert || !advert->holder) return L"";
+    wchar_t text[16];
+    swprintf_s(text, L"%02x:%02x:%02x", (*advert->holder)[0], (*advert->holder)[1], (*advert->holder)[2]);
+    return text;
+}
+
+/** Whether the AirPods are connected to this PC: their output is up, and they don't say another device has them. */
 bool here() {
-    return std::any_of(theirOutputs.begin(), theirOutputs.end(), [](auto const& device) { return stateOf(device.get()) == DEVICE_STATE_ACTIVE; });
+    return outputUp() && !elsewhere();
 }
 
 bool isTheirs(std::wstring const& id) {
@@ -665,8 +728,13 @@ void quiet(bool on) {
 // at all while another device holds them: it never even reaches them.
 //
 // So a take from a busy device takes 11 to 13 s; the core allows a PC 15 s, and the take stays
-// inside that.
+// inside that, unless the link came late: 10.9 s once (17 Nov 2026, the phone playing to them),
+// and the audio's wait after it still has to pass. A take that has its link goes on until
+// LINKED_FOR after it, to TAKE_MOST at most; let go before that, and the AirPods are free and a
+// Mac takes them (seen 7 s later, with OpenGarden not running on it).
 constexpr long long TAKE_FOR = 14000;
+constexpr long long LINKED_FOR = 14000;
+constexpr long long TAKE_MOST = 25000;
 constexpr long long LINK_FOR = 4000;
 constexpr long long HOLD_EVERY = 2000;
 constexpr long long SHOT_FROM = 8000;
@@ -727,9 +795,12 @@ void waitForOutput() {
         linkedAfter = linkSeenAt;
         firstShotAt = linkedAfter + SHOT_FROM;
     }
+    outputUp();
+    // An output Windows still shows after another device took them is not them coming here.
+    bool away = elsewhere();
     if (!theirOutputs.empty()) {
         auto& target = theirOutputs.front();
-        if (stateOf(target.get()) == DEVICE_STATE_ACTIVE) {
+        if (stateOf(target.get()) == DEVICE_STATE_ACTIVE && !away) {
             if (activeSince == Clock::time_point{}) activeSince = Clock::now();
             std::wstring id = idOf(target.get());
             if (defaultOutput() == id) {
@@ -743,9 +814,13 @@ void waitForOutput() {
             if (millisSince(lastHold) >= HOLD_EVERY) holdLink();
         }
     }
-    if (millisSince(takeStarted) > TAKE_FOR) {
+    long long deadline = linkedAfter < 0 ? TAKE_FOR : std::clamp(linkedAfter + LINKED_FOR, TAKE_FOR, TAKE_MOST);
+    if (millisSince(takeStarted) > deadline) {
         bool came = !theirOutputs.empty() && stateOf(theirOutputs.front().get()) == DEVICE_STATE_ACTIVE;
-        finishTake(false, takeStory() + (came ? L", but Windows didn't make them the output" : L", but no sound output appeared"));
+        std::wstring holder = holderText();
+        finishTake(false, takeStory() + (away ? L", but they stayed with another device (address ending " + holder + L")"
+                                         : came ? L", but Windows didn't make them the output"
+                                                : L", but no sound output appeared"));
         return;
     }
     after(50, waitForOutput);
@@ -946,6 +1021,12 @@ void report() {
         if (advert) {
             putFlag(seen, L"worn", advert->worn);
             putNumber(seen, L"state", advert->state);
+            if (advert->holder) {
+                wchar_t text[8];
+                swprintf_s(text, L"%02x%02x%02x", (*advert->holder)[0], (*advert->holder)[1], (*advert->holder)[2]);
+                putText(seen, L"holder", text);
+                if (ownTail) putFlag(seen, L"holderIsMe", *advert->holder == *ownTail);
+            }
         }
     }
     putFlag(seen, L"playing", playing());
@@ -985,7 +1066,22 @@ void registerEarbuds() {
             for (auto const& text : texts(ask, L"keys")) {
                 if (auto key = parseKey(text)) keys.push_back(*key);
             }
+            encs.clear();
+            for (auto const& text : texts(ask, L"encs")) {
+                if (auto key = parseKey(text)) encs.push_back(*key);
+            }
         }
+        // This PC's own address, to know a broadcast that says this PC has them.
+        background([] {
+            try {
+                auto adapter = winrt::Windows::Devices::Bluetooth::BluetoothAdapter::GetDefaultAsync().get();
+                if (!adapter) return;
+                uint64_t own = adapter.BluetoothAddress();
+                std::lock_guard<std::mutex> lock(advertLock);
+                ownTail = std::array<uint8_t, 3>{static_cast<uint8_t>(own >> 16), static_cast<uint8_t>(own >> 8), static_cast<uint8_t>(own)};
+            } catch (...) {
+            }
+        });
         if (ask.HasKey(L"self")) appPid = static_cast<DWORD>(number(ask, L"self"));
         if (!reporting) {
             reporting = true;
