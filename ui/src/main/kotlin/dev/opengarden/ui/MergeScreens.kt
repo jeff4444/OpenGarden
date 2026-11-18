@@ -53,13 +53,28 @@ sealed interface Merging {
 object MergeWords {
     const val TITLE = "Merge your two gardens?"
 
-    /** Under the title, on a phone that scanned [other]'s code. */
+    /** Under the title, on a phone that scanned [other]'s code: this phone's garden goes into [other]'s. */
     fun how(other: String) =
-        "$other is in another garden. Merged, every device in both is in one garden, your earbuds too. Devices that are off now join when they’re next on."
+        "This phone’s garden goes into ${other}’s: every device in it joins that garden, your earbuds too. Devices that are off now join when they’re next on."
 
-    /** On a computer, before it shows its code for merging. */
+    /** On a computer, before it shows its code for merging: [here]'s garden goes into the phone's. */
     fun howHere(here: String) =
-        "A phone in your other garden scans the code $here shows next. Merged, every device in both is in one garden, your earbuds too. Devices that are off now join when they’re next on."
+        "${here.replaceFirstChar { it.uppercase() }}’s garden goes into another: a phone in that garden scans the code shown next, and every device here joins it, your earbuds too. Devices that are off now join when they’re next on."
+
+    /**
+     * The devices of this garden on a version that can't follow a merge ([names]): said before the
+     * person says yes, or null if there are none.
+     */
+    fun leftBehind(names: List<String>): String? = when {
+        names.isEmpty() -> null
+        names.size == 1 -> "${names[0]} is on an older version of OpenGarden and won’t come along. Update it first."
+        names.size <= 3 -> "${dev.opengarden.core.activity.ActivityWords.list(names)} are on an older version of OpenGarden and won’t come along. Update them first."
+        else -> "${Wording.counted(names.size)} devices are on an older version of OpenGarden and won’t come along. Update them first."
+    }
+
+    /** This garden's phones and computers on a version that makes no proofs of admission, so can't follow a merge. */
+    fun behind(devices: List<DeviceRecord>, self: String): List<String> =
+        devices.filter { it.kind != DeviceKind.EARBUDS && it.id != self && dev.opengarden.core.Garden.ADMITS !in it.features }.map { it.name }.sorted()
 
     const val YES = "Merge them"
     const val NO = "Keep them apart"
@@ -92,6 +107,8 @@ fun MergeScreen(
     other: String,
     yours: List<DeviceRecord>,
     theirs: List<DeviceRecord>,
+    /** This garden's devices that won't come along ([MergeWords.behind]). */
+    behind: List<String> = emptyList(),
     merging: Merging,
     onMerge: () -> Unit,
     onKeepApart: () -> Unit,
@@ -106,6 +123,9 @@ fun MergeScreen(
             Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 20.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
                 Section(MergeWords.yours(here)) { Gathered(yours) }
                 Section(MergeWords.THEIRS) { Gathered(theirs) }
+            }
+            MergeWords.leftBehind(behind)?.let { warning ->
+                Say(warning, look.type.body, Modifier.padding(start = 20.dp, end = 20.dp, bottom = 12.dp).fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(look.colors.card).padding(16.dp))
             }
             if (merging is Merging.Problem) {
                 Say(merging.what, look.type.body, Modifier.padding(horizontal = 20.dp).fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(look.colors.card).padding(16.dp))

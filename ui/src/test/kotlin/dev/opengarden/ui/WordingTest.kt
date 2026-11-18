@@ -70,4 +70,17 @@ class WordingTest {
         assertEquals("Just this Mac so far.", Wording.summary(1, emptyList(), DeviceKind.MAC))
         assertEquals("Computer", Wording.kind(DeviceKind.PC))
     }
+
+    @Test
+    fun `before a merge, the devices that won't come along are named`() {
+        val self = dev.opengarden.core.DeviceRecord("aa", DeviceKind.PHONE, "Pixel 6a", features = setOf(dev.opengarden.core.Garden.ADMITS))
+        val old = dev.opengarden.core.DeviceRecord("bb", DeviceKind.PHONE, "Pixel 10 Pro", features = setOf(dev.opengarden.core.Garden.SIGNS))
+        val older = dev.opengarden.core.DeviceRecord("cc", DeviceKind.MAC, "MacBook Pro")
+        val buds = dev.opengarden.core.DeviceRecord("AA:BB", DeviceKind.EARBUDS, "AirPods Pro")
+        val behind = MergeWords.behind(listOf(self, old, older, buds), "aa")
+        assertEquals(listOf("MacBook Pro", "Pixel 10 Pro"), behind)
+        assertEquals("MacBook Pro and Pixel 10 Pro are on an older version of OpenGarden and won’t come along. Update them first.", MergeWords.leftBehind(behind))
+        assertEquals("Pixel 10 Pro is on an older version of OpenGarden and won’t come along. Update it first.", MergeWords.leftBehind(listOf("Pixel 10 Pro")))
+        assertEquals(null, MergeWords.leftBehind(emptyList()))
+    }
 }

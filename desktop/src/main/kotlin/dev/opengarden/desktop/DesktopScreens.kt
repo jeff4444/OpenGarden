@@ -715,8 +715,8 @@ private fun ColumnScope.AddPane(add: DesktopAdd) {
                         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Say("Another garden", look.type.cardTitle)
                             Say(
-                                if (add.mergeCode != null) "On a phone in your other garden, tap Add a device, then A Mac or PC, and scan this code."
-                                else "Merge it with this one. A phone in that garden scans a code shown here.",
+                                if (add.mergeCode != null) "On a phone in the other garden, tap Add a device, then A Mac or PC, and scan this code. This garden goes into that one."
+                                else "Move this garden into another one: a phone in that garden scans a code shown here.",
                                 look.type.note, color = look.colors.quiet,
                             )
                         }
@@ -725,7 +725,7 @@ private fun ColumnScope.AddPane(add: DesktopAdd) {
                                 QrPicture(add.mergeCode, box = 236.dp, code = 200.dp)
                                 PillButton("Keep them apart", { add.onStopMerge?.invoke() }, strong = false)
                             }
-                            else -> PillButton("Merge with another garden", add.onMerge, strong = false)
+                            else -> PillButton("Move this garden into another", add.onMerge, strong = false)
                         }
                     }
                 }

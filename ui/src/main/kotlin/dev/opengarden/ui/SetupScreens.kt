@@ -439,7 +439,7 @@ fun AddDeviceScreen(view: AddView, onClose: () -> Unit, onScanMac: () -> Unit, o
                         Box(Modifier.size(56.dp).clip(CircleShape).background(look.colors.well), contentAlignment = Alignment.Center) { Icon(Icons.Garden, look.colors.accent, 26.dp) }
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Say("Another garden", look.type.cardTitle)
-                            Say("Merge it with this one: scan the code a phone there shows when you add a device.", look.type.note, color = look.colors.quiet)
+                            Say("Move this phone’s garden into it: scan the code a device there shows when you add a device.", look.type.note, color = look.colors.quiet)
                         }
                         Say("Scan", look.type.noteStrong, Modifier.clip(RoundedCornerShape(16.dp)).background(look.colors.well).padding(horizontal = 14.dp, vertical = 8.dp))
                     }

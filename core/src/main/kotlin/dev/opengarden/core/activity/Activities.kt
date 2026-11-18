@@ -146,8 +146,18 @@ class Activities(private val clock: () -> Long = System::currentTimeMillis) {
         if (now.remove(key) != null) tell(key, null)
     }
 
-    /** The person here pressed Stop on it. */
+    /**
+     * The person here pressed Stop on it (or Remove). A device that joined is taken out by it only
+     * for [REMOVE_FOR_MS]: after that a stray press on a notice still shown just clears it, and the
+     * device's own page, which asks first, is the way to take it out.
+     */
     fun stop(key: String) {
+        val activity = now[key]
+        if (activity != null && !stoppable(activity, clock())) {
+            stoppers.remove(key)
+            gone(key)
+            return
+        }
         val stop = stoppers.remove(key)
         runCatching { stop?.invoke() }
         gone(key)
@@ -243,6 +253,13 @@ class Activities(private val clock: () -> Long = System::currentTimeMillis) {
     }
 
     companion object {
+        /** How long a notice that a device joined can take it out with its Remove. */
+        const val REMOVE_FOR_MS = 30 * 60_000L
+
+        /** Whether [activity]'s Stop (or Remove) does anything at [at]: see [stop]. */
+        fun stoppable(activity: Activity, at: Long): Boolean =
+            activity.stoppable && (activity.doing != Doing.JOINED || at - activity.at <= REMOVE_FOR_MS)
+
         const val LOOK_AGAIN_MS = 30 * 60_000L
         const val GATHER_MS = 15_000L
         const val KEEP_MS = 6 * 60 * 60_000L

@@ -252,6 +252,7 @@ fun MacScanRoute(onDone: () -> Unit, onBack: () -> Unit) {
                 other = invite.fromName,
                 yours = state.devices,
                 theirs = theirs,
+                behind = MergeWords.behind(state.devices, state.selfId),
                 merging = merging,
                 onMerge = {
                     merging = Merging.Working
