@@ -87,7 +87,7 @@ class DesktopHandoff(
     val engine: HandoffEngine = HandoffEngine(kind, hands, wanted())
 
     /** What the native layer was last told of the garden's AirPods. */
-    private var described: List<Pair<String, String?>>? = null
+    private var described: List<Triple<String, String?, String?>>? = null
 
     private val channel: HandoffChannel = HandoffChannel(member) { from, kind, about, state ->
         if (about == earbuds) engine.heard(from, kind, state, System.currentTimeMillis())
@@ -112,18 +112,24 @@ class DesktopHandoff(
         native.ask("earbuds.watch") { if (describe) airPods(this) }
     }
 
-    /** The garden's AirPods for the native layer: their addresses, and their identity keys where a phone gave them. */
+    /**
+     * The garden's AirPods for the native layer: their addresses, their identity keys and their
+     * status keys where a phone gave them. The status key reads who the AirPods say has them, which
+     * is how a PC knows a take really brought them over (Windows keeps their output up for a while
+     * after they've gone).
+     */
     private fun airPods(into: kotlinx.serialization.json.JsonObjectBuilder) {
         val known = gardenAirPods()
         described = known
         into.putJsonArray("addresses") { known.forEach { add(it.first) } }
         into.putJsonArray("keys") { known.mapNotNull { it.second }.forEach { add(it) } }
+        into.putJsonArray("encs") { known.mapNotNull { it.third }.forEach { add(it) } }
         into.put("self", ProcessHandle.current().pid())
     }
 
-    private fun gardenAirPods(): List<Pair<String, String?>> = member.state.devices
+    private fun gardenAirPods(): List<Triple<String, String?, String?>> = member.state.devices
         .filter { it.kind == DeviceKind.EARBUDS && (it.model.startsWith("AirPods") || it.name.contains("AirPods") || "irk" in it.details) }
-        .map { it.id to it.details["irk"] }
+        .map { Triple(it.id, it.details["irk"], it.details["enc"]) }
         .sortedBy { it.first }
 
     /** The person's choices changed. */

@@ -446,9 +446,11 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
         const val TAKE_TIMEOUT = 10_000L
         /**
          * A PC's take: Windows connects the earbuds' sound about 10 s after it first asks (seen on
-         * a Windows 11 PC with AirPods Pro 3, however long after the old device let go it asked).
+         * a Windows 11 PC with AirPods Pro 3, however long after the old device let go it asked),
+         * and when the link itself comes up late (11 s, seen) its native take keeps trying until 14 s
+         * after it, 25 s at most: wait that long, plus a moment for the answer.
          */
-        const val PC_TAKE_TIMEOUT = 15_000L
+        const val PC_TAKE_TIMEOUT = 26_000L
 
         /** How long a take by a device of [kind] may run. */
         fun takeTimeout(kind: DeviceKind?): Long = if (kind == DeviceKind.PC) PC_TAKE_TIMEOUT else TAKE_TIMEOUT
