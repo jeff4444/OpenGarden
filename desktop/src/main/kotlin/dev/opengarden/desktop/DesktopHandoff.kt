@@ -75,7 +75,7 @@ class DesktopHandoff(
         override fun quiet(on: Boolean) { native.tell("speakers.quiet") { put("on", on) } }
         override fun say(state: Beacon.State?) {
             val earbuds = earbuds ?: return
-            channel.say(earbuds, state)
+            channel.say(earbuds, state, engine.ownTag)
             native.tell("beacon.say") { state?.let { member.beacon(earbuds, it) }?.let { put("uuid", it.toString()) } }
         }
         override fun note(text: String) {
@@ -89,8 +89,8 @@ class DesktopHandoff(
     /** What the native layer was last told of the garden's AirPods. */
     private var described: List<Triple<String, String?, String?>>? = null
 
-    private val channel: HandoffChannel = HandoffChannel(member) { from, kind, about, state ->
-        if (about == earbuds) engine.heard(from, kind, state, System.currentTimeMillis())
+    private val channel: HandoffChannel = HandoffChannel(member) { from, kind, about, state, tag ->
+        if (about == earbuds) engine.heard(from, kind, state, System.currentTimeMillis(), tag)
     }
 
     init {
@@ -185,6 +185,8 @@ class DesktopHandoff(
                 sinceTouched = message["sinceInput"]?.jsonPrimitive?.int?.toLong() ?: Long.MAX_VALUE / 4,
                 // A native layer that can't tell media from a chime doesn't say: its sounds wait.
                 media = flag("media"),
+                // Who the AirPods say has them (the end of that device's Bluetooth address).
+                holder = message["holder"]?.jsonPrimitive?.content?.lowercase()?.takeIf { it.length == 6 },
             ),
             now,
         )

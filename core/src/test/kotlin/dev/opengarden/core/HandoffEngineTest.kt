@@ -23,6 +23,8 @@ class HandoffEngineTest {
         var heardEarbuds = true
         /** What plays is media (a song, a video), as a phone or a Mac knows; false for a chime. */
         var media = true
+        /** Who the earbuds' broadcast says has them ([HandoffEngine.Seen.holder]); null if unread. */
+        var holder: String? = null
         val engine = HandoffEngine(kind, this, settings)
 
         override fun take() { did += "take" }
@@ -36,7 +38,7 @@ class HandoffEngineTest {
             repeat((ms / 100).toInt()) {
                 now += 100
                 during()
-                engine.tick(HandoffEngine.Seen(here, if (heardEarbuds) 100 else null, worn, host, playing, now - touchedAt, callHere, media = playing && media), now)
+                engine.tick(HandoffEngine.Seen(here, if (heardEarbuds) 100 else null, worn, host, playing, now - touchedAt, callHere, media = playing && media, holder = holder), now)
             }
         }
         fun touch() { touchedAt = now }
@@ -239,6 +241,43 @@ class HandoffEngineTest {
         assertFalse(took())
         pass(11_000, during = { holderSays(Beacon.State.AWAY); touch() })
         assertTrue(took())
+    }
+
+    @Test
+    fun `they never follow away from a device this one can't hear`() = with(Device(DeviceKind.PHONE)) {
+        // 17 Nov: the PC (which this phone couldn't hear) played the AirPods; the AirPods' own
+        // "playing" flag stayed off (Windows doesn't set it); the only member heard was a Mac with
+        // a link, saying "away". The phone took them mid-song to follow its own use.
+        holder = "f2a706" // the PC, which hasn't told this phone anything
+        val linkedMac = { engine.heard("mac linked", DeviceKind.MAC, Beacon.State.AWAY, now, tag = "0cc519") }
+        pass(500, during = { linkedMac() })
+        touch()
+        pass(3_000, during = { linkedMac(); touch() })
+        assertFalse(took(), "a holder it can't hear is never free")
+        // When the AirPods name the Mac, and it says nobody's using it, they follow as before.
+        holder = "0cc519"
+        pass(500, during = { linkedMac(); touch() })
+        assertTrue(took())
+    }
+
+    @Test
+    fun `pressing play here still takes them from a device this one can't hear`() = with(Device(DeviceKind.PHONE)) {
+        holder = "f2a706"
+        pass(500)
+        touch(); play()
+        // As from a playing device: the person started it, and it lasts.
+        pass(1_000, during = { touch() })
+        assertFalse(took())
+        pass(700, during = { touch() })
+        assertTrue(took())
+    }
+
+    @Test
+    fun `a device learns what the earbuds call it, and says so`() = with(Device(DeviceKind.PHONE)) {
+        here = true
+        holder = "3ca723"
+        pass(2_500)
+        assertEquals("3ca723", engine.ownTag)
     }
 
     @Test

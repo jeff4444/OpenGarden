@@ -302,6 +302,7 @@ class BLEManager(
         val color = DeviceColor.fromProximity(data[9])
         val state = AccessoryState.fromProximity(data[10])
         val stateByte = data[10].toInt() and 0xFF
+        val holderTag = (4..6).joinToString("") { "%02x".format(plaintext[it]) }
 
         val primaryLeft = ((status shr 5) and 0x01) == 1
         val thisInCase = ((status shr 6) and 0x01) == 1
@@ -374,14 +375,15 @@ class BLEManager(
                 Log.d(TAG, "primary component changed for ${device.macAddress.toRedactedString()}: ${if (primaryLeft) DeviceComponent.LEFT else DeviceComponent.RIGHT}")
             }
 
-            if (previousState.state != state || previousState.accessoryStateByte != stateByte) {
+            if (previousState.state != state || previousState.accessoryStateByte != stateByte || previousState.holderTag != holderTag) {
                 device.updateState { appleState ->
                     appleState.copy(
                         state = state,
-                        accessoryStateByte = stateByte
+                        accessoryStateByte = stateByte,
+                        holderTag = holderTag
                     )
                 }
-                Log.d(TAG, "state changed for ${device.macAddress.toRedactedString()}: $state (0x${"%02x".format(stateByte)})")
+                Log.d(TAG, "state changed for ${device.macAddress.toRedactedString()}: $state (0x${"%02x".format(stateByte)}), with $holderTag")
             }
 
             if (previousState.caseLidOpen != lidOpen) {

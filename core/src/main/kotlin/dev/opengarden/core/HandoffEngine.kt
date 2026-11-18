@@ -81,9 +81,26 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
          * app's chime: see [Handoff.Situation.soundIsMedia]. False when the device can't tell.
          */
         val media: Boolean = false,
+        /**
+         * Who the earbuds' own broadcast says has them: the last three bytes of that device's
+         * Bluetooth address, as hex (AirPods: bytes 4-6 of the decrypted broadcast). Null when
+         * this device can't read it (no status key) or they say no device has them.
+         */
+        val holder: String? = null,
     )
 
-    private class Said(val kind: DeviceKind, val state: Beacon.State, var at: Long, val since: Long)
+    /** What a member says; [tag] is how the earbuds name it when it has them ([Seen.holder]), if it told us. */
+    private class Said(val kind: DeviceKind, val state: Beacon.State, var at: Long, val since: Long, var tag: String? = null)
+
+    /**
+     * How the earbuds name this device when it has them ([Seen.holder] while they're here), learnt
+     * the first time they are here; told to the other members with every word ([HandoffChannel]),
+     * so each can tell which member the earbuds are really with.
+     */
+    @Volatile var ownTag: String? = null
+        private set
+    private var ownTagSeen: String? = null
+    private var ownTagSince = 0L
 
     private val said = HashMap<String, Said>()
     private val overrule = Handoff.Overrule()
@@ -128,14 +145,16 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
      * once a second; a member not heard from for [HEARD_FOR] is taken to have nothing to say.
      */
     @Synchronized
-    fun heard(member: String, kind: DeviceKind, state: Beacon.State?, now: Long) {
+    fun heard(member: String, kind: DeviceKind, state: Beacon.State?, now: Long, tag: String? = null) {
         if (state == null) {
             said.remove(member)
             return
         }
         val before = said[member]
-        if (before != null && before.state == state && now - before.at <= GAP) before.at = now
-        else said[member] = Said(kind, state, now, now)
+        if (before != null && before.state == state && now - before.at <= GAP) {
+            before.at = now
+            if (tag != null) before.tag = tag
+        } else said[member] = Said(kind, state, now, now, tag ?: before?.tag)
     }
 
     /** The member that says it holds the earbuds right now, and what it says; null if nobody does. */
@@ -178,6 +197,7 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
     fun tick(seen: Seen, now: Long) {
         val before = was
         was = seen
+        learnOwnTag(seen, now)
         ticked = now
         said.values.removeAll { now - it.at > HEARD_FOR }
 
@@ -321,13 +341,31 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
 
         val since = maxOf(playingSince, wornSince)
         val touchedAt = now - seen.sinceTouched
+        // Which member the earbuds themselves say they're with, when they say and it told us its
+        // name for them. When they name a device that hasn't (a member this one can't hear, a
+        // computer outside the garden), nothing is known of what it's doing: a PC doesn't even
+        // tell the earbuds it's playing. So never treat them as free, and a sound here must win
+        // as over a playing device. Seen: a phone that couldn't hear the PC took the AirPods
+        // from it mid-song, because the only member it heard (a Mac with a link) said "away".
+        val named = seen.holder?.takeIf { earbudsSay != Handoff.Host.NONE && it != ownTag }
+        val realHolder = named?.let { tag -> said.values.filter { it.tag == tag && it.state != Beacon.State.TAKING }.maxByOrNull { it.at } }
+        val unknownHolder = named != null && realHolder == null
         val situation = Handoff.Situation(
             here = false,
             worn = seen.worn,
-            host = host(earbudsSay, holder, someoneTaking, now),
-            // Free only if everyone who says they have them says nobody is using them.
-            hostAway = holder?.state == Beacon.State.AWAY && now - holder.at <= AWAY_HEARD_FOR &&
-                said.values.none { it.state != Beacon.State.AWAY && it.state != Beacon.State.TAKING },
+            host = when {
+                unknownHolder -> if (earbudsSay == Handoff.Host.ON_CALL) Handoff.Host.ON_CALL else Handoff.Host.PLAYING
+                realHolder != null -> host(earbudsSay, realHolder, someoneTaking, now)
+                else -> host(earbudsSay, holder, someoneTaking, now)
+            },
+            // Free only if everyone who says they have them says nobody is using them; when the
+            // earbuds name their device, only if that device says so.
+            hostAway = when {
+                unknownHolder -> false
+                realHolder != null -> realHolder.state == Beacon.State.AWAY && now - realHolder.at <= AWAY_HEARD_FOR
+                else -> holder?.state == Beacon.State.AWAY && now - holder.at <= AWAY_HEARD_FOR &&
+                    said.values.none { it.state != Beacon.State.AWAY && it.state != Beacon.State.TAKING }
+            },
             soundHere = seen.playing && armed,
             soundFor = now - since,
             startedByPerson = touchedAt - since > -Handoff.STARTED_WITHIN,
@@ -385,6 +423,22 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
     }
 
     /** What the engine sees right now, in one line, for its notes. Member ids are cut short. */
+    /** While the earbuds are here, the tag they broadcast is this device's: learnt once it holds for [OWN_TAG_AFTER]. */
+    private fun learnOwnTag(seen: Seen, now: Long) {
+        val tag = seen.holder?.takeIf { seen.here && Handoff.hostFromAirPods(seen.hostState) != Handoff.Host.NONE } ?: run {
+            ownTagSeen = null
+            return
+        }
+        if (tag != ownTagSeen) {
+            ownTagSeen = tag
+            ownTagSince = now
+        }
+        if (now - ownTagSince >= OWN_TAG_AFTER && ownTag != tag) {
+            ownTag = tag
+            hands.note("the earbuds call this device $tag")
+        }
+    }
+
     private fun situation(now: Long): String {
         val seen = was ?: return "nothing seen yet"
         val others = said.entries.joinToString(", ") { (id, s) -> "${id.take(6)} (${s.kind}) says ${s.state} since ${(now - s.since) / 1000} s" }.ifEmpty { "no member says anything" }
@@ -392,7 +446,12 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
             if (seen.here) "here" else "not here",
             seen.heardEarbudsAgo?.let { "earbuds heard ${it / 1000} s ago" } ?: "earbuds not heard",
             if (seen.worn) "worn" else "not worn",
-            "earbuds say host %02x".format(seen.hostState),
+            "earbuds say host %02x".format(seen.hostState) + (seen.holder?.let { tag ->
+                when {
+                    tag == ownTag -> " (this device)"
+                    else -> said.entries.firstOrNull { it.value.tag == tag }?.let { " (with ${it.key.take(6)})" } ?: " (with $tag, not heard)"
+                }
+            } ?: ""),
             if (seen.playing) "sound here for ${(now - playingSince) / 1000.0} s" else "silent here",
             "touched ${seen.sinceTouched / 1000} s ago",
             if (seen.callHere) "call here" else null,
@@ -456,6 +515,8 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
         fun takeTimeout(kind: DeviceKind?): Long = if (kind == DeviceKind.PC) PC_TAKE_TIMEOUT else TAKE_TIMEOUT
         /** After a take that didn't bring them, a sound doesn't try again for this long. */
         const val RETRY_AFTER = 60_000L
+        /** The earbuds' name for this device must hold this long while they're here before it's believed. */
+        const val OWN_TAG_AFTER = 2_000L
         /** A device about to take the earbuds from one that is playing says so for this long. */
         const val SAY_TAKING_FOR = 4_000L
         private const val RELEASING_FOR = 3_000L

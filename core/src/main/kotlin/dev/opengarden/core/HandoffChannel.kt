@@ -36,15 +36,17 @@ import java.util.concurrent.TimeUnit
 class HandoffChannel(
     private val member: Member,
     /** A member said [state] (or, with null, stopped saying anything) about [earbuds]. */
-    private val heard: (member: String, kind: DeviceKind, earbuds: String, state: Beacon.State?) -> Unit,
+    private val heard: (member: String, kind: DeviceKind, earbuds: String, state: Beacon.State?, tag: String?) -> Unit,
 ) : Member.Feature {
 
     override val channel: Int get() = CHANNEL
 
     @Serializable
-    private data class Word(val e: String, val s: String? = null)
+    /** [t]: how the earbuds name the device saying this ([HandoffEngine.ownTag]); left out by older versions. */
+    private data class Word(val e: String, val s: String? = null, val t: String? = null)
 
     private val saying = ConcurrentHashMap<String, Beacon.State>()
+    private val tags = ConcurrentHashMap<String, String>()
     private val spokenOf = ConcurrentHashMap<String, MutableSet<String>>()
     private val repeating = Executors.newSingleThreadScheduledExecutor { Thread(it, "handoff-say").apply { isDaemon = true } }
 
@@ -53,8 +55,9 @@ class HandoffChannel(
     }
 
     /** Says [state] about [earbuds] to every linked member, and keeps saying it; null stops. */
-    fun say(earbuds: String, state: Beacon.State?) {
+    fun say(earbuds: String, state: Beacon.State?, tag: String? = null) {
         if (state == null) saying.remove(earbuds) else saying[earbuds] = state
+        if (tag != null) tags[earbuds] = tag
         send(null, earbuds, state)
     }
 
@@ -63,14 +66,14 @@ class HandoffChannel(
     }
 
     override fun unlinked(member: String) {
-        spokenOf.remove(member)?.forEach { earbuds -> heard(member, kind(member), earbuds, null) }
+        spokenOf.remove(member)?.forEach { earbuds -> heard(member, kind(member), earbuds, null, null) }
     }
 
     override fun received(member: String, body: ByteArray) {
         val word = runCatching { json.decodeFromString<Word>(body.toString(Charsets.UTF_8)) }.getOrNull() ?: return
         val state = word.s?.let { name -> Beacon.State.entries.firstOrNull { it.name == name } }
         if (state != null) spokenOf.getOrPut(member) { ConcurrentHashMap.newKeySet() }.add(word.e)
-        heard(member, kind(member), word.e, state)
+        heard(member, kind(member), word.e, state, word.t)
     }
 
     fun close() {
@@ -80,7 +83,7 @@ class HandoffChannel(
     private fun kind(id: String): DeviceKind = member.state.devices.firstOrNull { it.id == id }?.kind ?: DeviceKind.PHONE
 
     private fun send(to: String?, earbuds: String, state: Beacon.State?) {
-        val body = json.encodeToString(Word(earbuds, state?.name)).toByteArray(Charsets.UTF_8)
+        val body = json.encodeToString(Word(earbuds, state?.name, tags[earbuds])).toByteArray(Charsets.UTF_8)
         if (to == null) member.sendAll(CHANNEL, body) else member.send(to, CHANNEL, body)
     }
 

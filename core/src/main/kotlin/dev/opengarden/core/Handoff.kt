@@ -19,23 +19,29 @@
 package dev.opengarden.core
 
 /**
- * Hand-off: which device should have the earbuds. The rules live here, once, and the phone and
- * the Mac both run exactly this; each only supplies what it can observe and carries out the answer.
+ * Hand-off: which device should have the earbuds. The rules live here, once, and the phone, the
+ * Mac and the PC all run exactly this; each only supplies what it can observe and carries out the
+ * answer.
  *
  * Earbuds such as AirPods stay connected to one of our devices at a time and let the newest
- * connection win, so "taking" them is connecting to them. The rules, by priority (a call beats
- * media, media beats idle, short sounds count for nothing):
+ * connection win, so "taking" them is connecting to them. Which device should have them is a
+ * ladder, highest first:
  *
- * - The device that has them is on a call: never take.
- * - Sound starts here and that device is idle: take. At once if the person just touched this
- *   device (they pressed play) and the sound is known to be media (music, a video, a game);
- *   otherwise only once the sound has lasted a moment, so a notification never moves them, even
- *   one that chimes while the person is typing.
- * - Sound starts here and that device is really playing: the newest play wins, but only if the
- *   person started it and it keeps going, and not for a while after that device took them
- *   straight back.
- * - Nothing is playing anywhere, that device isn't being used and this one is: bring them here
- *   ahead of time, so pressing play is instant.
+ * 1. **A call.** A device ringing or in a call takes them, unless the one that has them is on a
+ *    call too. Nothing takes them from a call.
+ * 2. **Media the person started**: music, a video, a podcast, a game. It takes them from a device
+ *    that is idle at once (the person just pressed play). From a device that is playing too, the
+ *    newest wins, but only if the person is using this device, it keeps going 1.5 s, and that
+ *    device didn't just take them straight back (then not for two minutes: the person meant it).
+ * 3. **Notifications and other short sounds never move them**: a chime plays where it is. A sound
+ *    the device can't tell is media must keep going 1.5 s first, which chimes don't.
+ * 4. **Idle.** With nothing playing anywhere, they follow the device the person is using, so
+ *    pressing play is instant, but only when the device that has them says nobody is using it.
+ *
+ * What the device that has them is doing comes from that device itself (its word over the garden,
+ * or its beacon) and from the earbuds' own broadcast, which says whether their device plays or is
+ * on a call and which device it is. When the broadcast names a device that hasn't said anything,
+ * nothing is assumed: they're never "free", and a sound here must win as over a playing device.
  */
 object Handoff {
     /** What the device that has the earbuds is doing, from the best information to hand. */

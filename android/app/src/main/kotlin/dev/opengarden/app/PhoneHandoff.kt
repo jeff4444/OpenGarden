@@ -137,7 +137,7 @@ class PhoneHandoff(private val context: Context, private val garden: GardenHost,
 
             override fun say(state: Beacon.State?) {
                 said = state
-                channel.say(address, state)
+                channel.say(address, state, engine.ownTag)
                 // "Away" can go on for hours with the phone in a pocket, and nothing waits on it.
                 beacon(state?.let { garden.member.beacon(address, it) }, slow = state == Beacon.State.AWAY)
             }
@@ -193,8 +193,8 @@ class PhoneHandoff(private val context: Context, private val garden: GardenHost,
         file.write(text)
     }
 
-    private val channel: HandoffChannel = HandoffChannel(garden.member) { from, kind, about, state ->
-        synchronized(pairs) { pairs[about] }?.engine?.heard(from, kind, state, System.currentTimeMillis())
+    private val channel: HandoffChannel = HandoffChannel(garden.member) { from, kind, about, state, tag ->
+        synchronized(pairs) { pairs[about] }?.engine?.heard(from, kind, state, System.currentTimeMillis(), tag)
     }
 
     // Since when the phone has been out of the person's hands.
@@ -259,6 +259,8 @@ class PhoneHandoff(private val context: Context, private val garden: GardenHost,
                 // What counts as playing here is media already (a player's or a game's sound, not a
                 // notification's: see MediaController), so it may take at once when just started.
                 media = playing,
+                // Who the AirPods' broadcast says has them, when this phone can read it.
+                holder = state.holderTag.takeIf { it.length == 6 },
             )
             pair.seen = seen
             pair.engine.tick(seen, now)

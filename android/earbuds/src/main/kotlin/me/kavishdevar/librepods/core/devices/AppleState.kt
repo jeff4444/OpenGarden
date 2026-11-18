@@ -26,6 +26,9 @@ data class AppleState(
     // The raw connection-state byte behind [state] (-1 before any broadcast), for values
     // AccessoryState doesn't name yet, such as 0x08.
     val accessoryStateByte: Int = -1,
+    // Who the broadcast says has them: the last three bytes of that device's Bluetooth address, as
+    // hex (bytes 4-6 of the decrypted block); empty before a broadcast could be read.
+    val holderTag: String = "",
     val caseLidOpen: Boolean = false,
     val lastDisconnected: Long = -1L,
 

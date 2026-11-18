@@ -123,12 +123,17 @@ For AirPods with head motion: AirPods 3, 4 and 5, and AirPods Pro 2 and 3.
 
 ## Hand-off between devices
 
-Your AirPods go where you are, by one set of rules that runs on every device:
-- never move during a call;
-- short sounds don't move them;
-- something played here takes them from an idle device;
-- the newest play wins over a playing device, with a back-off after being overruled;
-- with nothing playing, they follow the device you're using.
+Your AirPods go where you are, by one ladder of rules that runs on every device, highest first:
+1. **A call** takes them, and nothing takes them from a call.
+2. **Music, a video, a podcast or a game you start** takes them from an idle device at once. From
+   a device that's playing too, the newest wins if you're using this device and it keeps going
+   1.5 seconds; if you take them straight back, it leaves them for two minutes.
+3. **Notifications and other short sounds never move them.** A chime plays where it is.
+4. **With nothing playing**, they follow the device you're using, but only when the device that
+   has them says nobody's using it.
+
+The AirPods' own broadcast says which device has them, so a device that can't hear the one with
+the AirPods never treats them as free.
 
 - **Three switches, the same on every device:** "Come here when something plays", "Even from a
   device that is playing", and "Follow the device I'm using".
@@ -140,7 +145,11 @@ Your AirPods go where you are, by one set of rules that runs on every device:
     them, falling back to the phone after 7 seconds if needed.
   - **Mac:** reads the AirPods' broadcasts, keeps its speakers quiet during a take, and lets the
     AirPods go before it sleeps. Between two Macs, macOS's own hand-off is left alone.
-  - **PC:** recognises the AirPods by the key your phone shares with the garden.
+  - **PC:** recognises the AirPods by the keys your phone shares with the garden, and only counts
+    a take once their broadcast says the PC has them.
+- **A phone the AirPods haven't connected to yet** (new, or OpenGarden just installed) borrows the
+  keys another device shared. If none has, it says so when you play something: connect the AirPods
+  to it once in Bluetooth settings.
 - **When devices aren't linked:** they still tell each other who has the AirPods, through
   encrypted Bluetooth beacons.
 
