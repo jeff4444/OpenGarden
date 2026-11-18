@@ -29,4 +29,7 @@ tasks.test {
     useJUnitPlatform()
     // A test that waits on a socket fails after this rather than holding a build for ever.
     systemProperty("junit.jupiter.execution.timeout.default", "2m")
+    // Every listener on 127.0.0.1 alone, on a port of its own: another program (OpenGarden itself,
+    // run beside the tests) holding a port on 127.0.0.1 can't take a test's connections.
+    systemProperty("opengarden.test.loopback", "true")
 }
