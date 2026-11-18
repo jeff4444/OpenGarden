@@ -256,6 +256,9 @@ class PhoneHandoff(private val context: Context, private val garden: GardenHost,
                 playing = playing,
                 sinceTouched = if (inUse) 0 else now - lastInUse,
                 callHere = onCall,
+                // What counts as playing here is media already (a player's or a game's sound, not a
+                // notification's: see MediaController), so it may take at once when just started.
+                media = playing,
             )
             pair.seen = seen
             pair.engine.tick(seen, now)

@@ -76,6 +76,11 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
         val sinceTouched: Long,
         /** This device is ringing or in a call. */
         val callHere: Boolean = false,
+        /**
+         * What plays is known to be media (a player, a browser, a game), not a notification or an
+         * app's chime: see [Handoff.Situation.soundIsMedia]. False when the device can't tell.
+         */
+        val media: Boolean = false,
     )
 
     private class Said(val kind: DeviceKind, val state: Beacon.State, var at: Long, val since: Long)
@@ -320,6 +325,7 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
             soundHere = seen.playing && armed,
             soundFor = now - since,
             startedByPerson = touchedAt - since > -Handoff.STARTED_WITHIN,
+            soundIsMedia = seen.media,
             inUse = seen.sinceTouched < IN_USE_NOW,
             overruled = overrule.active(now),
             sinceFollowed = now - maxOf(followedAt, leftAt),

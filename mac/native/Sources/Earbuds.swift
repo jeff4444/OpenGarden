@@ -35,12 +35,38 @@ final class Earbuds: NSObject {
     private var quieted: AudioObjectID?
     private var quietTries = 0
 
-    /// Sounds that aren't the person playing something.
+    /// Sounds that aren't the person playing something. macOS names some of these processes with a
+    /// bundle id and some without (the notification sound on macOS 27 comes from a process called
+    /// just "systemsoundserverd"), so both forms are here: missing the bare one let every
+    /// notification chime count as playing, and take the AirPods while the person typed.
     private static let ignoredApps: Set<String> = [
-        "com.apple.audio.SystemSoundServer-OSX", "com.apple.systemsoundserverd", "com.apple.coreaudiod",
+        "com.apple.audio.SystemSoundServer-OSX", "SystemSoundServer-OSX",
+        "com.apple.systemsoundserverd", "systemsoundserverd",
+        "com.apple.coreaudiod", "coreaudiod",
         "com.apple.controlcenter", "com.apple.notificationcenterui", "com.apple.accessibility.heard",
+        "com.apple.UserNotificationCenter", "usernoted",
         "dev.opengarden.mac",
     ]
+
+    /// Apps whose sound is media: music, podcasts, films, videos in a browser (Safari plays through
+    /// WebKit's own process, Chrome and its kin through helpers). Only their sound takes the AirPods
+    /// at once when the person has just pressed something; any other app's (a chat app's chime,
+    /// Mail's) must keep playing a moment first, which a notification never does.
+    private static let mediaApps: [String] = [
+        "com.apple.Music", "com.apple.podcasts", "com.apple.TV", "com.apple.QuickTimePlayerX",
+        "com.apple.Safari", "com.apple.WebKit", "com.google.Chrome", "org.mozilla.firefox",
+        "com.microsoft.edgemac", "company.thebrowser", "com.brave.Browser", "com.operasoftware.Opera",
+        "com.vivaldi.Vivaldi", "com.spotify.client", "com.tidal.desktop", "com.deezer",
+        "com.amazon.music", "org.videolan.vlc", "com.colliderli.iina", "io.mpv",
+        "com.plexapp", "tv.plex", "com.netflix", "dev.opengarden.mac.media",
+    ]
+
+    /// What plays here: whether anything the person might be playing, and whether it is media.
+    static func sounding() -> (playing: Bool, media: Bool) {
+        let apps = Audio.playingApps().filter { !ignoredApps.contains($0) }
+        let media = apps.contains { app in mediaApps.contains { app == $0 || app.hasPrefix($0 + ".") || app.hasPrefix($0) } }
+        return (!apps.isEmpty, media)
+    }
 
     static func register() {
         Bridge.on("earbuds.watch") { ask, answer in
@@ -172,7 +198,9 @@ final class Earbuds: NSObject {
             seen["state"] = Int(advert.state.raw)
             seen["holder"] = [UInt8](advert.tail)[4...6].map { String(format: "%02x", $0) }.joined()
         }
-        seen["playing"] = !Audio.playingApps().filter { !Self.ignoredApps.contains($0) }.isEmpty
+        let sound = Self.sounding()
+        seen["playing"] = sound.playing
+        seen["media"] = sound.media
         // Since the last key press, click or move of the pointer on this Mac.
         let idle = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!)
         seen["sinceInput"] = Int(idle * 1000)

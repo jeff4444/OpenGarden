@@ -177,6 +177,8 @@ class DesktopHandoff(
                 hostState = message["state"]?.jsonPrimitive?.int ?: 0,
                 playing = playing,
                 sinceTouched = message["sinceInput"]?.jsonPrimitive?.int?.toLong() ?: Long.MAX_VALUE / 4,
+                // A native layer that can't tell media from a chime doesn't say: its sounds wait.
+                media = flag("media"),
             ),
             now,
         )
