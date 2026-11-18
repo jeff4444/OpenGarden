@@ -358,7 +358,10 @@ class Node(
             return Opened.FAILED
         }
         // A removed device, one claiming to be a device it isn't, or an app too old to say who it is.
+        val wasOut = garden.registry.removed(channel.peerId)
         val admission = garden.keys.admit(channel.peerId, channel.peerIdentity, channel.key)
+        // Taken out only for want of proof, wrongly: it is back, and the change is worth keeping.
+        if (wasOut && admission != GardenKeys.Admission.REFUSED) events.keysChanged()
         if (admission == GardenKeys.Admission.REFUSED) {
             val why = when {
                 channel.peerIdentity == null -> Refusal.TOO_OLD

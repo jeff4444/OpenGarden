@@ -476,4 +476,36 @@ class GardenKeysTest {
         // Both at once, the weak one first: the one naming the member is the one said.
         assertEquals(listOf(real), c.keys.learn(emptyList(), listOf(vouch, real)).joined)
     }
+
+    @Test
+    fun `17 November evening - a garden merged into a lone Mac's, then that Mac removed, still knows everyone, and new keys list everyone`() {
+        // Jeff's garden: the 6a (which merges), the Mac and the PC, on this version.
+        val sixA = Garden.start(phone("Jeff's Pixel 6a"))
+        val mac = sixA.letIn(phone("MacBook Pro").copy(kind = DeviceKind.MAC))
+        val pc = sixA.letIn(phone("Desktop").copy(kind = DeviceKind.PC))
+        repeat(2) { for (x in listOf(sixA, mac, pc)) for (y in listOf(sixA, mac, pc)) x.hear(y) }
+        // A throwaway Mac starts a garden of its own; the 6a merges Jeff's into it.
+        val testMac = Garden.start(phone("Test Garden Mac").copy(kind = DeviceKind.MAC))
+        val sixAIn = testMac.letInAs(sixA)
+        sixAIn.absorb(sixA)
+        val merged = sixAIn.keys.mergedFor(sixA.id)!!
+        assertTrue(mac.follow(merged))
+        assertTrue(pc.follow(merged))
+        testMac.hear(sixAIn)
+        val everyone = setOf(sixA.selfId, mac.selfId, pc.selfId)
+        for (x in listOf(mac, pc, sixAIn)) assertTrue(x.keys.members().keys.containsAll(everyone))
+
+        // The 6a removes the Test Garden Mac; the Mac and the PC hear of it.
+        sixAIn.remove(testMac.selfId)
+        for (x in listOf(mac, pc)) x.registry.merge(sixAIn.registry.snapshot())
+        // Each still knows every member: the proofs they took stay good though their maker is out.
+        for (x in listOf(mac, pc, sixAIn)) assertEquals(everyone, x.keys.members().keys, "as ${x.self!!.name} knows them")
+        // Whoever makes the new key lists everyone; each takes the others' keys; they end on one.
+        val keys = listOf(sixAIn, mac, pc).map { it.keys.rotate() }
+        for (made in keys) assertEquals(everyone, made.members!!.keys)
+        val all = listOf(sixAIn, mac, pc)
+        repeat(2) { for (x in all) for (y in all) if (x !== y) y.keys.offer(GardenKeys.readGift(x.keys.giftMessage().let { it.copyOfRange(1, it.size) }.toString(Charsets.UTF_8))!!) }
+        assertEquals(1, all.map { it.keys.current.id }.toSet().size)
+        assertEquals(everyone, mac.keys.current.members!!.keys)
+    }
 }

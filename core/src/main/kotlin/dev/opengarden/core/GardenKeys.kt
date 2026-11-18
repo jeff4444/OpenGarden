@@ -113,6 +113,8 @@ class GardenKeys internal constructor(
     private val before = HashSet(kept.before)
     // Gardens this one was merged out of: their keys, for their members to link on and follow.
     private val retired = ArrayList(kept.retired)
+    // Every device this one has known as a member: never taken out for want of proof.
+    private val once = HashSet(kept.once)
 
     /** The devices in the list this device was handed when it joined: there before it, so not news to it. */
     @Synchronized
@@ -151,7 +153,7 @@ class GardenKeys internal constructor(
     internal fun retire(old: GardenKeys, consent: MergeConsent) {
         val (theirs, keys) = synchronized(old) { old.retired.toList() to old.entries.filter { it.confirmed }.map { it.saved() } }
         retired += theirs.filter { gone -> retired.none { it.garden == gone.garden } }
-        retired += Retired(old.gardenId, keys, consent)
+        retired += Retired(old.gardenId, keys, consent, identity.publicKey)
     }
 
     /**
@@ -181,7 +183,7 @@ class GardenKeys internal constructor(
         if (merged.gift.garden != consent.to) return false
         val anchor = merged.gift.chain.orEmpty().mapNotNull { it.entry() }.firstOrNull { it.id == consent.key } ?: return false
         if (!selfSigned(consent.to, anchor.public(consent.to))) return false
-        retired += Retired(gardenId, entries.filter { it.confirmed }.map { it.saved() }, consent)
+        retired += Retired(gardenId, entries.filter { it.confirmed }.map { it.saved() }, consent, byKey)
         name = consent.to
         entries.clear()
         entries += anchor
@@ -223,7 +225,15 @@ class GardenKeys internal constructor(
      */
     @Synchronized
     internal fun admit(peer: String, proven: String?, used: GardenKey): Admission {
-        if (registry.removed(peer) || proven == null) return Admission.REFUSED
+        if (proven == null) return Admission.REFUSED
+        val removal = registry.removal(peer)
+        if (removal != null) {
+            // Taken out only for want of a proof, and this device can vouch for it after all
+            // (the merging device, say, known again by the consent it signed): that was wrong.
+            if (!Removal.isKick(removal) || !vouchesFor(peer, proven)) return Admission.REFUSED
+            registry.withdraw(peer)
+        }
+        identifies(peer, proven)
         val expected = known()[peer]
         if (expected != null) return if (expected == proven) Admission.MEMBER else Admission.REFUSED
         // Unknown to every key and proof here: it is heard out first. A device with a proof shows
@@ -293,7 +303,19 @@ class GardenKeys internal constructor(
     @Synchronized
     fun needsNew(): Boolean {
         val now = chosen()
-        return now.confirmed && (stale().isNotEmpty() || (!now.sealed && everyoneSigns()) || (legacy() && everyoneAdmits()))
+        return now.confirmed && (stale().isNotEmpty() || (!now.sealed && everyoneSigns()) || (legacy() && everyoneAdmits()) || unlisted().isNotEmpty())
+    }
+
+    /**
+     * Members this device knows that the key in use doesn't list: let in since, carried over by a
+     * merge, or left off by a key made by a device that knew fewer (two keys made at once). The
+     * garden moves to a key that lists them, so every member is on a signed list, which outlasts
+     * whoever let it in being taken out.
+     */
+    @Synchronized
+    fun unlisted(): Set<String> {
+        val members = chosen().members ?: return emptySet()
+        return known().keys - members.keys
     }
 
     /** This device made one of the removals that call for a new key, so it makes the key at once. */
@@ -598,7 +620,10 @@ class GardenKeys internal constructor(
     @Synchronized
     internal fun saved() = Saved(
         knownGardenId(), entries.map { it.saved() }, HashMap(joiners),
-        KeptProofs(admissions.filter { !registry.removed(it.proof.device) }, shown.values.toList(), own, since.toSet(), before.toSet(), retired.toList()),
+        KeptProofs(
+            admissions.filter { kept -> registry.removal(kept.proof.device)?.let { Removal.isKick(it) } ?: true },
+            shown.values.toList(), own, since.toSet(), before.toSet(), retired.toList(), once.toSet(),
+        ),
     )
 
     /**
@@ -623,15 +648,25 @@ class GardenKeys internal constructor(
      */
     private fun chosen(): KeyEntry = entries.filter(::counts).ifEmpty { entries }.maxWith(OLDEST_FIRST)
 
-    // See [members].
-    private fun known(): Map<String, String> {
+    // See [members]. Devices in [ignoring] are taken as not taken out; [joined] leaves out those
+    // known only as joined since, by 1.0.0-beta.3's rule, which nothing here can show.
+    private fun known(ignoring: Set<String> = emptySet(), joined: Boolean = true): Map<String, String> {
         val known = HashMap<String, String>()
+        fun out(id: String) = id !in ignoring && registry.removed(id)
         val counting = entries.filter(::counts)
         val lists = counting.map { it.public(name) } + shown.values.filter { mayHaveMade(it.creator, it.g, held = false) }
         for (list in lists.sortedWith(compareByDescending<KeyState> { it.g }.thenByDescending { it.kid })) {
-            for ((id, key) in list.members.orEmpty()) if (!registry.removed(id)) known.putIfAbsent(id, key)
+            for ((id, key) in list.members.orEmpty()) if (!out(id)) known.putIfAbsent(id, key)
         }
-        for ((id, key) in joiners) if (!registry.removed(id)) known.putIfAbsent(id, key)
+        // The gardens merged into this one: the device the person said yes on, and every member it
+        // carried over, by the consent it signed. They stay known whoever is taken out of this
+        // garden since, even the device that let the merging one in.
+        for (old in retired) {
+            val consent = old.consent
+            old.byKey?.let { if (!out(consent.by)) known.putIfAbsent(consent.by, it) }
+            for ((id, key) in consent.members) if (!out(id)) known.putIfAbsent(id, key)
+        }
+        if (joined) for ((id, key) in joiners) if (!out(id)) known.putIfAbsent(id, key)
         // A garden whose keys have never listed anyone: its device list, as before keys did.
         if (counting.all { it.members == null }) {
             for (record in registry.devices()) {
@@ -641,27 +676,70 @@ class GardenKeys internal constructor(
         }
         known[selfId] = identity.publicKey
         // Devices let in by a member known here, as it was known when its proof was checked: each
-        // may have let in another.
+        // may have let in another. A proof taken stays good when its maker is taken out later, as
+        // a key does (up to its removal): what the maker let in was let in while it was a member.
+        // A proof a removed device signs after this one heard of its removal is never taken (learn).
         var grew = true
         while (grew) {
             grew = false
             for (kept in admissions) {
                 val proof = kept.proof
-                if (proof.device in known || registry.removed(proof.device) || !admitterCounts(proof.by)) continue
-                if (known[proof.by] != kept.checkedWith) continue
+                if (proof.device in known || out(proof.device)) continue
+                if (!registry.removed(proof.by) && known[proof.by] != kept.checkedWith) continue
                 known[proof.device] = proof.identity
                 grew = true
             }
         }
+        once += known.keys
         return known
     }
 
+    /** Whether a new proof by [by] may be taken: it isn't taken out. */
+    private fun admitterCounts(by: String): Boolean = by == selfId || !registry.removed(by)
+
     /**
-     * Whether what [by] let in still counts: it isn't taken out, or this device took it out (it
-     * carries those over, see [rotate]; elsewhere they count once a key lists them).
+     * Whether this device can vouch for [device] by more than its say: on a key's list, by a
+     * proof, or by a merge consent, its removal for want of proof (if any) set aside.
      */
-    private fun admitterCounts(by: String): Boolean =
-        by == selfId || registry.removal(by)?.let { it.updatedBy == selfId } ?: true
+    @Synchronized
+    internal fun vouchesFor(device: String, identity: String? = null): Boolean {
+        if (device == selfId) return identity == null || identity == this.identity.publicKey
+        if (identity != null && identifies(device, identity)) return true
+        val known = known(ignoring = setOf(device), joined = false)[device] ?: return false
+        return identity == null || known == identity
+    }
+
+    /**
+     * [device] proved [identity] on a link: if it is the maker of a merge consent this device
+     * followed, from a file of before makers were noted, and the consent is signed with it, it is
+     * that maker: noted, and known by it from here on.
+     */
+    private fun identifies(device: String, identity: String): Boolean {
+        val old = retired.firstOrNull { it.consent.by == device } ?: return false
+        if (old.byKey != null) return old.byKey == identity
+        if (!old.consent.signedBy(identity)) return false
+        old.byKey = identity
+        return true
+    }
+
+    /**
+     * Drops the removals made for want of proof ([Removal.isKick]) of devices this device can
+     * vouch for: they were wrong, made by a device (this one, or another) that couldn't see what
+     * this one sees. Their records come back from the members that have them. Returns the ids.
+     */
+    @Synchronized
+    internal fun withdrawWrongKicks(): List<String> {
+        val kicked = registry.snapshot().filter { Removal.isKick(it) && it.kind != DeviceKind.EARBUDS }.map { it.id }.toSet()
+        if (kicked.isEmpty()) return emptyList()
+        val known = known(ignoring = kicked, joined = false)
+        val wrong = kicked.filter { it == selfId || it in known }
+        for (id in wrong) registry.withdraw(id)
+        return wrong
+    }
+
+    /** Whether this device has ever known [device] as a member (since 1.0.0-beta.4's fixes): one it never takes out for want of proof. */
+    @Synchronized
+    internal fun knownOnce(device: String): Boolean = device in once
 
     // The identity in the record [device] last wrote about itself: never one another member wrote for it.
     private fun ownWord(device: String): String? =
@@ -764,6 +842,13 @@ object Removal {
 
     /** [WHY]: what it showed to say it had been let in was forged, or used for another device. */
     const val FORGED = "forged"
+
+    /**
+     * Whether [record] is a removal made for want of proof ([UNPROVEN], [FORGED]): what the device
+     * that made it couldn't see. It is advisory: a device that can vouch for the device removed
+     * refuses it, and drops it if it holds it ([GardenKeys.withdrawWrongKicks]).
+     */
+    fun isKick(record: DeviceRecord): Boolean = record.removed && record.details[WHY].let { it == UNPROVEN || it == FORGED }
 }
 
 /** Who is a member, and how the sender knows (message [GardenKeys.PROOFS]). */
@@ -803,6 +888,8 @@ internal data class KeptProofs(
     val before: Set<String> = emptySet(),
     /** Gardens this one was merged out of. */
     val retired: List<Retired> = emptyList(),
+    /** Every device this one has known as a member. */
+    val once: Set<String> = emptySet(),
 )
 
 /** A proof of admission taken, with the identity its maker was known by when it was checked. */

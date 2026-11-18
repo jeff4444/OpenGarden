@@ -229,9 +229,18 @@ class Registry(private val selfId: String, private val signer: Identity? = null)
     @Volatile internal var authority: Authority? = null
 
     /** What a registry asks the garden's keys. */
-    internal fun interface Authority {
+    internal interface Authority {
         /** The identity key [device] is known by, if this device knows one it trusts. */
         fun identityOf(device: String): String?
+
+        /** Whether this device can vouch for [device] by a key's list, a proof or a merge consent: a removal of it for want of proof is wrong. */
+        fun vouchesFor(device: String): Boolean = false
+    }
+
+    /** Forgets a removal made for want of proof ([Removal.isKick]) of [id]: the device's own record comes back from the members that have it. */
+    @Synchronized
+    internal fun withdraw(id: String) {
+        records[id]?.takeIf { Removal.isKick(it) }?.let { records.remove(id) }
     }
 
     /** Everything, removals included: what members exchange. */
@@ -373,6 +382,9 @@ class Registry(private val selfId: String, private val signer: Identity? = null)
         val signature = record.sig ?: return unsignedFromItself(record, from)
         val bytes = runCatching { signature.base64UrlToBytes() }.getOrNull() ?: return false
         if (by.isEmpty() || (by != record.id && removed(by))) return false
+        // A removal for want of proof of a device this one can vouch for, itself included: the
+        // device that made it couldn't see what this one sees.
+        if (Removal.isKick(record) && record.kind != DeviceKind.EARBUDS && authority.vouchesFor(record.id)) return false
         val key = when {
             by == selfId -> signer?.publicKey
             else -> authority.identityOf(by)
@@ -435,7 +447,10 @@ class Registry(private val selfId: String, private val signer: Identity? = null)
 class Garden private constructor(val selfId: String, val registry: Registry, val keys: GardenKeys) {
 
     init {
-        registry.authority = Registry.Authority(keys::identityOf)
+        registry.authority = object : Registry.Authority {
+            override fun identityOf(device: String) = keys.identityOf(device)
+            override fun vouchesFor(device: String) = keys.vouchesFor(device)
+        }
     }
 
     /** The garden key in use now. It changes when a device is taken out (see [GardenKeys]). */
@@ -639,6 +654,9 @@ class Garden private constructor(val selfId: String, val registry: Registry, val
             // or signs its own record, and the removals and earbuds no member signed, only now.
             garden.self?.let { if (it.details[Identity.DETAIL] != identity.publicKey || it.sig == null || SIGNS !in it.features || ADMITS !in it.features) garden.describe(it) }
             registry.signUnsigned()
+            // Removals for want of proof that this device can see were wrong (made by a version
+            // that lost track of who let whom in) go.
+            keys.withdrawWrongKicks()
             garden
         }.getOrNull()
     }
