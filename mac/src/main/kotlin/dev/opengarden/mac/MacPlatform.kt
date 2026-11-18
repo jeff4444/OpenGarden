@@ -58,7 +58,9 @@ class MacPlatform(
     override fun describe(id: String, joined: Long) = DeviceRecord(
         id = id,
         kind = DeviceKind.MAC,
-        name = ask("scutil", "--get", "ComputerName") ?: "Mac",
+        // -Dopengarden.name: a second copy run for testing (a throwaway member beside the real
+        // one) needs a name of its own. The signed app takes no such options (mac/launcher).
+        name = System.getProperty("opengarden.name") ?: ask("scutil", "--get", "ComputerName") ?: "Mac",
         model = model,
         system = "macOS " + (ask("sw_vers", "-productVersion")?.substringBefore('.') ?: ""),
         details = mapOf("joined" to joined.toString()),
