@@ -69,7 +69,13 @@ class RekeyTest {
         override fun discover(gardenId: String, selfId: String, port: Int, found: (String, List<String>, Int) -> Unit): Member.Discovery? =
             if (onLan) lan.look(gardenId, selfId, port, found) else null
         val file get() = File(folder, "garden.json")
-        fun open() = Member(this).also { it.rekeyAfterMs = 100; members += it }
+        fun open() = Member(this).also {
+            it.rekeyAfterMs = 100
+            it.probationMs = 300
+            it.unprovenAfterMs = 500
+            it.retryEveryMs = 300
+            members += it
+        }
     }
 
     private fun eventually(what: String, check: () -> Boolean) {
@@ -88,11 +94,13 @@ class RekeyTest {
 
     /**
      * Whether [node] gets a link to the member at [port] that lasts. Its own end may think it is
-     * linked for a moment: the member hears who it is only then, and closes the link if it refuses.
+     * linked for a moment: the member hears who it is only then, and closes the link if it refuses,
+     * at once or after the probation a device it doesn't know has to show it was let in.
      */
     private fun lasts(node: Node, port: Int): Boolean {
         node.connect(here, port)
-        Thread.sleep(300)
+        // A device the member doesn't know is on probation (300 ms here) before it is turned away.
+        Thread.sleep(800)
         return node.linked().isNotEmpty()
     }
 
@@ -267,6 +275,57 @@ class RekeyTest {
         val saved = Garden.load(devices[0].second.file.readWhenFree())!!
         assertEquals(g.gen4.id, saved.keys.current.id)
         assertEquals(g.members.map { it.selfId }.toSet(), saved.keys.members().keys)
+    }
+
+    /** [this] key, as a device handed it would hold it. */
+    private fun KeyEntry.copy() = KeyEntry(generation, key, creator, members, signature, sealed = sealed)
+
+    /** Whether every one of [devices]' saved gardens has [id] taken out. */
+    private fun removedEverywhere(id: String, vararg devices: Device) =
+        devices.all { d -> runCatching { Garden.load(d.file.readWhenFree())!!.registry.removed(id) }.getOrDefault(false) }
+
+    @Test
+    fun `a device that shows a forged proof of admission is turned away, and taken out on every member`() {
+        val g = Three()
+        val before = g.a.state.keyId
+        val a = Garden.load(g.phone.file.readWhenFree())!!
+        // A stranger that got hold of the garden's key (from a member that leaked it, say) says A
+        // let it in, signing that itself.
+        val strangerId = Registry.newDeviceId()
+        val identity = Identity.create()
+        val forged = AdmissionProof(a.id, strangerId, identity.publicKey, "made up", System.currentTimeMillis(), a.selfId).signed(identity)
+        val stranger = Garden.welcomed(DeviceRecord(strangerId, DeviceKind.PHONE, "Stranger"), a.registry.snapshot(), a.keys.current.copy(), a.id, identity, forged)
+        assertFalse(lasts(keptNode(stranger), g.a.port()))
+        assertFalse(strangerId in g.a.state.linked)
+        eventually("every member has taken it out") { removedEverywhere(strangerId, g.phone, g.mac, g.lost) }
+        eventually("and the garden moves to a key it never held") { g.a.state.keyId != before && g.b.state.keyId == g.a.state.keyId }
+    }
+
+    @Test
+    fun `a device that got in through one member without a proof is taken out on every member, that one included`() {
+        val g = Three()
+        val before = g.a.state.keyId
+        // The lost phone plays a member that let a device in as 1.0.0-beta.3 did, without a proof:
+        // its app is closed, and its garden run by hand.
+        val rId = g.r.state.selfId
+        g.r.close()
+        eventually("the lost phone is away") { rId !in g.a.state.linked && rId !in g.b.state.linked }
+        val r = Garden.load(g.lost.file.readWhenFree())!!
+        val rNode = keptNode(r)
+        val sneakId = Registry.newDeviceId()
+        val identity = Identity.create()
+        val sneak = Garden.welcomed(DeviceRecord(sneakId, DeviceKind.PHONE, "Sneaky phone"), r.registry.snapshot(), r.keys.current.copy(), r.id, identity)
+        r.keys.takeAsJoined(sneakId, identity.publicKey)
+        val sneakNode = keptNode(sneak)
+        assertTrue(sneakNode.connect(here, rNode.port))
+        eventually("the lost phone has its record") { r.registry.find(sneakId) != null }
+        // The lost phone links to the others again, and passes the record on.
+        assertTrue(rNode.connect(here, g.a.port()))
+        assertTrue(rNode.connect(here, g.b.port()))
+        eventually("every member takes it out, the one it reached too") { removedEverywhere(sneakId, g.phone, g.mac) && r.registry.removed(sneakId) }
+        eventually("that one ends its link") { sneakId !in rNode.linked() }
+        eventually("the garden moves to a key it never held") { g.a.state.keyId != before && g.b.state.keyId == g.a.state.keyId }
+        assertTrue(sneakId !in g.a.state.devices.map { it.id })
     }
 
     @Test

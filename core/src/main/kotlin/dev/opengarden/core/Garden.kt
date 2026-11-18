@@ -461,15 +461,15 @@ class Garden private constructor(val selfId: String, val registry: Registry, val
      * and saying it signs its changes ([SIGNS]).
      */
     internal fun withIdentity(record: DeviceRecord): DeviceRecord =
-        record.copy(details = record.details + (Identity.DETAIL to identity.publicKey), features = record.features + SIGNS)
+        record.copy(details = record.details + (Identity.DETAIL to identity.publicKey), features = record.features + SIGNS + ADMITS)
 
     /**
      * Everything needed to open the garden again, as text. Holds the keys: store it privately.
      * `key` is always the current key, so an older version that reads the file still finds one.
      */
     fun save(): String {
-        val (gardenId, saved, joiners) = keys.saved()
-        return json.encodeToString(Saved(VERSION, key.export().toBase64Url(), selfId, registry.snapshot(), gardenId, identity.export(), saved, joiners))
+        val saved = keys.saved()
+        return json.encodeToString(Saved(VERSION, key.export().toBase64Url(), selfId, registry.snapshot(), saved.gardenId, identity.export(), saved.keys, saved.joiners, saved.proofs))
     }
 
     /**
@@ -478,8 +478,8 @@ class Garden private constructor(val selfId: String, val registry: Registry, val
      * too, [load] still finds this device's identity and the garden's keys.
      */
     fun saveKeys(): String {
-        val (gardenId, saved, joiners) = keys.saved()
-        return json.encodeToString(SavedKeys(selfId, gardenId, identity.export(), saved, joiners))
+        val saved = keys.saved()
+        return json.encodeToString(SavedKeys(selfId, saved.gardenId, identity.export(), saved.keys, saved.joiners, saved.proofs))
     }
 
     @Serializable
@@ -489,6 +489,8 @@ class Garden private constructor(val selfId: String, val registry: Registry, val
         val identity: String,
         val keys: List<SavedKey>,
         val joiners: Map<String, String> = emptyMap(),
+        // Since proofs of admission (1.0.0-beta.4).
+        val proofs: KeptProofs? = null,
     )
 
     @Serializable
@@ -502,6 +504,7 @@ class Garden private constructor(val selfId: String, val registry: Registry, val
         val identity: String? = null,
         val keys: List<SavedKey>? = null,
         val joiners: Map<String, String>? = null,
+        val proofs: KeptProofs? = null,
     )
 
     companion object {
@@ -512,11 +515,28 @@ class Garden private constructor(val selfId: String, val registry: Registry, val
          */
         const val SIGNS = "signs"
 
+        /**
+         * The feature of a device that makes and checks proofs of admission (1.0.0-beta.4 and
+         * later, see [AdmissionProof]). Once every member has it, a device none of them can show
+         * was let in is refused everywhere ([GardenKeys.strict]).
+         */
+        const val ADMITS = "admits"
+
         private const val VERSION = 1
         private val json = Json { ignoreUnknownKeys = true }
 
-        /** The first device makes the garden. Its key was never in an older version's invite. */
-        fun start(self: DeviceRecord): Garden = create(self, emptyList(), KeyEntry(0, GardenKey.create(), null, null, null, sealed = true), gardenId = null)
+        /**
+         * The first device makes the garden. Its key was never in an older version's invite, and
+         * lists the device as its one member (1.0.0-beta.4): every other comes in with a proof.
+         */
+        fun start(self: DeviceRecord): Garden {
+            val identity = Identity.create()
+            val key = GardenKey.create()
+            val members = sortedMapOf(self.id to identity.publicKey)
+            val unsigned = KeyEntry(0, key, self.id, members, null)
+            val signature = identity.sign(GardenKeys.signed(key.id, unsigned.public(key.id))).toBase64Url()
+            return create(self, emptyList(), KeyEntry(0, key, self.id, members, signature, sealed = true), gardenId = key.id, identity = identity)
+        }
 
         /**
          * A device that scanned an [Invite] is in the garden from that moment: it holds the key.
@@ -529,12 +549,20 @@ class Garden private constructor(val selfId: String, val registry: Registry, val
         fun open(key: GardenKey, self: DeviceRecord, known: Collection<DeviceRecord> = emptyList()): Garden =
             create(self, known, KeyEntry(0, key, null, null, null), gardenId = null)
 
-        /** A device let in by a member that said which key it gave and the garden's name (see [Join]). */
-        internal fun welcomed(self: DeviceRecord, known: Collection<DeviceRecord>, entry: KeyEntry, gardenId: String?): Garden =
-            create(self, known, entry, gardenId)
+        /**
+         * A device let in by a member that said which key it gave and the garden's name (see
+         * [Join]), with the identity it proved to it, and its [proof] of admission if it made one.
+         */
+        internal fun welcomed(
+            self: DeviceRecord,
+            known: Collection<DeviceRecord>,
+            entry: KeyEntry,
+            gardenId: String?,
+            identity: Identity = Identity.create(),
+            proof: AdmissionProof? = null,
+        ): Garden = create(self, known, entry, gardenId, identity).also { garden -> proof?.let { garden.keys.own(it) } }
 
-        private fun create(self: DeviceRecord, known: Collection<DeviceRecord>, entry: KeyEntry, gardenId: String?): Garden {
-            val identity = Identity.create()
+        private fun create(self: DeviceRecord, known: Collection<DeviceRecord>, entry: KeyEntry, gardenId: String?, identity: Identity = Identity.create()): Garden {
             val registry = Registry(self.id, identity)
             // From the member that let this device in, which it trusts as it trusts the key.
             registry.restore(known)
@@ -564,11 +592,12 @@ class Garden private constructor(val selfId: String, val registry: Registry, val
             val gardenId = saved.garden ?: beside?.garden
             val provisional = gardenId == null && !entries.first().confirmed
             val joiners = saved.joiners ?: beside?.joiners.orEmpty()
-            val keys = GardenKeys(registry, saved.selfId, identity, gardenId, entries, joiners, provisional)
+            val proofs = saved.proofs ?: beside?.proofs ?: KeptProofs()
+            val keys = GardenKeys(registry, saved.selfId, identity, gardenId, entries, joiners, provisional, proofs)
             val garden = Garden(saved.selfId, registry, keys)
             // Opened by this version for the first time: this device has only now made its identity,
             // or signs its own record, and the removals and earbuds no member signed, only now.
-            garden.self?.let { if (it.details[Identity.DETAIL] != identity.publicKey || it.sig == null || SIGNS !in it.features) garden.describe(it) }
+            garden.self?.let { if (it.details[Identity.DETAIL] != identity.publicKey || it.sig == null || SIGNS !in it.features || ADMITS !in it.features) garden.describe(it) }
             registry.signUnsigned()
             garden
         }.getOrNull()

@@ -1,7 +1,8 @@
 package dev.opengarden.core
 
 /**
- * Jeff's garden on 17 November 2026, all on 1.0.0-beta.3, built the way it happened (see
+ * Jeff's garden on 17 November 2026, all on 1.0.0-beta.3 (no proofs of admission: a device given
+ * the newest key is taken as one that joined since), built the way it happened (see
  * docs/design/garden-sync.md): the PC can't take the garden's newest key and won't link to the new
  * Pixel 6a, while every other pair links.
  *
@@ -21,11 +22,11 @@ internal class Incident {
     private fun device(name: String, kind: DeviceKind = DeviceKind.PHONE) = DeviceRecord(id = Registry.newDeviceId(), kind = kind, name = name)
 
     private val first = GardenKey.create()
-    val old10: Garden = Garden.open(first, device("Old Pixel 10 Pro"))
-    val pc: Garden = Garden.open(first, device("Desktop", DeviceKind.PC))
-    val old6a: Garden = Garden.open(first, device("Old Pixel 6a"))
-    val mac: Garden = Garden.open(first, device("MacBook Pro", DeviceKind.MAC))
-    val tablet: Garden = Garden.open(first, device("Pixel Tablet"))
+    val old10: Garden = Garden.open(first, device("Old Pixel 10 Pro")).asBeta3()
+    val pc: Garden = Garden.open(first, device("Desktop", DeviceKind.PC)).asBeta3()
+    val old6a: Garden = Garden.open(first, device("Old Pixel 6a")).asBeta3()
+    val mac: Garden = Garden.open(first, device("MacBook Pro", DeviceKind.MAC)).asBeta3()
+    val tablet: Garden = Garden.open(first, device("Pixel Tablet")).asBeta3()
     val new10: Garden
     val new6a: Garden
 
@@ -44,11 +45,11 @@ internal class Incident {
         gen1 = old10.keys.rotate()
         for (g in listOf(pc, old6a, mac, tablet)) check(hand(old10, g))
 
-        new10 = Garden.welcomed(device("Pixel 10 Pro"), mac.registry.snapshot(), copy(mac.keys.current), mac.id)
+        new10 = Garden.welcomed(device("Pixel 10 Pro"), mac.registry.snapshot(), copy(mac.keys.current), mac.id).asBeta3()
         for (g in listOf(mac, pc, tablet)) link(new10, g)
         sync(new10, mac, pc, tablet, old10, old6a)
 
-        new6a = Garden.welcomed(device("Pixel 6a"), new10.registry.snapshot(), copy(new10.keys.current), new10.id)
+        new6a = Garden.welcomed(device("Pixel 6a"), new10.registry.snapshot(), copy(new10.keys.current), new10.id).asBeta3()
         for (g in listOf(new10, mac)) link(new6a, g)
         sync(new6a, new10, mac, tablet)
 

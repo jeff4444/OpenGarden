@@ -84,10 +84,12 @@ class MemberTest {
     }
 
     @Test
-    fun `a code from an older device, with the garden key in it, still joins`() {
-        val first = Device("MacBook Pro", DeviceKind.MAC).open()
-        eventually("the first knows it has no garden") { first.state.inGarden == false }
-        first.start()
+    fun `a code from an older device, with the garden key in it, still joins a garden from before proofs`() {
+        // A garden made by an older version: its first key lists nobody, and nobody makes proofs.
+        val mac = Device("MacBook Pro", DeviceKind.MAC)
+        File(mac.folder, "garden.json").writeText(Garden.open(GardenKey.create(), DeviceRecord(Registry.newDeviceId(), DeviceKind.MAC, "MacBook Pro")).save())
+        val first = mac.open()
+        eventually("the first opens its garden") { first.state.inGarden == true }
         val old = assertNotNull(Invite.decode(assertNotNull(first.inviteWithKey())))
         assertFalse(old.oneTime)
         val second = Device("Pixel 6a", DeviceKind.PHONE).open()
@@ -273,5 +275,30 @@ class MemberTest {
 
         // Something that isn't a picture, or is for a device nobody knows, is not kept.
         assertNull(latePictures.file("0000"))
+    }
+
+    @Test
+    fun `a device that joined through another member is on the next key, though its maker never met it`() {
+        val aDevice = Device("Pixel 10 Pro", DeviceKind.PHONE)
+        val a = aDevice.open()
+        eventually("it knows it has no garden") { a.state.inGarden == false }
+        a.start()
+        val b = Device("MacBook Pro", DeviceKind.MAC).open()
+        b.join(Invite.decode(a.invite()!!)!!)
+        val d = Device("Pixel 6a", DeviceKind.PHONE).open()
+        d.join(Invite.decode(a.invite()!!)!!)
+        eventually("the Mac and the 6a are linked to the first") { a.state.linked.size == 2 }
+        // A tablet scans the Mac's code: it links to the Mac alone (these devices find nobody by themselves).
+        val c = Device("Pixel Tablet", DeviceKind.PHONE).open()
+        c.join(Invite.decode(b.invite()!!)!!)
+        eventually("the tablet is linked to the Mac, and the first knows it from the Mac's proof") {
+            c.state.linked == setOf(b.state.selfId) && a.state.devices.any { it.id == c.state.selfId }
+        }
+        assertFalse(c.state.selfId in a.state.linked)
+        val before = a.state.keyId
+        a.remove(d.state.selfId)
+        eventually("the first makes a new key, and the tablet has it through the Mac") { a.state.keyId != before && c.state.keyId == a.state.keyId }
+        val made = Garden.load(File(aDevice.folder, "garden.json").readText())!!.keys.current
+        assertTrue(c.state.selfId in made.members!!)
     }
 }

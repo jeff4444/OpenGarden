@@ -36,8 +36,19 @@ import kotlin.concurrent.thread
  *
  * Two members that find each other at the same moment each connect to the other. Both then keep
  * the link made by the member with the smaller id and close the other, so there is one per pair.
+ *
+ * A device no key here lists and no proof here vouches for is on probation: its link is kept for
+ * [PROBATION_MS] while each end shows the other its proofs of who is a member ([GardenKeys.learn]),
+ * and nothing else is said over it. If what it shows lets this device know it, the link is kept;
+ * if it shows a forged proof, or nothing that lets it in, the link is closed, saying why
+ * ([GardenKeys.NO]), and [Events.forged] is told of a forgery.
  */
-class Node(private val garden: Garden, private val events: Events = object : Events {}) : Closeable {
+class Node(
+    private val garden: Garden,
+    private val events: Events = object : Events {},
+    /** How long a device no one here knows has to show it was let in. */
+    private val probationMs: () -> Long = { PROBATION_MS },
+) : Closeable {
 
     /** Called on the node's own threads; don't block in them. */
     interface Events {
@@ -47,9 +58,22 @@ class Node(private val garden: Garden, private val events: Events = object : Eve
         fun devicesChanged(changed: List<DeviceRecord>) {}
         /** A frame for a feature (channels other than the link's own and the device list's). */
         fun received(from: String, channel: Int, body: ByteArray) {}
-        /** The garden's keys changed: a newer key arrived, or a device that joined since linked. Save them. */
+        /** The garden's keys changed: a newer key arrived, a device that joined since linked, or proofs of who is a member. Save them. */
         fun keysChanged() {}
+        /** Devices this one didn't know before, each with the proof that let it in. */
+        fun joined(proofs: List<AdmissionProof>) {}
+        /** Proofs that were forged: the devices they speak of are to be taken out, unless known otherwise. */
+        fun forged(proofs: List<AdmissionProof>) {}
+        /**
+         * A link with [peer] was refused, by this end ([byThem] false) or by the other ([byThem]
+         * true), for [why] (one of [Refusal]'s words, or another end's own).
+         */
+        fun refused(peer: String, why: String, byThem: Boolean) {}
     }
+
+    /** When a member last showed this device its proofs of who is a member, by this device's clock; 0 if none has. */
+    @Volatile var heardProofs = 0L
+        private set
 
     private val sync = DeviceListSync(garden.registry)
     private val links = HashMap<String, Link>()
@@ -116,7 +140,8 @@ class Node(private val garden: Garden, private val events: Events = object : Eve
         return false
     }
 
-    fun linked(): Set<String> = synchronized(links) { links.keys.toSet() }
+    /** The members this device is linked to: not those on probation. */
+    fun linked(): Set<String> = synchronized(links) { links.filterValues { it.admitted }.keys.toSet() }
 
     /**
      * This device's own address on its link to [member]: the local address of that link's socket,
@@ -129,7 +154,29 @@ class Node(private val garden: Garden, private val events: Events = object : Eve
     fun announce(records: List<DeviceRecord>) {
         if (records.isEmpty()) return
         val body = sync.announce(records)
-        for (link in current()) link.send(DeviceListSync.CHANNEL, body)
+        for (link in current()) if (link.admitted) link.send(DeviceListSync.CHANNEL, body)
+    }
+
+    /**
+     * Every so often: each linked member hears again which key this device is on, its device
+     * list's digest and who it knows is a member, so whatever was lost on the way is made up.
+     */
+    fun reconcile() {
+        val state = garden.keys.stateMessage()
+        val proofs = GardenKeys.proofsMessage(garden.keys.proofs())
+        val hello = sync.hello()
+        for (link in current()) {
+            if (!link.admitted) continue
+            link.send(SecureChannel.KEYS, proofs)
+            state?.let { link.send(SecureChannel.KEYS, it) }
+            link.send(DeviceListSync.CHANNEL, hello)
+        }
+    }
+
+    /** Shows every linked member this device's proofs of who is a member, which have changed. */
+    fun announceProofs(except: String? = null) {
+        val body = GardenKeys.proofsMessage(garden.keys.proofs())
+        for (link in current()) if (link.admitted && link.peerId != except) link.send(SecureChannel.KEYS, body)
     }
 
     /**
@@ -139,7 +186,7 @@ class Node(private val garden: Garden, private val events: Events = object : Eve
      */
     fun send(to: String, channel: Int, body: ByteArray): Boolean {
         val link = synchronized(links) { links[to] } ?: return false
-        if (channel >= PRIVATE_FROM && !link.verified) return false
+        if (!link.admitted || (channel >= PRIVATE_FROM && !link.verified)) return false
         return link.send(channel, body)
     }
 
@@ -158,6 +205,8 @@ class Node(private val garden: Garden, private val events: Events = object : Eve
         val state = keys.stateMessage()
         for (link in current()) {
             when {
+                // On probation: not a member here yet, so nothing to say of keys.
+                !link.admitted -> Unit
                 !keys.eligible(link.peerId, link.identity) -> retire(link)
                 link.heard?.let { keys.compare(it) == GardenKeys.Order.MINE_NEWER } == true -> link.send(SecureChannel.KEYS, keys.giftMessage())
                 state != null -> link.send(SecureChannel.KEYS, state)
@@ -192,15 +241,25 @@ class Node(private val garden: Garden, private val events: Events = object : Eve
             runCatching { socket.close() }
             return Opened.FAILED
         }
-        // A removed device, one claiming to be a device it isn't, or one unknown on an older key.
+        // A removed device, one claiming to be a device it isn't, or an app too old to say who it is.
         val admission = garden.keys.admit(channel.peerId, channel.peerIdentity, channel.key)
         if (admission == GardenKeys.Admission.REFUSED) {
-            runCatching { socket.close() }
+            val why = when {
+                channel.peerIdentity == null -> Refusal.TOO_OLD
+                garden.registry.removed(channel.peerId) -> Refusal.REMOVED
+                else -> Refusal.NOT_ITSELF
+            }
+            say(channel, socket, why)
+            events.refused(channel.peerId, why, byThem = false)
             return Opened.FAILED
         }
-        if (admission == GardenKeys.Admission.JOINED) events.keysChanged()
+        if (admission == GardenKeys.Admission.JOINED) {
+            garden.keys.vouch(channel.peerId, channel.peerIdentity!!)?.let { announceProofs(except = channel.peerId) }
+            events.keysChanged()
+        }
         socket.soTimeout = SILENT_FOR_MS
         val link = Link(socket, channel, initiatorId = if (initiator) garden.selfId else channel.peerId, verified = channel.peerIdentity != null)
+        link.admitted = admission != GardenKeys.Admission.PENDING
         synchronized(links) {
             val old = links[link.peerId]
             if (old != null && old.keeps(link)) {
@@ -210,9 +269,67 @@ class Node(private val garden: Garden, private val events: Events = object : Eve
             old?.close()
             links[link.peerId] = link
         }
-        events.linksChanged(linked())
+        if (link.admitted) events.linksChanged(linked()) else daemon("garden-probation") { probation(link) }
         if (initiator) daemon("garden-link") { link.read() } else link.read()
         return Opened.LINKED
+    }
+
+    /** Says [why] this end won't keep a link it has only just opened, and closes it once that has had time to arrive. */
+    private fun say(channel: SecureChannel, socket: Socket, why: String) {
+        daemon("garden-refuse") {
+            runCatching { channel.send(SecureChannel.KEYS, GardenKeys.refusalMessage(why)) }
+            runCatching { socket.shutdownOutput() }
+            runCatching { Thread.sleep(RETIRE_AFTER_MS) }
+            runCatching { socket.close() }
+        }
+    }
+
+    /** [link]'s device has [PROBATION_MS] to show it was let in. */
+    private fun probation(link: Link) {
+        runCatching { Thread.sleep(probationMs()) }
+        if (link.admitted || link.retired || closed) return
+        refuse(link, Refusal.UNPROVEN)
+    }
+
+    /** Ends a link this end won't keep, saying [why]. */
+    private fun refuse(link: Link, why: String) {
+        if (link.retired) return
+        link.send(SecureChannel.KEYS, GardenKeys.refusalMessage(why))
+        events.refused(link.peerId, why, byThem = false)
+        retire(link)
+    }
+
+    /** A device on probation has shown what lets this device know it: from here on it is a member's link. */
+    private fun promote(link: Link) {
+        if (link.admitted || link.retired) return
+        link.admitted = true
+        events.linksChanged(linked())
+        link.begin()
+    }
+
+    /** What came over [link] on [SecureChannel.KEYS] as [GardenKeys.PROOFS]: who the other end shows is a member. */
+    private fun proofs(link: Link, text: String) {
+        val shown = GardenKeys.readProofs(text) ?: return
+        val keys = garden.keys
+        val learnt = keys.learn(shown.entries, shown.admissions)
+        if (link.admitted) heardProofs = System.currentTimeMillis()
+        if (learnt.changed) {
+            events.keysChanged()
+            // Pass on what this device learnt to the members that may not have it.
+            announceProofs(except = link.peerId)
+        }
+        if (learnt.joined.isNotEmpty()) events.joined(learnt.joined)
+        // A device on probation is taken at its word only about itself: it can't get members
+        // turned away by showing forgeries about them.
+        val forged = if (link.admitted) learnt.forged else learnt.forged.filter { it.device == link.peerId }
+        if (forged.isNotEmpty()) events.forged(forged)
+        if (!link.admitted) {
+            when {
+                learnt.forged.any { it.device == link.peerId } -> refuse(link, Refusal.FORGED)
+                keys.admit(link.peerId, link.identity, link.key) == GardenKeys.Admission.MEMBER -> promote(link)
+                keys.admit(link.peerId, link.identity, link.key) == GardenKeys.Admission.REFUSED -> refuse(link, Refusal.NOT_ITSELF)
+            }
+        }
     }
 
     private fun drop(link: Link) {
@@ -237,12 +354,14 @@ class Node(private val garden: Garden, private val events: Events = object : Eve
         link.finish()
     }
 
-    /** What came over [link] on [SecureChannel.KEYS]: which key the other end is on, or a key for this one. */
+    /** What came over [link] on [SecureChannel.KEYS]: which key the other end is on, a key for this one, proofs, or why it closes. */
     private fun keys(link: Link, body: ByteArray) {
         val type = body.firstOrNull() ?: return
         val text = body.copyOfRange(1, body.size).toString(Charsets.UTF_8)
         val keys = garden.keys
         when (type) {
+            GardenKeys.PROOFS -> proofs(link, text)
+            GardenKeys.NO -> GardenKeys.readRefusal(text)?.let { events.refused(link.peerId, it.why.take(64), byThem = true) }
             GardenKeys.STATE -> {
                 val theirs = GardenKeys.readState(text) ?: return
                 link.heard = theirs
@@ -295,6 +414,10 @@ class Node(private val garden: Garden, private val events: Events = object : Eve
         val peerId: String get() = channel.peerId
         /** The identity the other end proved; null for an older app. */
         val identity: String? get() = channel.peerIdentity
+        /** The garden key the link was made with. */
+        val key: GardenKey get() = channel.key
+        /** Whether the other end is a member here: false while it is on probation. */
+        @Volatile var admitted = false
         /** What the device list hears over this link comes from here. */
         val source: RecordSource get() = RecordSource(peerId, identity)
         /** Which key the other end last said it is on. */
@@ -329,13 +452,25 @@ class Node(private val garden: Garden, private val events: Events = object : Eve
             }
         }
 
+        /** What a member's link starts with: which key this end is on, and its device list's digest. */
+        fun begin() {
+            if (verified) garden.keys.stateMessage()?.let { send(SecureChannel.KEYS, it) }
+            send(DeviceListSync.CHANNEL, sync.hello())
+        }
+
         fun read() {
             try {
-                if (verified) garden.keys.stateMessage()?.let { send(SecureChannel.KEYS, it) }
-                send(DeviceListSync.CHANNEL, sync.hello())
+                // Who this end knows is a member, and how, first: either end may need it to know the other.
+                if (verified) send(SecureChannel.KEYS, GardenKeys.proofsMessage(garden.keys.proofs()))
+                if (admitted) begin()
                 while (true) {
                     val frame = channel.receive()
                     if (retired) break
+                    // On probation: only proofs (and why it closes) are heard.
+                    if (!admitted) {
+                        if (frame.channel == SecureChannel.KEYS && frame.body.firstOrNull().let { it == GardenKeys.PROOFS || it == GardenKeys.NO }) keys(this, frame.body)
+                        continue
+                    }
                     when (frame.channel) {
                         SecureChannel.CONTROL -> Unit // a ping: hearing it is the point
                         DeviceListSync.CHANNEL -> {
@@ -384,6 +519,8 @@ class Node(private val garden: Garden, private val events: Events = object : Eve
         /** A link that has said nothing for this long is gone (three missed pings). */
         private const val SILENT_FOR_MS = 45_000
         private const val RETIRE_AFTER_MS = 1_000L
+        /** How long a device no one here knows has to show it was let in. */
+        const val PROBATION_MS = 10_000L
         /** Two links to the same member made closer together than this crossed on the way. */
         private const val CROSSING_MS = 5_000L
         private val PING = "ping".toByteArray(Charsets.US_ASCII)

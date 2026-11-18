@@ -14,12 +14,12 @@ class GardenKeysTest {
     /** Three members of one garden on its first key, each knowing the others' records. */
     private class Three(phone: (String) -> DeviceRecord) {
         val a = Garden.start(phone("A"))
-        val b = Garden.open(a.key, phone("B"))
-        val r = Garden.open(a.key, phone("R"))
+        val b = a.letIn(phone("B"))
+        val r = a.letIn(phone("R"))
         val all = listOf(a, b, r)
 
         init {
-            repeat(2) { for (x in all) for (y in all) x.registry.merge(y.registry.snapshot()) }
+            repeat(2) { for (x in all) for (y in all) x.hear(y) }
         }
     }
 
@@ -94,7 +94,7 @@ class GardenKeysTest {
     fun `who is let in, on which key`() {
         val g = Three(::phone)
         val first = g.a.key
-        // On the first key, as before: any member that proves the identity in its record.
+        // On the garden's first key: a member let in with a proof, that proves the identity in it.
         assertEquals(GardenKeys.Admission.MEMBER, g.a.keys.admit(g.b.selfId, g.b.identity.publicKey, first))
         assertEquals(GardenKeys.Admission.REFUSED, g.a.keys.admit(g.b.selfId, Identity.create().publicKey, first))
         // An app from before identities can't prove one: never let in, whoever it says it is.
@@ -109,21 +109,50 @@ class GardenKeysTest {
         assertEquals(GardenKeys.Admission.REFUSED, g.a.keys.admit(g.b.selfId, g.r.identity.publicKey, first))
         // The removed device, as itself, or as someone new on the old key, or as an older app.
         assertEquals(GardenKeys.Admission.REFUSED, g.a.keys.admit(g.r.selfId, g.r.identity.publicKey, first))
-        assertEquals(GardenKeys.Admission.REFUSED, g.a.keys.admit(Registry.newDeviceId(), g.r.identity.publicKey, first))
         assertEquals(GardenKeys.Admission.REFUSED, g.a.keys.admit(Registry.newDeviceId(), null, first))
-        // A device unknown to the key, holding the newest one, joined since: it is on the next key's list.
+        // A device no key lists and no proof vouches for, on any key, even the newest: it must show
+        // it was let in before anything else, and nothing is handed it meanwhile.
         val tablet = Registry.newDeviceId()
         val tabletIdentity = Identity.create()
-        assertEquals(GardenKeys.Admission.JOINED, g.a.keys.admit(tablet, tabletIdentity.publicKey, newest))
-        assertTrue(g.a.keys.eligible(tablet, tabletIdentity.publicKey))
+        assertTrue(g.a.keys.strict())
+        assertEquals(GardenKeys.Admission.PENDING, g.a.keys.admit(Registry.newDeviceId(), g.r.identity.publicKey, first))
+        assertEquals(GardenKeys.Admission.PENDING, g.a.keys.admit(tablet, tabletIdentity.publicKey, newest))
+        assertFalse(g.a.keys.eligible(tablet, tabletIdentity.publicKey))
+        // B lets it in: once A hears B's proof, it is a member, and on the next key's list.
+        val proof = g.b.keys.letIn(tablet, tabletIdentity.publicKey, AdmissionProof.inviteId(Crypto.randomBytes(32)))
+        g.b.keys.keep(proof)
+        g.a.hear(g.b)
         assertEquals(GardenKeys.Admission.MEMBER, g.a.keys.admit(tablet, tabletIdentity.publicKey, newest))
-        g.a.registry.remove(g.b.selfId)
+        assertTrue(g.a.keys.eligible(tablet, tabletIdentity.publicKey))
         assertEquals(tabletIdentity.publicKey, g.a.keys.rotate().members!![tablet])
     }
 
     @Test
+    fun `while a member makes no proofs, a device given the newest key is taken as one that joined since, and vouched for`() {
+        val g = Three(::phone)
+        g.b.asBeta3()
+        g.a.hear(g.b)
+        assertFalse(g.a.keys.strict())
+        val tablet = Registry.newDeviceId()
+        val tabletIdentity = Identity.create()
+        // On an older key: not as before either; it may show a proof.
+        g.a.registry.remove(g.r.selfId)
+        val older = g.a.key
+        g.a.keys.rotate()
+        assertEquals(GardenKeys.Admission.PENDING, g.a.keys.admit(tablet, tabletIdentity.publicKey, older))
+        assertEquals(GardenKeys.Admission.JOINED, g.a.keys.admit(tablet, tabletIdentity.publicKey, g.a.key))
+        // A vouches for it, so every member knows it once all make proofs.
+        val vouch = g.a.keys.vouch(tablet, tabletIdentity.publicKey)!!
+        assertEquals(AdmissionProof.KEY, vouch.how)
+        val c = g.a.letIn(phone("C"))
+        c.hear(g.a)
+        assertEquals(tabletIdentity.publicKey, c.keys.members()[tablet])
+    }
+
+    @Test
     fun `while an app from before identities is in the list, the garden keeps its key`() {
-        val a = Garden.start(phone("A"))
+        // A garden from before (its first key lists nobody).
+        val a = Garden.open(GardenKey.create(), phone("A"))
         val old = DeviceRecord(id = Registry.newDeviceId(), kind = DeviceKind.MAC, name = "Old Mac")
         a.registry.put(old)
         val gone = phone("Gone")
@@ -200,7 +229,9 @@ class GardenKeysTest {
         // As it was: the PC is on its own fork, which doesn't list the new 6a, and refuses it.
         assertEquals(g.pcGen2.id, g.pc.keys.current.id)
         assertFalse(g.new6a.selfId in g.pcGen2.members!!)
-        assertEquals(GardenKeys.Admission.REFUSED, g.pc.keys.admit(g.new6a.selfId, g.new6a.identity.publicKey, g.gen1.key))
+        // (1.0.0-beta.3 refused it outright; now it may show a proof of admission first, and it has none.)
+        assertEquals(GardenKeys.Admission.PENDING, g.pc.keys.admit(g.new6a.selfId, g.new6a.identity.publicKey, g.gen1.key))
+        assertFalse(g.pc.keys.eligible(g.new6a.selfId, g.new6a.identity.publicKey))
         // Handed only the newest key, as 1.0.0-beta.3 did, it can't check it: its maker is the new
         // 6a, which no key the PC holds lists. That was the PC stuck for ever.
         val only = g.gift(g.mac).copy(chain = null)
@@ -261,7 +292,8 @@ class GardenKeysTest {
         assertFalse(g.b.keys.offer(forged))
         assertFalse(g.a.keys.offer(forged))
         assertEquals(real, g.b.keys.current.id)
-        assertEquals(GardenKeys.Admission.REFUSED, g.b.keys.admit(accomplice.selfId, accomplice.identity.publicKey, kept.key))
+        assertEquals(GardenKeys.Admission.PENDING, g.b.keys.admit(accomplice.selfId, accomplice.identity.publicKey, kept.key))
+        assertFalse(g.b.keys.eligible(accomplice.selfId, accomplice.identity.publicKey))
 
         // A device that hadn't heard of the removal took R's key; told of it, it stops using it,
         // and takes the garden's real key from a member that knows.
@@ -292,5 +324,78 @@ class GardenKeysTest {
         c.registry.merge(b.registry.snapshot())
         assertFalse(c.keys.offer(gift))
         assertEquals(g.a.identity.publicKey, c.keys.identityOf(g.a.selfId))
+    }
+
+    @Test
+    fun `a code's id another device already came in by is refused, and the second device's proof is forged`() {
+        val g = Three(::phone)
+        val invite = AdmissionProof.inviteId(Crypto.randomBytes(32))
+        val first = Registry.newDeviceId() to Identity.create()
+        val second = Registry.newDeviceId() to Identity.create()
+        g.a.keys.keep(g.a.keys.letIn(first.first, first.second.publicKey, invite))
+        // B (taken over, or with a bug) signs another device in by the same code.
+        val again = g.b.keys.letIn(second.first, second.second.publicKey, invite)
+        val c = g.a.letIn(phone("C"))
+        c.hear(g.a)
+        val learnt = c.keys.learn(emptyList(), listOf(again))
+        assertEquals(listOf(second.first), learnt.forged.map { it.device })
+        assertEquals(first.second.publicKey, c.keys.members()[first.first])
+        assertFalse(second.first in c.keys.members())
+    }
+
+    @Test
+    fun `a proof signed by anyone but the member it names, of another garden, or by a removed member, is no proof`() {
+        val g = Three(::phone)
+        val d = Registry.newDeviceId()
+        val dKey = Identity.create()
+        val real = g.a.keys.letIn(d, dKey.publicKey, AdmissionProof.inviteId(Crypto.randomBytes(32)))
+        // Signed by D itself, saying A let it in.
+        val forged = real.signed(dKey)
+        assertEquals(listOf(d), g.b.keys.learn(emptyList(), listOf(forged)).forged.map { it.device })
+        assertFalse(d in g.b.keys.members())
+        // A neighbour's garden's proof.
+        val neighbour = Garden.start(phone("Neighbour"))
+        assertFalse(g.b.keys.learn(emptyList(), listOf(neighbour.keys.letIn(d, dKey.publicKey, AdmissionProof.inviteId(Crypto.randomBytes(32))))).changed)
+        // The word of a member taken out, given after.
+        g.b.remove(g.r.selfId)
+        assertFalse(g.b.keys.learn(emptyList(), listOf(g.r.keys.letIn(d, dKey.publicKey, AdmissionProof.inviteId(Crypto.randomBytes(32))))).changed)
+        assertFalse(d in g.b.keys.members())
+        // The real one, from A.
+        assertEquals(listOf(d), g.b.keys.learn(emptyList(), listOf(real)).joined.map { it.device })
+        assertEquals(dKey.publicKey, g.b.keys.members()[d])
+    }
+
+    @Test
+    fun `a device let in by a member is on the next key, whoever makes it, and a removal of it calls for one`() {
+        val g = Three(::phone)
+        // B lets in a tablet; A never meets it, only hears B's proofs.
+        val tablet = g.b.letIn(phone("Tablet"))
+        g.a.hear(g.b)
+        g.a.remove(tablet.selfId)
+        assertTrue(g.a.keys.needsNew())
+        g.a.registry.merge(g.b.registry.snapshot())
+        val c = g.b.letIn(phone("C"))
+        g.a.hear(g.b)
+        g.a.remove(g.r.selfId)
+        val made = g.a.keys.rotate()
+        assertTrue(c.selfId in made.members!!)
+        assertFalse(tablet.selfId in made.members!!)
+        assertFalse(g.a.keys.needsNew())
+    }
+
+    @Test
+    fun `a garden from before proofs takes devices given its key, and moves to a key that lists them once all make proofs`() {
+        val a = Garden.open(GardenKey.create(), phone("A"))
+        val b = Garden.open(a.key, phone("B")).asBeta3()
+        a.registry.merge(b.registry.snapshot())
+        assertFalse(a.keys.strict())
+        Thread.sleep(5)
+        b.describe(b.self!!)
+        a.registry.merge(b.registry.snapshot())
+        assertTrue(a.keys.needsNew())
+        val made = a.keys.rotate()
+        assertEquals(setOf(a.selfId, b.selfId), made.members!!.keys)
+        assertTrue(a.keys.strict())
+        assertFalse(a.keys.needsNew())
     }
 }

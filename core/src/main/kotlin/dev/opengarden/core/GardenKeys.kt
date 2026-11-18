@@ -95,10 +95,22 @@ class GardenKeys internal constructor(
     joiners: Map<String, String>,
     // The garden's name was guessed from an invite's key, and is learnt properly on linking.
     private var provisional: Boolean,
+    kept: KeptProofs = KeptProofs(),
 ) {
     private val entries = ArrayList(entries.sortedWith(OLDEST_FIRST))
     private val joiners = HashMap(joiners)
     @Volatile private var name: String = gardenId ?: this.entries.first().key.id
+
+    // Proofs of admission taken, each with the identity its maker was known by when it was checked.
+    private val admissions = ArrayList(kept.admissions)
+    // Other members' keys, without the keys themselves: each vouches for the members it lists.
+    private val shown = LinkedHashMap<String, KeyState>().apply { for (it in kept.shown) put(it.kid, it) }
+    // This device's own proof of admission, shown on every link.
+    private var own: AdmissionProof? = kept.own
+    // Devices let in (by a proof taken here) since the key in use was made: they may hold it.
+    private val since = HashSet(kept.since)
+    // Proofs whose maker this device doesn't know yet: tried again whenever it learns more.
+    private val waiting = ArrayList<AdmissionProof>()
 
     /** Names the garden without revealing any key. It stays the same when the key changes. */
     val gardenId: String get() = name
@@ -123,8 +135,14 @@ class GardenKeys internal constructor(
         REFUSED,
         /** A member, proven. */
         MEMBER,
-        /** A device that holds the newest key but isn't on its list: it joined since. */
+        /**
+         * A device that holds the newest key but isn't on its list or proven: it joined since,
+         * through a member on a version before proofs (taken only while there are such members,
+         * see [strict]). This device vouches for it ([vouch]).
+         */
         JOINED,
+        /** Unknown here: it may show its proof of admission ([learn]) before anything else is said. */
+        PENDING,
     }
 
     /**
@@ -137,11 +155,29 @@ class GardenKeys internal constructor(
         if (registry.removed(peer) || proven == null) return Admission.REFUSED
         val expected = known()[peer]
         if (expected != null) return if (expected == proven) Admission.MEMBER else Admission.REFUSED
-        // Unknown to every key here: only a device given the newest key since it was made.
-        if (used != chosen().key) return Admission.REFUSED
-        joiners[peer] = proven
-        return Admission.JOINED
+        // Unknown to every key here and unproven: given the newest key since it was made, by a
+        // member on a version that makes no proofs (1.0.0-beta.3's rule), while there are any.
+        if (used == chosen().key && !strict()) {
+            joiners[peer] = proven
+            return Admission.JOINED
+        }
+        return Admission.PENDING
     }
+
+    /**
+     * Whether every member must show it was let in: the garden's keys list who they are for, and
+     * every member this device knows runs a version that makes proofs of admission ([Garden.ADMITS]).
+     * Until then a device given the newest key is taken as one that joined since, as before.
+     */
+    @Synchronized
+    fun strict(): Boolean = !legacy() && everyoneAdmits()
+
+    // Every member known here makes proofs (one whose record hasn't arrived is taken to).
+    private fun everyoneAdmits(): Boolean =
+        known().keys.all { id -> id == selfId || registry.find(id)?.let { Garden.ADMITS in it.features } ?: true }
+
+    // No key that counts lists anyone: a garden from before keys did, on its first key.
+    private fun legacy(): Boolean = entries.filter(::counts).all { it.members == null }
 
     /** Whether [peer], which proved [proven] on a link, should be handed the garden's keys. */
     @Synchronized
@@ -176,7 +212,7 @@ class GardenKeys internal constructor(
     @Synchronized
     fun needsNew(): Boolean {
         val now = chosen()
-        return now.confirmed && (stale().isNotEmpty() || (!now.sealed && everyoneSigns()))
+        return now.confirmed && (stale().isNotEmpty() || (!now.sealed && everyoneSigns()) || (legacy() && everyoneAdmits()))
     }
 
     /** This device made one of the removals that call for a new key, so it makes the key at once. */
@@ -284,7 +320,7 @@ class GardenKeys internal constructor(
         val waiting = offered.toMutableList()
         // Each key taken may name the maker of another: go round until nothing more can be checked.
         while (true) {
-            val next = waiting.firstOrNull { checks(it, gift.garden, known) } ?: break
+            val next = waiting.firstOrNull { checks(it.public(gift.garden), known) } ?: break
             waiting -= next
             taken += next
             for ((id, key) in next.members.orEmpty()) if (!registry.removed(id)) known.putIfAbsent(id, key)
@@ -298,15 +334,143 @@ class GardenKeys internal constructor(
         return true
     }
 
-    /** Whether [entry], said to be of [garden], was made and signed by a member [known] lists, and lists nobody as another identity. */
-    private fun checks(entry: KeyEntry, garden: String, known: Map<String, String>): Boolean {
+    /** Whether [entry] was made and signed by a member [known] lists, and lists nobody as another identity. */
+    private fun checks(entry: KeyState, known: Map<String, String>): Boolean {
         val creator = entry.creator ?: return false
         val members = entry.members ?: return false
-        if (!mayHaveMade(creator, entry.generation, held = false)) return false
+        if (!mayHaveMade(creator, entry.g, held = false)) return false
         val creatorKey = (if (creator == selfId) identity.publicKey else known[creator]) ?: return false
-        val signature = entry.signature?.let { runCatching { it.base64UrlToBytes() }.getOrNull() } ?: return false
-        if (!Identity.verify(creatorKey, signature, signed(garden, entry.public(garden)))) return false
+        val signature = entry.sig?.let { runCatching { it.base64UrlToBytes() }.getOrNull() } ?: return false
+        if (!Identity.verify(creatorKey, signature, signed(entry.garden, entry))) return false
         return members.all { (id, key) -> known[id]?.let { it == key } ?: true }
+    }
+
+    /** What [learn] took. */
+    internal class Learnt(
+        /** Proofs of devices this device didn't know before. */
+        val joined: List<AdmissionProof>,
+        /** Proofs that are forged: signed by no one their maker is, giving a device another identity, or of a code another device came in by. */
+        val forged: List<AdmissionProof>,
+        /** Whether anything was taken, to save and pass on. */
+        val changed: Boolean,
+    )
+
+    /**
+     * Takes what another member showed of who is a member: its keys without the keys themselves
+     * ([entries]) and proofs of admission ([proofs]). Each key is taken as [offer] takes one; each
+     * proof once its maker is known here and hasn't been taken out (or was by this device), signed
+     * by it, for this garden, giving the device the identity it is known by if it is known, and of
+     * a code no other device came in by. One known by a key or proof taken may make the next:
+     * round until nothing more can be checked. Proofs of makers not known yet wait.
+     */
+    @Synchronized
+    internal fun learn(entries: List<KeyState>, proofs: List<AdmissionProof>): Learnt {
+        val before = known().keys
+        for (proof in proofs) {
+            if (!proof.wellFormed() || proof.garden != gardenId) continue
+            if (admissions.any { it.proof.key == proof.key } || waiting.any { it.key == proof.key }) continue
+            waiting += proof
+        }
+        val offered = entries.filter { e -> e.garden == gardenId && this.entries.none { it.id == e.kid } && e.kid !in shown }.toMutableList()
+        val forged = ArrayList<AdmissionProof>()
+        var changed = false
+        while (true) {
+            val known = known()
+            offered.firstOrNull { checks(it, known) }?.let {
+                offered -= it
+                shown[it.kid] = it
+                changed = true
+                continue
+            }
+            var progress = false
+            for (proof in waiting.toList()) {
+                if (registry.removed(proof.device) || !admitterCounts(proof.by)) {
+                    waiting -= proof
+                    continue
+                }
+                val byKey = known[proof.by] ?: continue
+                waiting -= proof
+                when {
+                    !proof.signedBy(byKey) -> forged += proof
+                    known[proof.device]?.let { it != proof.identity } == true -> forged += proof
+                    admissions.any { it.proof.invite == proof.invite && it.proof.device != proof.device } -> forged += proof
+                    else -> {
+                        admissions += KeptAdmission(proof, byKey)
+                        if (chosen().members?.containsKey(proof.device) != true) since += proof.device
+                        progress = true
+                        changed = true
+                    }
+                }
+            }
+            if (!progress) break
+        }
+        while (waiting.size > MAX_WAITING) waiting.removeAt(0)
+        while (shown.size > MAX_SHOWN) shown.remove(shown.values.minWith(compareBy<KeyState> { it.g }.thenBy { it.kid }).kid)
+        val now = known()
+        val joined = admissions.map { it.proof }.filter { it.device in now && it.device !in before && it.device != selfId }.distinctBy { it.device }
+        return Learnt(joined, forged, changed)
+    }
+
+    /**
+     * What this device shows of who is a member, on every link: its keys without the keys
+     * themselves, those others showed it, every proof of admission it took, and its own.
+     */
+    @Synchronized
+    internal fun proofs(): Proofs = Proofs(
+        entries = (entries.filter { it.confirmed && it.members != null }.map { it.public(name) } + shown.values).distinctBy { it.kid },
+        admissions = (admissions.map { it.proof } + listOfNotNull(own)).distinctBy { it.key },
+    )
+
+    /**
+     * Signs, as this member, that [device] with [identity] came in by the code [invite]. Kept here
+     * only once the device has the garden ([keep]).
+     */
+    @Synchronized
+    internal fun letIn(device: String, identity: String, invite: String, how: String = AdmissionProof.INVITE): AdmissionProof =
+        AdmissionProof(gardenId, device, identity, invite, System.currentTimeMillis(), selfId, how).signed(this.identity)
+
+    /** Keeps a proof this device made ([letIn]). */
+    @Synchronized
+    internal fun keep(proof: AdmissionProof) {
+        if (proof.by != selfId || admissions.any { it.proof.key == proof.key }) return
+        admissions += KeptAdmission(proof, identity.publicKey)
+        if (chosen().members?.containsKey(proof.device) != true) since += proof.device
+    }
+
+    /** This device's own proof of admission, as the member that let it in gave it. */
+    @Synchronized
+    internal fun own(proof: AdmissionProof) {
+        if (proof.device != selfId || proof.identity != identity.publicKey) return
+        own = proof
+        learn(emptyList(), listOf(proof))
+    }
+
+    /**
+     * [device] got into the garden without being let in, as far as anyone can show, and is being
+     * turned away: it may hold the key in use, so the next key must leave it out.
+     */
+    @Synchronized
+    internal fun mayHold(device: String) {
+        since += device
+    }
+
+    /** As [admit] takes a device that joined since: for tests that play a member on a version before proofs. */
+    @Synchronized
+    internal fun takeAsJoined(peer: String, proven: String) {
+        joiners[peer] = proven
+    }
+
+    /**
+     * [peer], which proved [proven], was taken as one that joined since ([Admission.JOINED]): this
+     * device says so, so that every member knows it once all make proofs.
+     */
+    @Synchronized
+    internal fun vouch(peer: String, proven: String): AdmissionProof? {
+        if (admissions.any { it.proof.device == peer && it.proof.identity == proven }) return null
+        val proof = letIn(peer, proven, "key:$peer", AdmissionProof.KEY)
+        keep(proof)
+        joiners[peer] = proven
+        return proof
     }
 
     /** What this device says of its key on a new link: the public part of it. Null while it doesn't know. */
@@ -334,9 +498,14 @@ class GardenKeys internal constructor(
     @Synchronized
     internal fun knownGardenId(): String? = gardenId.takeIf { !provisional }
 
+    /** What the garden file keeps of the keys, and of the proofs of who is a member. */
+    internal class Saved(val gardenId: String?, val keys: List<SavedKey>, val joiners: Map<String, String>, val proofs: KeptProofs)
+
     @Synchronized
-    internal fun saved(): Triple<String?, List<SavedKey>, Map<String, String>> =
-        Triple(knownGardenId(), entries.map { it.saved() }, HashMap(joiners))
+    internal fun saved() = Saved(
+        knownGardenId(), entries.map { it.saved() }, HashMap(joiners),
+        KeptProofs(admissions.filter { !registry.removed(it.proof.device) }, shown.values.toList(), own, since.toSet()),
+    )
 
     /**
      * Whether [creator] could have made a key of [generation] as a member. A device taken out made
@@ -364,8 +533,9 @@ class GardenKeys internal constructor(
     private fun known(): Map<String, String> {
         val known = HashMap<String, String>()
         val counting = entries.filter(::counts)
-        for (entry in counting.sortedWith(OLDEST_FIRST.reversed())) {
-            for ((id, key) in entry.members.orEmpty()) if (!registry.removed(id)) known.putIfAbsent(id, key)
+        val lists = counting.map { it.public(name) } + shown.values.filter { mayHaveMade(it.creator, it.g, held = false) }
+        for (list in lists.sortedWith(compareByDescending<KeyState> { it.g }.thenByDescending { it.kid })) {
+            for ((id, key) in list.members.orEmpty()) if (!registry.removed(id)) known.putIfAbsent(id, key)
         }
         for ((id, key) in joiners) if (!registry.removed(id)) known.putIfAbsent(id, key)
         // A garden whose keys have never listed anyone: its device list, as before keys did.
@@ -376,8 +546,28 @@ class GardenKeys internal constructor(
             }
         }
         known[selfId] = identity.publicKey
+        // Devices let in by a member known here, as it was known when its proof was checked: each
+        // may have let in another.
+        var grew = true
+        while (grew) {
+            grew = false
+            for (kept in admissions) {
+                val proof = kept.proof
+                if (proof.device in known || registry.removed(proof.device) || !admitterCounts(proof.by)) continue
+                if (known[proof.by] != kept.checkedWith) continue
+                known[proof.device] = proof.identity
+                grew = true
+            }
+        }
         return known
     }
+
+    /**
+     * Whether what [by] let in still counts: it isn't taken out, or this device took it out (it
+     * carries those over, see [rotate]; elsewhere they count once a key lists them).
+     */
+    private fun admitterCounts(by: String): Boolean =
+        by == selfId || registry.removal(by)?.let { it.updatedBy == selfId } ?: true
 
     // The identity in the record [device] last wrote about itself: never one another member wrote for it.
     private fun ownWord(device: String): String? =
@@ -388,7 +578,7 @@ class GardenKeys internal constructor(
         val now = chosen()
         val records = registry.snapshot().filter { it.removed && it.kind != DeviceKind.EARBUDS && it.id != selfId }
         if (now.members == null) return records
-        val holders = now.members.keys + joiners.keys
+        val holders = now.members.keys + joiners.keys + since
         return records.filter { it.id in holders }
     }
 
@@ -403,6 +593,7 @@ class GardenKeys internal constructor(
             // Those who joined on an older key and are on this one's list are known by it now;
             // those taken out are left out of the next key whoever makes it.
             joiners.keys.removeAll { id -> registry.removed(id) || now.members?.containsKey(id) == true }
+            since.removeAll { id -> registry.removed(id) || now.members?.containsKey(id) == true }
         }
     }
 
@@ -416,6 +607,15 @@ class GardenKeys internal constructor(
 
         /** Keys kept, the current one among them: a device further behind than this must join again. */
         const val MAX_KEYS = 8
+        /** On [SecureChannel.KEYS]: who is a member, and how this device knows ([Proofs]). */
+        const val PROOFS: Byte = 5
+        /** On [SecureChannel.KEYS]: why this end won't keep the link, just before it closes it ([Refusal]). */
+        const val NO: Byte = 6
+
+        /** Other members' keys kept as proof of who they list. */
+        private const val MAX_SHOWN = 16
+        /** Proofs kept until their maker is known. */
+        private const val MAX_WAITING = 64
 
         /** Oldest first: by generation, then by id, so every device orders keys alike. */
         private val OLDEST_FIRST: Comparator<KeyEntry> = compareBy<KeyEntry>({ it.generation }, { it.id })
@@ -424,6 +624,11 @@ class GardenKeys internal constructor(
 
         internal fun readState(text: String): KeyState? = runCatching { json.decodeFromString<KeyState>(text) }.getOrNull()
         internal fun readGift(text: String): KeyGift? = runCatching { json.decodeFromString<KeyGift>(text) }.getOrNull()
+        internal fun readProofs(text: String): Proofs? = runCatching { json.decodeFromString<Proofs>(text) }.getOrNull()
+        internal fun readRefusal(text: String): Refusal? = runCatching { json.decodeFromString<Refusal>(text) }.getOrNull()
+
+        internal fun proofsMessage(proofs: Proofs): ByteArray = SecureChannel.message(PROOFS, json.encodeToString(proofs))
+        internal fun refusalMessage(why: String): ByteArray = SecureChannel.message(NO, json.encodeToString(Refusal(why)))
 
         /** What a key's maker signs: the garden, the key's generation and id, the maker, and who it is for. */
         internal fun signed(gardenId: String, entry: KeyState): ByteArray {
@@ -458,6 +663,45 @@ object Removal {
     /** [WHY]: what it showed to say it had been let in was forged, or used for another device. */
     const val FORGED = "forged"
 }
+
+/** Who is a member, and how the sender knows (message [GardenKeys.PROOFS]). */
+@Serializable
+internal data class Proofs(
+    /** Keys without the keys themselves: each signed by its maker, listing who it is for. */
+    val entries: List<KeyState> = emptyList(),
+    val admissions: List<AdmissionProof> = emptyList(),
+)
+
+/** Why an end won't keep a link (message [GardenKeys.NO]): one of [Refusal]'s words. */
+@Serializable
+internal data class Refusal(val why: String) {
+    companion object {
+        /** Taken out of the garden. */
+        const val REMOVED = "removed"
+        /** Not the device it says it is: another identity than the one it is known by. */
+        const val NOT_ITSELF = "not itself"
+        /** No member could show it was let in. */
+        const val UNPROVEN = "unproven"
+        /** What it showed to say it was let in was forged. */
+        const val FORGED = "forged"
+        /** An app too old to say who it is. */
+        const val TOO_OLD = "too old"
+    }
+}
+
+/** What a garden file keeps of the proofs of who is a member. */
+@Serializable
+internal data class KeptProofs(
+    val admissions: List<KeptAdmission> = emptyList(),
+    val shown: List<KeyState> = emptyList(),
+    val own: AdmissionProof? = null,
+    /** Devices let in since the key in use was made. */
+    val since: Set<String> = emptySet(),
+)
+
+/** A proof of admission taken, with the identity its maker was known by when it was checked. */
+@Serializable
+internal data class KeptAdmission(val proof: AdmissionProof, val checkedWith: String)
 
 /** Which key a member is on (message [GardenKeys.STATE]), or any key without the key itself. */
 @Serializable

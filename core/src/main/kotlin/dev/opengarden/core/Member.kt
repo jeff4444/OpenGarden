@@ -188,7 +188,18 @@ class Member(private val platform: Platform, private val changed: (State) -> Uni
                     publish()
                     for (feature in features.values) featureTurn.execute { runCatching { feature.devicesChanged() } }
                     rekeyIfNeeded()
+                    checkProofs()
                 }
+            }
+        }
+
+        override fun forged(proofs: List<AdmissionProof>) {
+            turn.execute {
+                val garden = garden ?: return@execute
+                // Unless a key or another proof shows it is a member after all.
+                val members = garden.keys.members()
+                val out = proofs.map { it.device }.distinct().filter { it !in members && it != garden.selfId && !garden.registry.removed(it) }
+                if (out.isNotEmpty()) turnAway(garden, out, Removal.FORGED)
             }
         }
 
@@ -207,6 +218,7 @@ class Member(private val platform: Platform, private val changed: (State) -> Uni
                 knownBefore = garden.keys.members().keys
                 publish()
                 rekeyIfNeeded()
+                checkProofs()
             }
         }
     }
@@ -233,8 +245,84 @@ class Member(private val platform: Platform, private val changed: (State) -> Uni
             }
             publish()
         }
-        // A link that dropped while the other member is still there is made again from here.
-        turn.scheduleWithFixedDelay({ runCatching { reach() } }, RETRY_EVERY_MS, RETRY_EVERY_MS, TimeUnit.MILLISECONDS)
+        // Every so often: links that dropped while the other member is still there are made again
+        // from here, members show each other what they know again, and devices nobody can show
+        // were let in are taken out.
+        tickLater(FIRST_TICK_MS)
+    }
+
+    /** How often [tick] runs; tests make it quicker. */
+    internal var retryEveryMs = RETRY_EVERY_MS
+
+    /** How long a device no one here knows has to show it was let in ([Node]); tests make it quicker. */
+    @Volatile internal var probationMs = Node.PROBATION_MS
+
+    /**
+     * How long a phone, Mac or PC may be in the device list without any member showing it was let
+     * in, once every member makes proofs ([GardenKeys.strict]), before this device takes it out.
+     */
+    internal var unprovenAfterMs = UNPROVEN_AFTER_MS
+
+    private fun tickLater(after: Long) {
+        runCatching { turn.schedule({ runCatching { tick() }; tickLater(retryEveryMs) }, after, TimeUnit.MILLISECONDS) }
+    }
+
+    private fun tick() {
+        reach()
+        node?.reconcile()
+        checkProofs()
+    }
+
+    /** Since when each device in the list that no member has shown was let in has been so, by this device's clock. */
+    private val unproven = HashMap<String, Long>()
+
+    /**
+     * Takes out the phones, Macs and PCs in the device list that no member can show were let in:
+     * on no key's list, with no proof of admission (see [AdmissionProof]). Only once every member
+     * makes proofs, only after [unprovenAfterMs], and only once a member has shown this device what
+     * it knows since, so a device's proof still on its way, or one this device just hasn't heard,
+     * isn't taken for a missing one.
+     */
+    private fun checkProofs() {
+        val garden = garden ?: return
+        val node = node ?: return
+        if (!garden.keys.strict()) {
+            unproven.clear()
+            return
+        }
+        val members = garden.keys.members()
+        val now = System.currentTimeMillis()
+        val unknown = garden.registry.devices().filter { it.kind != DeviceKind.EARBUDS && it.id != garden.selfId && it.id !in members }.map { it.id }.toSet()
+        unproven.keys.retainAll(unknown)
+        for (id in unknown) {
+            if (id !in unproven) {
+                unproven[id] = now
+                runCatching { turn.schedule({ runCatching { checkProofs() } }, unprovenAfterMs + 50, TimeUnit.MILLISECONDS) }
+            }
+        }
+        val due = unproven.filter { (_, since) -> now - since >= unprovenAfterMs && node.heardProofs > since }.keys
+        if (due.isNotEmpty()) turnAway(garden, due.toList(), Removal.UNPROVEN)
+    }
+
+    /**
+     * Takes out devices that couldn't show they were let in ([why]): every member hears of it, the
+     * one each reached included, and drops it too; and the next key leaves them out.
+     */
+    private fun turnAway(garden: Garden, ids: List<String>, why: String) {
+        val gone = ids.mapNotNull { id ->
+            val record = garden.registry.find(id)
+            garden.keys.mayHold(id)
+            garden.registry.refuse(id, record?.kind ?: DeviceKind.PHONE, record?.name ?: "", garden.removal(why))
+        }
+        unproven.keys.removeAll(ids.toSet())
+        if (gone.isEmpty()) return
+        save()
+        node?.announce(gone)
+        node?.prune()
+        if (garden.keys.current.id != state.keyId) node?.rekeyed()
+        rekeyIfNeeded()
+        publish()
+        for (feature in features.values) featureTurn.execute { runCatching { feature.devicesChanged() } }
     }
 
     /** Makes a new garden with this device as its first. */
@@ -255,7 +343,7 @@ class Member(private val platform: Platform, private val changed: (State) -> Uni
         stopWaiting()
         val self = platform.describe(Registry.newDeviceId(), joined = System.currentTimeMillis())
         if (invite.oneTime) {
-            val joined = Join.accept(invite, self)
+            val joined = Join.accept(invite, self, Identity.create())
             become(joined.garden, from = listOf(joined.memberHost) to joined.memberPort)
         } else {
             become(Garden.join(invite, self), from = invite.hosts to invite.port)
@@ -295,6 +383,8 @@ class Member(private val platform: Platform, private val changed: (State) -> Uni
         // It was just here, even if the link proper takes a moment more.
         lastHere[record.id] = System.currentTimeMillis()
         save()
+        // Its proof first, so the others know it when its record arrives.
+        node.announceProofs()
         node.announce(listOf(record))
         publish()
         record
@@ -343,7 +433,7 @@ class Member(private val platform: Platform, private val changed: (State) -> Uni
             return@inTurn it.code
         }
         hosting?.close()
-        Join.host(garden, port, hosts) { device -> turn.execute { joinedHere(garden, device) } }.also { hosting = it }.code
+        Join.host(garden, port, hosts) { device, proof -> turn.execute { joinedHere(garden, device, proof) } }.also { hosting = it }.code
     }
 
     /** The code [invite] made, from an older version: the garden key itself. For tests that must reach the node directly. */
@@ -360,12 +450,14 @@ class Member(private val platform: Platform, private val changed: (State) -> Uni
     /** The invite being shown now, if any. */
     private var hosting: Join.Hosting? = null
 
-    /** [device] joined through this device's invite: it goes in the list, as one let in by a scanned request. */
-    private fun joinedHere(garden: Garden, device: DeviceRecord) {
+    /** [device] joined through this device's invite: it goes in the list, as one let in by a scanned request, with its [proof]. */
+    private fun joinedHere(garden: Garden, device: DeviceRecord, proof: AdmissionProof?) {
         if (this.garden !== garden) return
+        proof?.let(garden.keys::keep)
         val record = garden.registry.put(device)
         lastHere[record.id] = System.currentTimeMillis()
         save()
+        node?.announceProofs()
         node?.announce(listOf(record))
         publish()
     }
@@ -462,7 +554,7 @@ class Member(private val platform: Platform, private val changed: (State) -> Uni
     }
 
     private fun open(garden: Garden) {
-        node = Node(garden, events).also { it.start(Node.DEFAULT_PORT) }
+        node = Node(garden, events) { probationMs }.also { it.start(Node.DEFAULT_PORT) }
         discover(garden)
     }
 
@@ -601,6 +693,8 @@ class Member(private val platform: Platform, private val changed: (State) -> Uni
 
     companion object {
         private const val RETRY_EVERY_MS = 30_000L
+        private const val FIRST_TICK_MS = 1_000L
+        private const val UNPROVEN_AFTER_MS = 120_000L
         private const val REKEY_AFTER_MS = 10_000L
 
         /** This device's IPv4 addresses on local networks, Wi-Fi and Ethernet before anything else. */

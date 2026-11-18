@@ -92,11 +92,23 @@ class LiveServiceTest {
 
     /** [joiner] joins [first]'s garden, through a proxy that can cut the link if asked, and they hear each other's offer. */
     private fun join(joiner: LiveDevice, first: LiveDevice, proxied: Boolean = false): Proxy? {
-        // Through a proxy, only a code with the garden key in it (an older device's) reaches the node itself.
-        val invite = Invite.decode((if (proxied) first.member.inviteWithKey() else first.member.invite())!!)!!
-        val proxy = if (proxied) Proxy(invite.port).also { closing += it } else null
-        joiner.member.join(if (proxy != null) invite.copy(port = proxy.port) else invite)
+        joiner.member.join(Invite.decode(first.member.invite()!!)!!)
         eventually("${joiner.name} is linked to ${first.name}") { first.id in joiner.member.state.linked && joiner.id in first.member.state.linked }
+        // From here on the joiner reaches the first only through a proxy in front of its node.
+        val proxy = if (proxied) Proxy(first.device.port).also { closing += it } else null
+        if (proxy != null) {
+            joiner.close()
+            eventually("${first.name} sees ${joiner.name} go") { joiner.id !in first.member.state.linked }
+            joiner.open()
+            // The person there says yes again, as before it was opened again.
+            closing += joiner.live.listen(object : LiveListener {
+                override fun questionsChanged(questions: List<Question>) {
+                    for (question in questions) joiner.live.answer(question.id, true)
+                }
+            })
+            joiner.device.reach(first.device, proxy.port)
+            eventually("${joiner.name} is linked to ${first.name} through the proxy") { first.id in joiner.member.state.linked && joiner.id in first.member.state.linked }
+        }
         eventually("they hear each other's offer") { first.live.offer(joiner.id) != null && joiner.live.offer(first.id) != null }
         return proxy
     }
