@@ -6,8 +6,12 @@
 //                                 pick which paired ones are meant; keys: their identity keys (hex),
 //                                 to tell their broadcasts from anyone else's; self: the app's pid,
 //                                 whose own sounds aren't the person playing something
-//   -> earbuds.seen {found, name, address, here, heardAgo, worn, state, playing, sinceInput, bluetooth}
-//                                 ten times a second: everything the engine needs to see
+//   -> earbuds.seen {found, name, address, here, heardAgo, worn, state, playing, media, sinceInput, bluetooth}
+//                                 ten times a second: everything the engine needs to see. playing:
+//                                 a sound of the person's in the last moment (never Windows' own
+//                                 chimes); media: one of those from an app for music or video (a
+//                                 browser, a player, OpenGarden's own Media), which may take the
+//                                 earbuds at once, where any other sound must go on a while first
 //   earbuds.take {}               connect them here and make them the sound output
 //   -> earbuds.took {ok, seconds, why}   why: which stage it got to, and how long each took
 //   earbuds.release {}            let them go
@@ -467,7 +471,71 @@ bool isTheirs(std::wstring const& id) {
     return std::any_of(theirOutputs.begin(), theirOutputs.end(), [&](auto const& device) { return idOf(device.get()) == id; });
 }
 
-/** Whether the person's own sound is playing: a session that isn't system sounds or this app, with sound in the last moment. */
+/** A process's program, lowercase, without ".exe": "msedge". Kept for each process id while it runs. */
+std::wstring programOf(DWORD pid) {
+    static std::map<DWORD, std::wstring> known;
+    if (auto found = known.find(pid); found != known.end()) return found->second;
+    std::wstring name;
+    if (HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid)) {
+        wchar_t path[MAX_PATH * 2];
+        DWORD size = static_cast<DWORD>(std::size(path));
+        if (QueryFullProcessImageNameW(process, 0, path, &size)) {
+            name.assign(path, size);
+            if (auto slash = name.find_last_of(L"\\/"); slash != std::wstring::npos) name = name.substr(slash + 1);
+            for (auto& c : name) c = static_cast<wchar_t>(towlower(c));
+            if (name.size() > 4 && name.compare(name.size() - 4, 4, L".exe") == 0) name.resize(name.size() - 4);
+        }
+        CloseHandle(process);
+    }
+    // Process ids are used again once a process ends: what is kept is forgotten now and then.
+    if (known.size() > 512) known.clear();
+    known[pid] = name;
+    return name;
+}
+
+/**
+ * Windows' own programs that make a sound of their own now and then (a notification, the shell's
+ * clicks), outside the system sounds session that plays most of them: never the person playing
+ * something, so never a reason to take the earbuds (as a Mac ignores usernoted and
+ * systemsoundserverd). A toast's chime, on Windows 11, is the system sounds session.
+ */
+bool chimes(std::wstring const& program) {
+    static std::set<std::wstring> const shell = {
+        L"shellexperiencehost", L"startmenuexperiencehost", L"searchhost", L"lockapp", L"explorer", L"systemsettings",
+        L"windowsinternal.composableshell.experiences.textinput.inputapp", L"textinputhost",
+    };
+    return shell.count(program) > 0;
+}
+
+/**
+ * Apps for music and video, whose sound starting just after the person pressed something is them
+ * pressing play: browsers (YouTube, Spotify on the web), players, and OpenGarden's own Media (a
+ * phone's sound or picture played here). Anything else must go on a while before it counts.
+ */
+bool media(std::wstring const& program) {
+    static std::set<std::wstring> const apps = {
+        L"msedge", L"chrome", L"firefox", L"brave", L"opera", L"vivaldi", L"arc",
+        L"spotify", L"music.ui", L"microsoft.media.player", L"wmplayer", L"vlc", L"itunes", L"applemusic", L"foobar2000",
+        L"mpv", L"netflix", L"plex", L"plex htpc", L"opengarden-media",
+    };
+    if (apps.count(program)) return true;
+    // Each in its 32- and 64-bit, and mini, builds.
+    for (wchar_t const* family : {L"mpc-hc", L"mpc-be", L"potplayer"}) {
+        if (program.rfind(family, 0) == 0) return true;
+    }
+    return false;
+}
+
+/** When a media app (see [media]) last made a sound. */
+Clock::time_point lastMedia{};
+
+/** Whether what is playing now is a media app's: a sound of one in the last moment. Read after [playing]. */
+bool playingMedia() { return lastMedia != Clock::time_point{} && millisSince(lastMedia) < 1500; }
+
+/**
+ * Whether the person's own sound is playing: a session that isn't system sounds, Windows' own
+ * chimes or this app, with sound in the last moment. Notes whether that sound is a media app's too.
+ */
 bool playing() {
     DWORD self = GetCurrentProcessId();
     for (auto const& manager : activeOutputs) {
@@ -487,7 +555,11 @@ bool playing() {
             if (pid == self || (appPid && pid == appPid)) continue;
             auto meter = session.try_as<IAudioMeterInformation>();
             float peak = 0;
-            if (meter && SUCCEEDED(meter->GetPeakValue(&peak)) && peak > 0.0005f) lastSound = Clock::now();
+            if (!meter || FAILED(meter->GetPeakValue(&peak)) || peak <= 0.0005f) continue;
+            std::wstring program = programOf(pid);
+            if (chimes(program)) continue;
+            lastSound = Clock::now();
+            if (media(program)) lastMedia = lastSound;
         }
     }
     // A song's quiet moments are still the song.
@@ -877,6 +949,7 @@ void report() {
         }
     }
     putFlag(seen, L"playing", playing());
+    putFlag(seen, L"media", playingMedia());
     // Since the last key press, click or move of the pointer on this PC.
     LASTINPUTINFO input{sizeof(LASTINPUTINFO)};
     double idle = GetLastInputInfo(&input) ? static_cast<double>(GetTickCount() - input.dwTime) : 0;
