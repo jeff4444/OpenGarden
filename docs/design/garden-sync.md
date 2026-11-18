@@ -25,6 +25,27 @@ Two more things could do the same, and were fixed with it:
 
 Both tests that rebuild the incident (below) show the PC refusing exactly as it did, then healing.
 
+### And that evening: a fork after a merge
+
+On beta 4, the 6a merged Jeff's garden into a throwaway Test Garden Mac's, then removed that Mac.
+
+- **Every proof the Mac and the PC held of the others led back to the Test Mac.** The 6a's own proof
+  was made by it, and the merge's proofs were made by the 6a. Removing it took their trust with it.
+- **Each then knew only itself.** Each made a key listing only itself: a three-way fork with the
+  6a's.
+- **They counted the garden as strict.** Two minutes later each took every other member out for want
+  of proof.
+
+Fixed:
+
+- A proof stays good when its maker is taken out later.
+- A merge's consent anchors membership.
+- A removal for want of proof is advisory.
+- Nobody is taken out by a device that knows nobody but itself, nor any device once known.
+- A key that doesn't list every known member is replaced.
+
+The computers' files as they were left heal with the fixed build (tests below).
+
 ## What a converged garden is
 
 Whatever happened before (forks, keys made at once, devices away, joins through any member):
@@ -89,22 +110,36 @@ the next key lists the device.
 said to it: no keys, no device list, no features. If what it shows lets this device know it, the link
 is kept. If not, the link is closed, saying why.
 
-**Bad or missing proofs end in removal, everywhere.**
+**Bad or missing proofs end in removal, but only for devices nobody can vouch for.**
 
 - A device that shows a **forged** proof is taken out at once.
 - A phone, Mac or PC in the device list that **no member can show was let in** is taken out, once two
   minutes have passed and a member has shown this device what it knows since. That covers a device
   that got into one member somehow.
-- Either way it is the same removal as the person's. Every member drops it, the one it reached
-  included, and the next key leaves it out. The device that takes it out makes that key at once.
+- The removal says why: `unproven` or `forged`. It is **advisory**. A device that can vouch for the
+  device removed (a key's list, a proof, a consent), itself included, refuses it, and drops one it
+  already holds.
+- A device known only because it joined through a member, with nothing to show for it, is taken out
+  everywhere, the member it reached included. The next key leaves it out, and the device that takes
+  it out makes that key at once.
+- A device that knows nobody but itself takes nobody out: it has lost track. A device it has ever
+  known as a member is never taken out for want of proof.
 - While it is on its way out it isn't shown as one of the garden's devices.
 
-**What counts as proof** for a member: a key that lists it, from a maker that counts, or an admission
-proof from a member that counts. One vouched for that way may vouch for the next.
+**What counts as proof** for a member:
 
-**A member that is removed:** what it let in before stays, if the device that removed it knew of it.
-That device carries those devices onto the new key it makes. Its word given after the removal counts
-nowhere.
+- a key that lists it, from a maker that counts;
+- an admission proof this device took;
+- a merge consent this device followed or made (the merging device, and every member it carried).
+
+One vouched for that way may vouch for the next.
+
+**A member that is removed:** what it let in before stays everywhere its proofs were taken. Its word
+given after the removal counts nowhere.
+
+**Every member on a signed list.** A key that doesn't list every member this device knows calls for a
+new one, by turns. Devices let in by proofs, or carried by a merge, are soon on a key's list. A key's
+list outlasts whoever made it (up to its removal). Forks end on a key that lists everyone.
 
 **Grandfathering beta 3.**
 
@@ -158,7 +193,8 @@ with **Remove**.
 - Not said by the device that let it in, nor of devices already in the list a device was handed when
   it joined.
 - A merge says "Brought in by …, with the rest of its garden".
-- Remove keeps working until the person clears the notice.
+- Remove takes the device out for 30 minutes. After that a stray press only clears the notice; the
+  device's page, which asks first, is the way to take it out.
 - This is the defence when a member is taken over and signs a fake admission: the person sees the
   device, wherever it was let in, and removes it.
 
@@ -167,15 +203,17 @@ A device this one takes out for want of a proof is said too ("… was taken out 
 ### 6. Merging two gardens, with consent
 
 **On a phone** in a garden that scans another garden's code (Add a device → Another garden, or the
-scanner as before):
+scanner as before), **this phone's garden goes into the other**:
 
 - It first **looks** at that garden's devices. The code stays good, and nothing is handed over.
 - Then it asks **"Merge your two gardens?"**, showing both device lists: Merge them, or Keep them
   apart.
+- It names this garden's devices on an older version, which won't come along: "update them first".
 - A code of its own garden says "already in your garden". An older device's code asks to update it.
 
-**On a Mac or PC** in a garden: Add a device → Another garden → Merge with another garden. It asks
-first, then shows a code for a phone of the other garden to scan (Add a device → A Mac or PC).
+**On a Mac or PC** in a garden: Add a device → Another garden → Move this garden into another. It asks
+first, naming the devices that won't come along, then shows a code for a phone of the other garden to
+scan (Add a device → A Mac or PC). **The computer's garden goes into the phone's.**
 
 On yes, the merging device:
 
@@ -329,6 +367,17 @@ It can't hide what it did from the others' notices, nor sign for another member.
   (`RekeyTest`);
 - members that never found each other link (`MemberTest`);
 - the garden says why a member isn't connected (`MemberTest`, `NodeTest`).
+
+**The evening of 17 November:**
+
+- a garden merged into a lone Mac's, then that Mac removed, keeps knowing everyone, and new keys list
+  everyone (`GardenKeysTest`);
+- the same over loopback: one key listing all three, and nobody taken out (`RekeyTest`);
+- the computers' files as the earlier build left them heal with the 6a started first, and don't
+  without the fix (`RekeyTest`): every other member taken out, a key listing only themselves, proofs
+  gone;
+- a removal shaped like the PC's is refused by a device that can vouch, of itself too; a stranger's is
+  taken (`SignedListTest`).
 
 **Merges:**
 

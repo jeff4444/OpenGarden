@@ -37,6 +37,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
+import dev.opengarden.core.activity.Activities
 import dev.opengarden.core.activity.Activity
 import dev.opengarden.core.activity.ActivityWords
 import dev.opengarden.core.activity.Doing
@@ -124,7 +125,7 @@ private fun HappeningRow(activity: Activity, happening: MenuHappening) {
                 )
             }
         }
-        if (activity.stoppable) {
+        if (Activities.stoppable(activity, happening.now)) {
             Pressable({ happening.stop(activity.key) }, RoundedCornerShape(17.dp), look.colors.well, Modifier.height(34.dp), says = "${activity.stopLabel}: ${activity.title}") {
                 Say(activity.stopLabel, look.type.tinyLabel, Modifier.padding(horizontal = 12.dp))
             }

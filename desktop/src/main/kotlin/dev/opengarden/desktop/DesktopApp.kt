@@ -706,7 +706,7 @@ private fun InGarden(
     if (askingMerge) {
         ConfirmSheet(
             title = MergeWords.TITLE,
-            body = MergeWords.howHere(desktop.self),
+            body = listOfNotNull(MergeWords.howHere(desktop.self), MergeWords.leftBehind(MergeWords.behind(state.devices, state.selfId))).joinToString("\n\n"),
             yes = "Show the code",
             onYes = {
                 askingMerge = false
