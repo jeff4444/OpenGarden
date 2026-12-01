@@ -1,6 +1,5 @@
 <resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
     <string name="app_name" translatable="false">OpenGarden</string>
-    <string name="app_description">AirPodsをAppleのエコシステムから解放します。</string>
     <string name="app_widget_description">ホーム画面から直接AirPodsのバッテリー状況を確認できます！</string>
     <string name="accessibility">アクセシビリティ</string>
     <string name="tone_volume">トーン音量</string>
@@ -131,7 +130,6 @@
     <string name="ambient_noise_reduction">環境ノイズ除去</string>
     <string name="conversation_boost">会話を強調</string>
     <string name="conversation_boost_description">「会話を強調」は、目の前で話している人の声にAirPods Proを集中させ、対面での会話を聞き取りやすくします。</string>
-    <string name="hearing_aid_description">AirPodsはヒアリングチェックの結果を使用して、周囲の声や音の明瞭度を向上させる調整を行うことができます。\n\nヒアリング補助は、軽度から中程度の難聴が認められる方を対象としています。</string>
     <string name="media_assist">メディアアシスト</string>
     <string name="media_assist_description">AirPods Proはヒアリングチェックの結果を使用して、音楽、ビデオ、通話の明瞭度を向上させる調整を行うことができます。</string>
     <string name="adjust_media">音楽とビデオを調整</string>
@@ -187,8 +185,6 @@
     <string name="app_listener_service_label">カメラリスナー</string>
     <string name="app_listener_service_description">カメラの起動を検出してAirPodsのカメラコントロールを有効にするためのOpenGardenのリスナーサービスです。</string>
     <string name="open_source_licenses">オープンソースライセンス</string>
-    <string name="hearing_test">ヒアリングチェックを更新</string>
-    <string name="update_hearing_test">ヒアリングチェックの結果を更新</string>
     <string name="att_manager_is_null_try_reconnecting">ATT Managerがnullです。再接続をお試しください。</string>
     <string name="permissions_required">アプリを使用するには以下の権限が必要です。続行するには権限を許可してください。</string>
     <string name="shake_your_head_or_nod">首を横に振るか、うなずいてください！</string>
@@ -196,7 +192,6 @@
     <string name="this_app_needs_root_access_to_hook_onto_the_bluetooth_library">Bluetoothライブラリにフックするため、このアプリにはRoot権限が必要です</string>
     <string name="root_access_denied">Rootアクセスが拒否されました。Root権限を許可してください。</string>
     <string name="troubleshooting_steps">トラブルシューティングの手順</string>
-    <string name="hearing_test_value_instruction">聴力レベル（dBHL）の数値を入力してください</string>
     <string name="about">情報</string>
     <string name="model_name">モデル名</string>
     <string name="model_number">モデル番号</string>
@@ -204,9 +199,6 @@
     <string name="version">バージョン</string>
     <string name="hearing_health">聴覚の健康</string>
     <string name="hearing_protection">聴覚保護</string>
-    <string name="workspace_use">作業環境での使用</string>
-    <string name="ppe">EN 352 保護</string>
-    <string name="workspace_use_description">「EN 352 保護」は、メディアの最大音量を82 dBAに制限し、個人の聴覚保護に関する該当のEN 352規格要件を満たします。</string>
     <string name="environmental_noise">環境音</string>
     <string name="reconnect_to_last_device">最後に接続したデバイスに再接続</string>
     <string name="disconnect">接続解除</string>
@@ -214,7 +206,6 @@
     <string name="listening_mode_transparency_description">周囲の音を取り込みます</string>
     <string name="listening_mode_adaptive_description">周囲のノイズを動的に調整します</string>
     <string name="listening_mode_noise_cancellation_description">周囲の音を遮断します</string>
-    <string name="unlock_advanced_features">高度な機能をアンロック</string>
     <string name="buy_price">購入 %s</string>
     <string name="restore_purchases">購入を復元</string>
     <string name="ear_detection_description">AirPodsを耳から外すとオーディオの再生を自動的に停止し、再び装着すると再生を再開します。</string>

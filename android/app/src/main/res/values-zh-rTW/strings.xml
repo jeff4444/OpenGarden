@@ -1,6 +1,5 @@
 <resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
     <string name="app_name" translatable="false">OpenGarden</string>
-    <string name="app_description">讓你的 AirPods 擺脫 Apple 生態系統的束縛。</string>
     <string name="app_widget_description">直接從主畫面查看 AirPods 電池狀態！</string>
     <string name="accessibility">輔助使用</string>
     <string name="tone_volume">提示音音量</string>
@@ -131,9 +130,6 @@
     <string name="ambient_noise_reduction">環境噪音抑制</string>
     <string name="conversation_boost">對話增強</string>
     <string name="conversation_boost_description">「對話增強」會將你的 AirPods Pro 聚焦於你面前說話的人，讓你在面對面交談時更容易聽清楚。</string>
-    <string name="hearing_aid_description">AirPods 可以使用聽力測試的結果進行調整，以改善你周圍的語音和聲音清晰度。
-
-助聽器功能僅適用於有輕度至中度聽力受損的人士。</string>
     <string name="media_assist">媒體輔助</string>
     <string name="media_assist_description">AirPods Pro 可以使用聽力測試的結果進行調整，以改善音樂、影片和通話的清晰度。</string>
     <string name="adjust_media">調整音樂與影片</string>
@@ -184,8 +180,6 @@
     <string name="app_listener_service_label">相機監聽器</string>
     <string name="app_listener_service_description">OpenGarden 的監聽器服務，用於偵測相機何時啟用，以啟動 AirPods 上的相機控制。</string>
     <string name="open_source_licenses">開放原始碼授權</string>
-    <string name="hearing_test">更新聽力測試</string>
-    <string name="update_hearing_test">更新聽力測試結果</string>
     <string name="att_manager_is_null_try_reconnecting">ATT Manager 為空值，請嘗試重新連線。</string>
     <string name="permissions_required">需要以下權限才能使用此應用程式。請授權以繼續。</string>
     <string name="shake_your_head_or_nod">搖頭或點頭！</string>
@@ -193,7 +187,6 @@
     <string name="this_app_needs_root_access_to_hook_onto_the_bluetooth_library">此應用程式需要 Root 權限才能 Hook 藍牙程式庫</string>
     <string name="root_access_denied">Root 權限被拒絕。請授權 Root 權限。</string>
     <string name="troubleshooting_steps">疑難排解步驟</string>
-    <string name="hearing_test_value_instruction">請輸入 dbHL 中的損失值</string>
     <string name="about">關於</string>
     <string name="model_name">型號名稱</string>
     <string name="model_number">型號號碼</string>
@@ -201,9 +194,6 @@
     <string name="version">版本</string>
     <string name="hearing_health">聽力健康</string>
     <string name="hearing_protection">聽力保護</string>
-    <string name="workspace_use">工作場所使用</string>
-    <string name="ppe">EN 352 防護</string>
-    <string name="workspace_use_description">EN 352 防護將媒體的最大音量限制為 82 dBA，並符合個人聽力保護的適用 EN 352 標準要求。</string>
     <string name="environmental_noise">環境噪音</string>
     <string name="reconnect_to_last_device">重新連接至上次連接的裝置</string>
     <string name="disconnect">中斷連線</string>
@@ -211,7 +201,6 @@
     <string name="listening_mode_transparency_description">允許外部聲音</string>
     <string name="listening_mode_adaptive_description">動態調整外部噪音</string>
     <string name="listening_mode_noise_cancellation_description">阻隔外部聲音</string>
-    <string name="unlock_advanced_features">解鎖進階功能</string>
     <string name="buy_price">購買 %s</string>
     <string name="restore_purchases">恢復購買</string>
     <string name="ear_detection_description">取下時自動停止播放音訊，戴上時恢復播放。</string>

@@ -62,6 +62,7 @@ import dev.opengarden.ui.LocalDevicePages
 import dev.opengarden.ui.LocalLive
 import dev.opengarden.ui.LocalPageHost
 import dev.opengarden.ui.PageHost
+import dev.opengarden.ui.LocalSharedFolders
 import dev.opengarden.ui.LocalSharing
 import dev.opengarden.ui.PageNavigation
 import dev.opengarden.ui.pageNavigation
@@ -312,6 +313,23 @@ object Samples {
             Page(pages(), PRO, Category.OVERVIEW, sharing = FakeSharing(looked = listOf(Access(MAC, Category.PHOTOS, today(14, 2))) + looked.drop(1))) {
                 val record = phoneGarden.devices.first { it.id == PRO }
                 DevicePageScreen(Lines.memberPage(record, phoneGarden), {}, {}, {})
+            }
+        },
+        // The Play build's phone: Files shares only the folders chosen there, listed under its switch.
+        Sample("phone-page-own-folders", 390, 1600) {
+            Page(pages(), PRO, Category.OVERVIEW) {
+                CompositionLocalProvider(LocalSharedFolders provides ChosenFolders(listOf("Documents", "Camera", "Scans (2)"))) {
+                    val record = phoneGarden.devices.first { it.id == PRO }
+                    DevicePageScreen(Lines.memberPage(record, phoneGarden), {}, {}, {})
+                }
+            }
+        },
+        Sample("phone-page-own-no-folders-dark", 390, 1600, dark = true) {
+            Page(pages(), PRO, Category.OVERVIEW) {
+                CompositionLocalProvider(LocalSharedFolders provides ChosenFolders(emptyList())) {
+                    val record = phoneGarden.devices.first { it.id == PRO }
+                    DevicePageScreen(Lines.memberPage(record, phoneGarden), {}, {}, {})
+                }
             }
         },
         Sample("phone-share-messages", 390, 844) {
@@ -580,4 +598,10 @@ fun WindowsIcon() {
             Icon(Icons.Mark, Color.White, 360.dp)
         }
     }
+}
+
+/** Folders chosen on a phone from Google Play, for its own page. */
+private class ChosenFolders(override val names: List<String>) : dev.opengarden.ui.SharedFolders {
+    override fun add() {}
+    override fun remove(name: String) {}
 }

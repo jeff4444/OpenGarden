@@ -175,6 +175,35 @@ class LiveServiceTest {
     }
 
     @Test
+    fun `a new install's Screen switch can start off, and an install with switches keeps them`() {
+        val fresh = LiveDevice("Pixel 10 Pro", DeviceKind.PHONE, FakeHost(phoneOffers)).also { closing += it; homes += it.device }
+        val folder = java.io.File(fresh.device.home, "live")
+        LiveService.startOff(folder, setOf(Kind.SCREEN, Kind.APP, Kind.COMPUTER))
+        fresh.open()
+        assertFalse(fresh.live.sharing(Kind.SCREEN))
+        assertFalse(fresh.live.sharing(Kind.APP))
+        assertFalse(fresh.live.sharing(Kind.CAMERA))
+        assertEquals(emptySet(), fresh.live.ownOffer().sends)
+
+        // Switched on by the person: a later startOff (the app opened again) changes nothing.
+        fresh.live.share(Kind.SCREEN, true)
+        fresh.close()
+        LiveService.startOff(folder, setOf(Kind.SCREEN))
+        fresh.open()
+        assertTrue(fresh.live.sharing(Kind.SCREEN))
+        assertFalse(fresh.live.sharing(Kind.APP))
+
+        // An install from before, with its own switches, keeps the Screen switch on.
+        val older = phone()
+        older.live.share(Kind.CAMERA, true)
+        older.close()
+        LiveService.startOff(java.io.File(older.device.home, "live"), setOf(Kind.SCREEN, Kind.APP, Kind.COMPUTER))
+        older.open()
+        assertTrue(older.live.sharing(Kind.SCREEN))
+        assertTrue(older.live.sharing(Kind.CAMERA))
+    }
+
+    @Test
     fun `an offer from a newer version is read for what this one knows`() {
         val newer = """{"version":2,"sends":["screen","hologram"],"shows":["app"],"encodes":["h264","h266"],"needs":{"hologram":"Later.","camera":"A permission."},
             |"cameras":[{"id":"0","name":"Back","facing":"back"},{"id":"9","name":"Under","facing":"below"}],"later":true}""".trimMargin()
@@ -632,6 +661,49 @@ class LiveServiceTest {
         // Switched off while it is used: that session ends.
         phone.live.controlAllowed = false
         eventually("the session ends") { phone.live.sessions.isEmpty() && mac.live.sessions.isEmpty() }
+    }
+
+    @Test
+    fun `a device that can't be used now is only watched, and says what to do there`() {
+        val words = "To use it from here, turn on “Let my devices use it” on Pixel 10 Pro."
+        // Its system doesn't let it be used now (a phone without its helper or accessibility service).
+        val mac = mac()
+        val phone = phone(FakeHost(phoneOffers.copy(control = false, controlNeeds = words)), yes = false)
+        join(phone, mac)
+        val person = person(phone)
+        phone.live.controlAllowed = true
+        eventually("the Mac hears what the phone needs") { mac.live.offer(phone.id)?.controlNeeds == words }
+        val wantsControl = Request(Kind.SCREEN, display = Request.MAIN_DISPLAY, control = true)
+        val watched = mac.live.start(phone.id, wantsControl)
+        // Asked about seeing only, granted without control, and the Mac's window is told so.
+        assertFalse(person.answer(true).control)
+        val id = watched.await()
+        assertEquals(false, phone.host!!.requests[id]!!.control)
+        assertEquals(false, mac.host!!.grants[id]!!.control)
+        assertEquals(false, mac.host!!.watched[id]!!.control)
+        assertEquals(false, mac.live.sessions.single { it.id == id }.request.control)
+        mac.live.stop(id)
+        eventually("the session ends") { phone.live.sessions.isEmpty() && mac.live.sessions.isEmpty() }
+        // Invited with control, as the phone's own "Show this phone on" does: still only watched.
+        phone.live.invite(mac.id, wantsControl).await()
+        eventually("the Mac watches the phone") { phone.live.sessions.size == 1 && mac.live.sessions.size == 1 }
+        assertEquals(false, phone.host!!.requests[phone.live.sessions.single().id]!!.control)
+        assertEquals(false, mac.live.sessions.single().request.control)
+    }
+
+    @Test
+    fun `a watcher hears that using a device is switched off there, until it is switched on`() {
+        val mac = mac()
+        val phone = phone()
+        join(phone, mac)
+        // Off at first: the Mac can say what to do on the phone.
+        assertEquals("To use it from here, turn on “Let my devices use it” on Pixel 10 Pro.", mac.live.offer(phone.id)?.controlNeeds)
+        phone.live.controlAllowed = true
+        eventually("the Mac hears it was switched on") { mac.live.offer(phone.id)?.let { it.control && it.controlNeeds == null } == true }
+        val id = mac.live.start(phone.id, Request(Kind.SCREEN, display = Request.MAIN_DISPLAY, control = true)).await()
+        assertEquals(true, mac.host!!.watched[id]!!.control)
+        phone.live.controlAllowed = false
+        eventually("the Mac hears it was switched off") { mac.live.offer(phone.id)?.controlNeeds != null }
     }
 
     @Test

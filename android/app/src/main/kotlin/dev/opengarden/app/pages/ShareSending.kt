@@ -162,9 +162,12 @@ internal class ShareNotices(private val context: Context, private val transfers:
         @Volatile var ready: Boolean = false,
         /** What its notification last said, so it is posted again only when that changes (and one swiped away stays away). */
         @Volatile var shown: String? = null,
+        /** Since when everything of it still to send has been paused (0: it isn't). */
+        @Volatile var pausedSince: Long = 0L,
     )
 
     private val batches = ConcurrentHashMap<Int, Batch>()
+    private val later = android.os.Handler(android.os.Looper.getMainLooper())
     private val next = AtomicInteger(0)
     private val manager get() = context.getSystemService(NotificationManager::class.java)
 
@@ -194,10 +197,16 @@ internal class ShareNotices(private val context: Context, private val transfers:
         batch.ready = true
     }
 
-    /** The batch still sending, if any: the one the service stays in the foreground for. */
+    /**
+     * The batch still sending, if any: the one the service stays in the foreground for. One paused
+     * for [PAUSED_HOLD] no longer counts: the phone doesn't stay in the foreground for a transfer
+     * nobody resumes. Its notification stays, and resuming carries on as the app can.
+     */
     fun active(): Int? {
         val all = transfers()
+        val now = System.currentTimeMillis()
         return batches.values.filter { batch -> !batch.ready || ShareTargets.settled(all.filter { it.id in batch.ids }) == null && batch.problem == null }
+            .filter { batch -> batch.pausedSince == 0L || now - batch.pausedSince < PAUSED_HOLD }
             .maxByOrNull { it.id }?.id
     }
 
@@ -207,6 +216,15 @@ internal class ShareNotices(private val context: Context, private val transfers:
         for (batch in batches.values) {
             if (!batch.ready) continue
             val mine = all.filter { it.id in batch.ids }
+            val paused = mine.any { it.state == Transfer.State.PAUSED } &&
+                mine.none { it.state == Transfer.State.QUEUED || it.state == Transfer.State.RUNNING }
+            if (!paused) {
+                batch.pausedSince = 0L
+            } else if (batch.pausedSince == 0L) {
+                batch.pausedSince = System.currentTimeMillis()
+                // Nothing else changes while it stays paused: look again once the hold is over.
+                later.postDelayed({ changed() }, PAUSED_HOLD + 1_000)
+            }
             val settled = if (batch.problem != null) Transfer.State.FAILED else ShareTargets.settled(mine)
             if (settled == Transfer.State.CANCELLED) {
                 manager.cancel(batch.id)
@@ -324,6 +342,8 @@ internal class ShareNotices(private val context: Context, private val transfers:
         const val RETRY = "dev.opengarden.share.RETRY"
         private const val BASE = 0x6f67_0400
         const val NOTHING = BASE + 999
+        /** How long the phone stays in the foreground for a transfer left paused. */
+        const val PAUSED_HOLD = 10 * 60_000L
     }
 }
 

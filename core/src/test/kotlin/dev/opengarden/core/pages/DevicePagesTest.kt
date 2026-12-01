@@ -24,6 +24,8 @@ class DevicePagesTest {
     private val devices = ArrayList<TestDevice>()
     private val proxies = ArrayList<Proxy>()
     private val asked = CopyOnWriteArrayList<Category>()
+    /** Each ask with who pressed it, and whether the category was still waiting. */
+    private val askedBy = CopyOnWriteArrayList<Triple<Category, String, Boolean>>()
 
     @AfterTest
     fun stop() {
@@ -39,8 +41,24 @@ class DevicePagesTest {
         contacts = FakeContacts(450),
         notifications = FakeNotifications(),
         messages = FakeMessages(),
-        asker = PermissionAsker { asked += it },
+        asker = object : PermissionAsker {
+            override fun ask(category: Category) { asked += category }
+            override fun ask(category: Category, name: String, waiting: Boolean) {
+                askedBy += Triple(category, name, waiting)
+                ask(category)
+            }
+        },
     )
+
+    /** The private categories a new phone keeps waiting until the person chooses. */
+    private val personal = setOf(Category.FILES, Category.PHOTOS, Category.CONTACTS, Category.NOTIFICATIONS, Category.MESSAGES)
+
+    /** A phone installed afresh: its private categories wait. */
+    private fun newPhone(): TestDevice {
+        val phone = TestDevice("Pixel 10 Pro", DeviceKind.PHONE, makeSources = ::phoneSources).also { devices += it }
+        DeviceServices.startOff(File(phone.home, "pages"), personal)
+        return phone.open()
+    }
 
     private fun computerSources(home: File) = Sources(overview = FakeOverview(Overview(system = "macOS 27")), files = FakeFiles(File(home, "home")))
 
@@ -118,6 +136,109 @@ class DevicePagesTest {
         assertFalse(phone.services.sharing.shared(Category.PHOTOS))
         assertTrue(phone.services.sharing.shared(Category.FILES))
         assertEquals(Category.entries.toSet(), phone.services.sharing.offerable)
+    }
+
+    @Test
+    fun `a new phone's private categories wait to be asked for, and still take what is sent`() {
+        val mac = mac()
+        val phone = newPhone()
+        join(phone, mac)
+        val sharing = phone.services.sharing
+        for (category in personal) {
+            assertTrue(sharing.waiting(category), "$category waits")
+            assertFalse(sharing.shared(category), "$category isn't shared")
+        }
+        assertTrue(sharing.shared(Category.OVERVIEW))
+        val catalogue = mac.pages.catalogue(phone.id)!!
+        assertEquals(Category.entries.toSet(), catalogue.offers.map { it.category }.toSet())
+        assertEquals(Readiness.READY, catalogue.offer(Category.OVERVIEW)!!.readiness)
+        val photos = catalogue.offer(Category.PHOTOS)!!
+        assertEquals(Readiness.NEEDS_PERMISSION, photos.readiness)
+        assertEquals("Photos aren't shared from Pixel 10 Pro yet", photos.needs)
+        // What it takes from the others it says it takes; what it shows waits.
+        assertEquals(setOf(Abilities.WRITE), photos.abilities)
+        assertEquals(setOf(Abilities.WRITE), catalogue.offer(Category.FILES)!!.abilities)
+        assertEquals(emptySet(), catalogue.offer(Category.CONTACTS)!!.abilities)
+        val error = mac.pages.photos(phone.id).failure()
+        assertEquals(ServiceError.Code.NEEDS_PERMISSION, error.code)
+        assertEquals("Photos aren't shared from Pixel 10 Pro yet", error.words)
+
+        // Asked for from the Mac: the phone hears who asked, and that it waits.
+        mac.pages.askPermission(phone.id, Category.PHOTOS).await()
+        assertEquals(listOf(Triple(Category.PHOTOS, "Jeff's MacBook Pro", true)), askedBy.toList())
+
+        // A file sent to it still arrives, in Download.
+        val file = File(mac.home, "notes.txt").apply { writeText("for the phone") }
+        mac.pages.transfers.send(phone.id, listOf(file))
+        eventually("it arrives", seconds = 20) { mac.pages.transfers.all.all { it.state == Transfer.State.DONE } }
+        assertEquals("for the phone", File(files(phone).download, "notes.txt").readText())
+
+        // The person shares Photos and switches Contacts off: each is a choice, and no longer waits.
+        sharing.setShared(Category.PHOTOS, true)
+        sharing.setShared(Category.CONTACTS, false)
+        eventually("the Mac sees Photos ready") { mac.pages.catalogue(phone.id)!!.offer(Category.PHOTOS)?.readiness == Readiness.READY }
+        eventually("and Contacts gone") { mac.pages.catalogue(phone.id)!!.offer(Category.CONTACTS) == null }
+        assertFalse(sharing.waiting(Category.PHOTOS))
+        assertFalse(sharing.waiting(Category.CONTACTS))
+        assertEquals(ServiceError.Code.SWITCHED_OFF, mac.pages.askPermission(phone.id, Category.CONTACTS).failure().code)
+        assertEquals(1, askedBy.size)
+
+        // Kept between runs, and a startOff on an install that has switches changes nothing.
+        phone.close()
+        DeviceServices.startOff(File(phone.home, "pages"), personal)
+        phone.open()
+        assertTrue(phone.services.sharing.shared(Category.PHOTOS))
+        assertFalse(phone.services.sharing.shared(Category.CONTACTS))
+        assertFalse(phone.services.sharing.waiting(Category.CONTACTS))
+        assertTrue(phone.services.sharing.waiting(Category.MESSAGES))
+    }
+
+    @Test
+    fun `an install from before keeps what it shares, and switches written by it still read`() {
+        // Its switches as an older version wrote them: Photos switched off, the rest shared.
+        val phone = TestDevice("Pixel 10 Pro", DeviceKind.PHONE, makeSources = ::phoneSources).also { devices += it }
+        File(phone.home, "pages").mkdirs()
+        File(phone.home, "pages/sharing.json").writeText("""{"off":["photos"]}""")
+        DeviceServices.startOff(File(phone.home, "pages"), personal)
+        phone.open()
+        val sharing = phone.services.sharing
+        assertFalse(sharing.shared(Category.PHOTOS))
+        assertFalse(sharing.waiting(Category.PHOTOS))
+        for (category in personal - Category.PHOTOS) assertTrue(sharing.shared(category), "$category stays shared")
+        assertTrue(Category.entries.none(sharing::waiting))
+    }
+
+    @Test
+    fun `a text is sent for the device that asked, and the text store is watched only while a page is open`() {
+        val mac = mac()
+        val phone = phone()
+        join(phone, mac)
+        val messages = phone.sources.messages as FakeMessages
+        mac.pages.send(phone.id, "t1", text = "On my way").await()
+        assertEquals(listOf(mac.id to "Jeff's MacBook Pro"), messages.senders.toList())
+
+        assertEquals(emptyList(), messages.watched.toList())
+        val watching = mac.pages.watch(phone.id, Category.MESSAGES)
+        eventually("the source hears it is watched") { messages.watched.toList() == listOf(true) }
+        watching.close()
+        eventually("and that it isn't") { messages.watched.toList() == listOf(true, false) }
+        // Watched again, then switched off on the phone: the watching ends there and then.
+        val again = mac.pages.watch(phone.id, Category.MESSAGES)
+        eventually("watched again") { messages.watched.toList() == listOf(true, false, true) }
+        phone.services.sharing.setShared(Category.MESSAGES, false)
+        eventually("switched off, not watched") { messages.watched.toList() == listOf(true, false, true, false) }
+        again.close()
+        // A page that opens while it is off isn't a watcher.
+        val off = mac.pages.watch(phone.id, Category.MESSAGES)
+        Thread.sleep(300)
+        assertEquals(4, messages.watched.size)
+        off.close()
+        // Shared again and watched; then the Mac goes: not watched.
+        phone.services.sharing.setShared(Category.MESSAGES, true)
+        mac.pages.watch(phone.id, Category.MESSAGES)
+        eventually("watched once more") { messages.watched.lastOrNull() == true }
+        mac.close()
+        eventually("the Mac gone, not watched") { messages.watched.lastOrNull() == false }
     }
 
     @Test

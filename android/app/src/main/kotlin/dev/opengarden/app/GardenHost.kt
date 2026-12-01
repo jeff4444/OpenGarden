@@ -19,10 +19,14 @@
 package dev.opengarden.app
 
 import android.Manifest
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.media.MediaScannerConnection
 import android.os.Build
+import android.os.PowerManager
 import dev.opengarden.core.Clipboard
 import dev.opengarden.core.ClipboardSync
 import dev.opengarden.core.DeviceKind
@@ -97,12 +101,22 @@ class GardenHost(private val context: Context) {
      */
     val helper = HelperLink(context)
 
-    /** The shared clipboard. The core decides everything; the helper is its hands on this phone. */
+    /**
+     * This phone's clipboard as the app reaches it, without the helper: it writes what arrives,
+     * and reads what the person sends with Send clipboard ([SendClipboard]).
+     */
+    internal val phoneClipboard = PhoneClipboard(context)
+
+    /**
+     * The shared clipboard. The core decides everything; the helper is its hands on this phone
+     * where it runs. Without it, what arrives is still put on the clipboard, by the app.
+     */
     val clipboard = ClipboardSync(
         member,
         object : ClipboardSync.Local {
             override val clips: File get() = helper.clips
-            override fun write(clip: Clipboard.Clip, files: List<File>): Boolean = helper.write(clip, files)
+            override fun write(clip: Clipboard.Clip, files: List<File>): Boolean =
+                (helper.running && helper.write(clip, files)) || phoneClipboard.write(clip, files)
         },
     )
 
@@ -116,8 +130,8 @@ class GardenHost(private val context: Context) {
 
     /**
      * Whether the person wants this phone's clipboard shared with the garden. On unless they turn
-     * it off; it only takes effect while the helper is running, since without it the phone can
-     * neither see what is copied nor put anything on its clipboard.
+     * it off. Copies from the other devices arrive either way; what is copied here goes by itself
+     * only while the helper runs, and otherwise when the person sends it (Send clipboard).
      */
     val shareClipboard: StateFlow<Boolean> = _shareClipboard.asStateFlow()
 
@@ -130,19 +144,41 @@ class GardenHost(private val context: Context) {
 
     @Volatile private var helperRunning = false
 
+    /** Whether the screen is on: what the phone tells the garden while the helper, which says it otherwise, isn't running. */
+    @Volatile private var screenOn = context.getSystemService(PowerManager::class.java).isInteractive
+
     init {
-        // Off until the helper answers: nothing is asked for that couldn't be put on the clipboard.
-        // Turning it on again tells the other devices what this phone holds, and they send what is
-        // newer, so a copy made while the helper was away still arrives.
-        clipboard.enabled = false
+        // Shared as the person chose, helper or not: a copy from another device can always be put
+        // on the clipboard, by the helper or by the app. Turning it on again tells the other
+        // devices what this phone holds, and they send what is newer.
+        clipboard.enabled = _shareClipboard.value
+        clipboard.awake = screenOn
         helper.setSharing(_shareClipboard.value)
         member.add(clipboard)
         clipboard.onSharingWith = { _sharingWith.value = clipboard.sharingWith() }
         helper.onCopied = { items, files, sensitive -> clipboard.copied(items, files, sensitive) }
-        helper.onAwake = { clipboard.awake = it }
+        helper.onAwake = { if (helperRunning) clipboard.awake = it }
         helper.onRunning = {
             helperRunning = it
+            // Without the helper, the screen says whether this phone is in use, as the helper would.
+            if (!it) clipboard.awake = screenOn
             applySharing()
+        }
+        // A copy made on a Mac mustn't wake a phone whose screen is off: it catches up when it wakes.
+        context.registerReceiver(object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                screenOn = intent.action == Intent.ACTION_SCREEN_ON
+                if (!helperRunning) clipboard.awake = screenOn
+            }
+        }, IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_ON)
+            addAction(Intent.ACTION_SCREEN_OFF)
+        }, Context.RECEIVER_NOT_EXPORTED)
+        // A copy that arrived and that Android wouldn't let the app put on the clipboard from the
+        // background: a notification says so, and its tap puts it there.
+        clipboard.onShared = { shared ->
+            val from = shared.from
+            if (from != null && phoneClipboard.waiting != null) ClipboardNotice.waiting(context, state.value.devices.firstOrNull { it.id == from }?.name ?: "another device")
         }
     }
 
@@ -239,7 +275,7 @@ class GardenHost(private val context: Context) {
 
     @Synchronized
     private fun applySharing() {
-        val on = _shareClipboard.value && helperRunning
+        val on = _shareClipboard.value
         if (clipboard.enabled != on) clipboard.enabled = on
     }
 

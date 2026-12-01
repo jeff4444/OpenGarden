@@ -35,6 +35,7 @@ import me.kavishdevar.librepods.data.app.NightTheme
 import me.kavishdevar.librepods.data.app.ProximityCardSettings
 import me.kavishdevar.librepods.database.app.AppSettingsEntity
 import me.kavishdevar.librepods.presentation.design.LibrePodsTheme
+import me.kavishdevar.librepods.BuildConfig
 import me.kavishdevar.librepods.services.LibrePodsAccessibilityService
 import kotlin.math.roundToInt
 
@@ -89,11 +90,14 @@ class ProximityCardWindow(
     val isVisible: Boolean
         get() = composeView?.parent != null && composeView?.visibility == View.VISIBLE
 
-    fun updateContext(context: Context) {
+    fun updateContext(given: Context) {
         if (Looper.myLooper() != Looper.getMainLooper()) {
-            Handler(Looper.getMainLooper()).post { updateContext(context) }
+            Handler(Looper.getMainLooper()).post { updateContext(given) }
             return
         }
+        // The Play build draws the card as an ordinary overlay, never through the accessibility
+        // service, whose window it couldn't add one of those to.
+        val context = if (BuildConfig.PLAY) given.applicationContext else given
 
         this.context = context
         this.usingAccessibilityService = context is LibrePodsAccessibilityService
@@ -207,11 +211,15 @@ class ProximityCardWindow(
     }
 
     private fun createLayoutParams(): WindowManager.LayoutParams {
-        val windowType = if (context is android.accessibilityservice.AccessibilityService) {
+        // Over the system bars through the accessibility service in the full build; in the Play
+        // build an ordinary overlay, which Android keeps under them, so it stands just above the
+        // navigation bar.
+        val windowType = if (!BuildConfig.PLAY && context is android.accessibilityservice.AccessibilityService) {
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY
         } else {
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
         }
+        val aboveNavigationBar = if (BuildConfig.PLAY) windowManager.currentWindowMetrics.windowInsets.getInsets(android.view.WindowInsets.Type.navigationBars()).bottom else 0
 
         val cardSettings = appSettings.proximityCardSettings
 
@@ -234,7 +242,7 @@ class ProximityCardWindow(
             }
 
             x = 0
-            y = if (isTabletDevice) 0 else cardSettings.offsetY.roundToInt()
+            y = if (isTabletDevice) 0 else cardSettings.offsetY.roundToInt().coerceAtLeast(aboveNavigationBar)
 
             layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
         }

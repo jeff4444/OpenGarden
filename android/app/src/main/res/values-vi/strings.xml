@@ -1,5 +1,4 @@
 <resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
-    <string name="app_description">Sử dụng AirPods của bạn mà không cần hệ sinh thái của Apple.</string>
     <string name="app_widget_description">Xem trạng thái pin AirPods trên màn hình chính!</string>
     <string name="accessibility">Trợ năng</string>
     <string name="tone_volume">Âm lượng âm báo</string>
@@ -130,7 +129,6 @@
     <string name="ambient_noise_reduction">Giảm tiếng ồn xung quanh</string>
     <string name="conversation_boost">Tăng cường hội thoại</string>
     <string name="conversation_boost_description">Chế độ Tăng cường hội thoại giúp AirPods tập trung vào người đang nói trước mặt bạn, giúp dễ nghe hơn trong cuộc trò chuyện trực tiếp.</string>
-    <string name="hearing_aid_description">AirPods có thể sử dụng kết quả của bài kiểm tra thính lực để thực hiện điều chỉnh cải thiện độ rõ của giọng nói và âm thanh xung quanh.\n\nTrợ thính chỉ dành cho người bị giảm thính lực nhẹ đến trung bình.</string>
     <string name="media_assist">Hỗ trợ Media</string>
     <string name="media_assist_description">AirPods có thể sử dụng kết quả của bài kiểm tra thính lực để thực hiện điều chỉnh cải thiện độ rõ của âm nhạc, video và cuộc gọi.</string>
     <string name="adjust_media">Điều chỉnh Media</string>
@@ -181,8 +179,6 @@
     <string name="app_listener_service_label">Trình lắng nghe máy ảnh</string>
     <string name="app_listener_service_description">Dịch vụ lắng nghe để OpenGarden phát hiện khi máy ảnh đang hoạt động để kích hoạt điều khiển máy ảnh trên AirPods.</string>
     <string name="open_source_licenses">Giấy phép mã nguồn mở</string>
-    <string name="hearing_test">Cập nhật bài kiểm tra thính lực</string>
-    <string name="update_hearing_test">Cập nhật kết quả kiểm tra thính lực</string>
     <string name="att_manager_is_null_try_reconnecting">Trình quản lý ATT là null, thử kết nối lại.</string>
     <string name="permissions_required">Các quyền sau là cần thiết để sử dụng ứng dụng. Vui lòng cấp chúng để tiếp tục.</string>
     <string name="shake_your_head_or_nod">Lắc đầu hoặc gật đầu!</string>
@@ -190,7 +186,6 @@
     <string name="this_app_needs_root_access_to_hook_onto_the_bluetooth_library">Ứng dụng này cần quyền truy cập root để hook vào thư viện Bluetooth</string>
     <string name="root_access_denied">Quyền truy cập root đã bị từ chối. Vui lòng cấp quyền root.</string>
     <string name="troubleshooting_steps">Các bước khắc phục sự cố</string>
-    <string name="hearing_test_value_instruction">Vui lòng nhập giá trị mất thính lực tính bằng dbHL</string>
     <string name="about">Giới thiệu</string>
     <string name="model_name">Tên sản phẩm</string>
     <string name="model_number">Số kiểu</string>
@@ -198,9 +193,6 @@
     <string name="version">Phiên bản</string>
     <string name="hearing_health">Sức khỏe thính giác</string>
     <string name="hearing_protection">Bảo vệ thính giác</string>
-    <string name="workspace_use">Sử dụng nơi làm việc</string>
-    <string name="ppe">Bảo vệ EN 352</string>
-    <string name="workspace_use_description">Bảo vệ EN 352 giới hạn mức tối đa của Media ở 82 dBA và đáp ứng các yêu cầu Tiêu chuẩn EN 352 hiện hành về bảo vệ thính giác cá nhân.</string>
     <string name="environmental_noise">Tiếng ồn môi trường</string>
     <string name="reconnect_to_last_device">Kết nối lại với thiết bị được kết nối lần cuối</string>
     <string name="disconnect">Ngắt kết nối</string>

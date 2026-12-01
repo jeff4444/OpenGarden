@@ -17,7 +17,6 @@ data class AppUiState(
 
     val accessibilityServiceAvailable: Boolean = false,
     val vendorIdHook: Boolean = false,
-    val isPremium: Boolean = false,
 
     val showResetDialog: Boolean = false,
 )
@@ -28,7 +27,6 @@ class AppSettingsViewModel(
 
     // Everything is unlocked in OpenGarden, and nothing pretends to be an Apple device.
     // Both stay as fields until the screens that read them are redrawn.
-    private val everythingUnlocked = MutableStateFlow(true)
     private val vendorIdHook = MutableStateFlow(false)
 
     private var _showResetDialog = MutableStateFlow(false)
@@ -49,14 +47,12 @@ class AppSettingsViewModel(
 
     val uiState = combine(
         appData,
-        everythingUnlocked,
         extras,
         _showResetDialog
-    ) { (state, settings), isPremium, (vendorIdHook, accessibilityService), _showResetDialog ->
+    ) { (state, settings), (vendorIdHook, accessibilityService), _showResetDialog ->
         AppUiState(
             state = state,
             settings = settings,
-            isPremium = isPremium,
             vendorIdHook = vendorIdHook.value,
             accessibilityServiceAvailable = accessibilityService.value != null,
             showResetDialog = _showResetDialog
@@ -67,7 +63,6 @@ class AppSettingsViewModel(
         AppUiState(
             state = appDataRepository.state.value,
             settings = appDataRepository.settings.value,
-            isPremium = true,
             vendorIdHook = vendorIdHook.value,
             accessibilityServiceAvailable = LibrePodsAccessibilityService.instance.value != null,
             showResetDialog = _showResetDialog.value

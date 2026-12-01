@@ -40,45 +40,6 @@ import java.util.Date;
 import java.util.Locale;
 import java.util.concurrent.TimeUnit;
 
-/** Log file + logcat. Clipboard contents, file names and the token are never logged: sizes and types only. */
-final class Log {
-    private static final String TAG = "OpenGarden";
-    private static final long MAX_BYTES = 512 * 1024;
-    private static File file;
-    private static final SimpleDateFormat FMT = new SimpleDateFormat("MM-dd HH:mm:ss.SSS", Locale.US);
-
-    static void init(File dir) {
-        file = new File(dir, "daemon.log");
-    }
-
-    static void i(String msg) {
-        android.util.Log.i(TAG, msg);
-        write(msg);
-    }
-
-    static void e(String msg, Throwable t) {
-        android.util.Log.e(TAG, msg, t);
-        StringWriter sw = new StringWriter();
-        if (t != null) t.printStackTrace(new PrintWriter(sw));
-        write("ERROR " + msg + (t != null ? ": " + sw : ""));
-    }
-
-    private static synchronized void write(String msg) {
-        if (file == null) return;
-        try {
-            if (file.length() > MAX_BYTES) {
-                File old = new File(file.getPath() + ".1");
-                old.delete();
-                file.renameTo(old);
-            }
-            try (FileWriter w = new FileWriter(file, true)) {
-                w.write(FMT.format(new Date()) + " " + msg + "\n");
-            }
-        } catch (IOException ignored) {
-        }
-    }
-}
-
 /** What the app's launch script left in config.json: who the app is, and the secret both hold. */
 /** Who signed an installed app, as the package manager says. */
 final class Signers {

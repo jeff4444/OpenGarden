@@ -8,14 +8,27 @@ Studio's C++ tools.
 
 ```bash
 ./gradlew :core:test :ui:testDebugUnitTest          # the shared core and screens
-./gradlew :android:app:assembleDebug                # the phone app
-./gradlew :android:app:testDebugUnitTest            # the phone app's tests
+./gradlew :android:app:assembleFullDebug            # the phone app (the full build)
+./gradlew :android:app:assemblePlayDebug            # the phone app's Play build
+./gradlew :android:app:testFullDebugUnitTest        # the phone app's tests
 ./gradlew :mac:run                                  # the Mac app, from source
 ./gradlew :mac:test                                 # the Mac app's tests
 sh mac/bundle.sh install                            # OpenGarden.app, signed and bundled
 ./gradlew :mac:snapshots                            # every Mac screen drawn, light and dark
 ./release.sh                                        # the phone and Mac apps, into build/release/
 ```
+
+The phone app comes in two builds from the same source, with the same app ID, version and key:
+- **full** (`src/full`), published on GitHub: everything, with the helper, which runs as the shell
+  user once it is set up through the phone's own Wireless debugging.
+- **play** (`src/play`), for Google Play, which doesn't allow the helper. Each feature takes
+  Android's own way instead (screen sharing asked each time, control through the accessibility
+  service, the clipboard sent with a tap), and what only the helper can do is left out: the
+  camera window, and the AirPods as the phone's microphone and as Android's head tracker.
+  `BuildConfig.PLAY` says which build is running; `HelperLaunch.AVAILABLE` whether it can have
+  a helper.
+
+A phone can move between them without losing its garden: install one over the other.
 
 `./release.sh` needs the phone app's release key and a Developer ID for the Mac app, and stops
 without either: the debug build is debuggable and carries adb-only test screens, and an ad hoc
@@ -24,6 +37,9 @@ Mac build has no hardened runtime, so neither is ever published. The release key
 `RELEASE_KEY_PASSWORD`; never committed), or kept at `~/.opengarden/signing/release.jks` with its
 password in the Mac's Keychain as "OpenGarden release key". The release build is the app
 `dev.opengarden`; debug builds are `dev.opengarden.dev`, signed with the computer's own debug key.
+It also builds the Play build as an app bundle into `build/play/`, for uploading to Google Play by
+hand; `./release.sh sent-to-play` then notes the version in `docs/releases/play.txt`, and that
+version is never replaced (Play refuses a version code it has seen).
 
 On Windows:
 

@@ -24,8 +24,8 @@ to build each app, the test tools, and how the code is laid out. In short:
 
 ```bash
 ./gradlew :core:test :ui:testDebugUnitTest          # the shared core and screens: run these always
-./gradlew :android:app:assembleDebug                # the phone app
-./gradlew :android:app:testDebugUnitTest            # the phone app's tests
+./gradlew :android:app:assembleFullDebug            # the phone app (assemblePlayDebug: its Play build)
+./gradlew :android:app:testFullDebugUnitTest        # the phone app's tests
 ./gradlew :mac:run                                  # the Mac app, from source
 ./gradlew :mac:test                                 # the Mac app's tests
 ```

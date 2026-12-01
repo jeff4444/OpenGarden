@@ -10,27 +10,9 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"
         tools:ignore="ForegroundServicesPolicy" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
-    <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
-    <uses-permission
-        android:name="android.permission.BLUETOOTH_PRIVILEGED"
-        tools:ignore="ProtectedPermissions" />
-    <uses-permission
-        android:name="android.permission.MODIFY_PHONE_STATE"
-        tools:ignore="ProtectedPermissions" />
-    <uses-permission
-        android:name="android.permission.LOCAL_MAC_ADDRESS"
-        tools:ignore="ProtectedPermissions" />
-    <uses-permission
-        android:name="android.permission.INTERACT_ACROSS_USERS"
-        tools:ignore="ProtectedPermissions" />
-    <uses-permission
-        android:name="android.permission.MODIFY_AUDIO_ROUTING"
-        tools:ignore="ProtectedPermissions" />
-
-    <uses-permission android:name="android.permission.BLUETOOTH" />
 
     <uses-permission
         android:name="android.permission.BLUETOOTH_SCAN"
@@ -47,10 +29,8 @@
          the person is also asked (ACCESS_LOCAL_NETWORK, under "Nearby devices"). -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
-    <!-- The helper (the shared clipboard's hands, run as the shell user) is started through the
-         phone's own Wireless debugging: finding its pairing and connect services takes mDNS, and
-         the one-time pairing runs in a foreground service whose notification takes the code. -->
-    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
+    <!-- Sending what the share sheet handed over keeps going in the background (ShareService);
+         in the full build, the helper's one-time pairing does too (PairingService). -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <!-- The adb library's manifest names no target Android version, which makes the build add
          these two on its behalf. They mean nothing on the Androids OpenGarden runs on: take them out. -->
@@ -59,10 +39,9 @@
 
     <!-- Device pages (dev.opengarden.app.pages): what this phone shows your other devices. Each is
          asked for only when another device's page needs it, and each tab can be switched off. -->
-    <!-- Files: shared storage (Download, DCIM, Documents and the rest), under All files access. -->
-    <uses-permission
-        android:name="android.permission.MANAGE_EXTERNAL_STORAGE"
-        tools:ignore="ScopedStorage" />
+    <!-- Files: in the full build, shared storage under All files access (src/full); in the Play
+         build, only the folders the person picks, through Android's own folder picker, which
+         needs no permission. -->
     <!-- Photos: the photos and videos, with where they were taken kept in the originals. Declaring
          the "selected photos" one makes a partial choice say so, rather than pass for all. -->
     <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
@@ -157,13 +136,6 @@
         </activity>
 
         <activity
-            android:name=".presentation.activities.TestActivity"
-            android:exported="true"
-            android:theme="@style/Theme.LibrePods"
-            android:label="@string/test">
-        </activity>
-
-        <activity
             android:name=".presentation.activities.NoiseControlWidgetConfigurationActivity"
             android:exported="false" />
 
@@ -218,45 +190,10 @@
                 android:resource="@xml/file_paths" />
         </provider>
 
-        <!-- The helper: one-time setup through the phone's own Wireless debugging. The code is
-             typed into this service's notification (see PairingService). -->
-        <service
-            android:name="dev.opengarden.helper.PairingService"
-            android:exported="false"
-            android:foregroundServiceType="dataSync" />
-
-        <!-- Starts the helper again after a restart or an app update, and checks on it now and then. -->
-        <service
-            android:name="dev.opengarden.helper.WatchdogJob"
-            android:exported="false"
-            android:permission="android.permission.BIND_JOB_SERVICE" />
-
-        <receiver
-            android:name="dev.opengarden.helper.PairReplyReceiver"
-            android:exported="false" />
-
-        <receiver
-            android:name="dev.opengarden.helper.HelperBootReceiver"
-            android:exported="true">
-            <intent-filter>
-                <action android:name="android.intent.action.BOOT_COMPLETED" />
-                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
-            </intent-filter>
-        </receiver>
-
-        <!-- Serves images and files copied on another device to whichever app they are pasted
-             into. Exported because the clip is placed on the clipboard by the shell-user helper,
-             which cannot hand out per-app URI grants for this provider. URIs carry a random
-             64-bit id, and only the shell user may write. -->
-        <provider
-            android:name="dev.opengarden.helper.ClipProvider"
-            android:authorities="${applicationId}.clips"
-            android:exported="true"
-            android:grantUriPermissions="true" />
-
         <!-- Device pages: the notification listener (Notifications, and what is playing), the
-             ringing notification's Stop, whether a text sent from another device went, the
-             permission step a notification opens, and OpenGarden in the share sheet. -->
+             ringing notification's Stop, whether a text sent from another device went, what is
+             said before anything private is asked for (PermissionActivity: the disclosure, then
+             the permission step), and OpenGarden in the share sheet. -->
         <service
             android:name="dev.opengarden.app.pages.PagesListener"
             android:exported="true"
@@ -277,6 +214,12 @@
 
         <receiver
             android:name="dev.opengarden.app.pages.TextSentReceiver"
+            android:exported="false" />
+
+        <!-- Allow or Don't allow, the first time another device sends a text through this phone
+             (TextSenderQuestions). Only the app's own notifications reach it. -->
+        <receiver
+            android:name="dev.opengarden.app.pages.TextSenderAnswers"
             android:exported="false" />
 
         <activity
@@ -343,26 +286,6 @@
             android:windowSoftInputMode="adjustResize"
             android:theme="@style/Theme.OpenGarden.Viewer" />
 
-        <!-- The camera window: an app on this phone with another garden device's camera as its
-             front camera, opened inside OpenGarden's window (CameraWindow). Its own task, so
-             whatever the helper starts on the window's display never takes this screen along. -->
-        <activity
-            android:name="dev.opengarden.app.camera.CameraWindowActivity"
-            android:exported="false"
-            android:launchMode="singleTask"
-            android:taskAffinity="dev.opengarden.camerawindow"
-            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|density|uiMode"
-            android:resizeableActivity="true"
-            android:theme="@style/Theme.OpenGarden.Viewer" />
-
-        <!-- Where the helper hands over the camera window's Binder: the shell's uid and a one-time
-             nonce sent over the helper's own channel, or nothing. Exported because the helper is
-             the shell, which can't be granted the app's own permissions. -->
-        <provider
-            android:name="dev.opengarden.app.camera.CameraWindowProvider"
-            android:authorities="${applicationId}.camerawindow"
-            android:exported="true" />
-
         <service
             android:name="dev.opengarden.app.live.LiveNotice"
             android:exported="false"
@@ -418,6 +341,57 @@
                 <data android:mimeType="*/*" />
             </intent-filter>
         </activity>
+
+        <!-- What the accessibility service does, said before Android's settings (being used from
+             another device, the head mouse), and Send clipboard: the copy read in a moment's
+             window of its own, from the notification, the tile or the app. -->
+        <activity
+            android:name="dev.opengarden.app.live.ControlDisclosure"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:theme="@style/Theme.LibrePods" />
+
+        <activity
+            android:name="dev.opengarden.app.SendClipboard"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
+        <!-- "Copy to your devices", over selected text and in the share sheet (where the Share
+             button Android shows after a copy leads): the text is handed over, then asked about. -->
+        <activity
+            android:name="dev.opengarden.app.CopyToDevices"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:label="Copy to your devices"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            <intent-filter>
+                <action android:name="android.intent.action.PROCESS_TEXT" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+        </activity>
+
+        <service
+            android:name="dev.opengarden.app.SendClipboardTile"
+            android:exported="true"
+            android:icon="@drawable/ic_send_clipboard"
+            android:label="Send clipboard"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
 
         <activity
             android:name="dev.opengarden.app.live.ShowPhoneActivity"

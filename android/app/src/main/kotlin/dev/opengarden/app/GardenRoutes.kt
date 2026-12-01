@@ -29,6 +29,11 @@ import android.util.Log
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -36,12 +41,16 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontVariation
@@ -61,11 +70,16 @@ import dev.opengarden.ui.MergeScreen
 import dev.opengarden.ui.MergeWords
 import dev.opengarden.ui.Merging
 import dev.opengarden.ui.AddView
+import dev.opengarden.helper.HelperLaunch
 import dev.opengarden.helper.HelperLink
 import dev.opengarden.helper.HelperState
 import dev.opengarden.ui.ClipboardRows
 import dev.opengarden.ui.ClipboardSetupScreen
 import dev.opengarden.ui.ClipboardView
+import dev.opengarden.ui.Hairline
+import dev.opengarden.ui.LocalLook
+import dev.opengarden.ui.PillButton
+import dev.opengarden.ui.Say
 import dev.opengarden.ui.HelperStep
 import dev.opengarden.ui.AllowRows
 import dev.opengarden.ui.AllowScreen
@@ -78,10 +92,14 @@ import dev.opengarden.ui.GardenLook
 import dev.opengarden.ui.GardenScreen
 import dev.opengarden.ui.GardenView
 import dev.opengarden.ui.Lines
+import dev.opengarden.app.consent.Disclosures
+import dev.opengarden.app.pages.TextsFromHere
 import dev.opengarden.app.pages.rememberPhonePageHost
+import dev.opengarden.core.pages.Category
 import dev.opengarden.ui.LocalDevicePages
 import dev.opengarden.ui.LocalLive
 import dev.opengarden.ui.LocalPageHost
+import dev.opengarden.ui.LocalSharedFolders
 import dev.opengarden.ui.LocalSharing
 import dev.opengarden.ui.rememberPageNavigation
 import dev.opengarden.ui.PictureOf
@@ -140,6 +158,7 @@ fun GardenSurface(content: @Composable () -> Unit) {
     CompositionLocalProvider(
         LocalDevicePages provides app.garden.services.pages,
         LocalSharing provides app.garden.services.sharing,
+        LocalSharedFolders provides app.garden.pages.files.folders,
         LocalLive provides app.garden.live,
         LocalPageHost provides rememberPhonePageHost(),
     ) {
@@ -343,13 +362,15 @@ private fun Forgetting(scanning: Scanning, clear: () -> Unit) {
 
 /**
  * "Allow what it needs", after starting or joining a garden. [joined] says which, for the news at
- * the top.
+ * the top. Under it, what the phone could share with the garden, each shared only if the person
+ * chooses, after being told what it reads.
  */
 @Composable
 fun AllowRoute(joined: Boolean, onDone: () -> Unit) {
     val host = LocalContext.current.app.garden
     val state by host.state.collectAsState()
     val (allowances, nearby) = rememberAllowances()
+    val shares = rememberShares()
     LaunchedEffect(nearby) { if (nearby) host.allowed() }
 
     val others = state.devices.filter { it.id != state.selfId }
@@ -371,6 +392,7 @@ fun AllowRoute(joined: Boolean, onDone: () -> Unit) {
             hint = if (nearby) "You can change any of these later on this phone’s page." else "Nearby devices is needed to go on.",
             onContinue = onDone,
             onBack = null,
+            shared = shares,
         )
     }
 }
@@ -461,14 +483,23 @@ fun ClipboardSetupRoute(inSetup: Boolean, joined: Boolean, onDone: () -> Unit, o
     }
 }
 
-/** What this phone's page says about its shared clipboard, from where the background step has got to. */
+/**
+ * What this phone's page says about its shared clipboard, from where the background step has got
+ * to. Copies from the other devices arrive whether or not the helper runs; without it, what is
+ * copied here goes when the person sends it (Send clipboard, below the row).
+ */
 @Composable
 private fun rememberClipboardView(state: Member.State): ClipboardView {
     val host = LocalContext.current.app.garden
     val helper by host.helper.state.collectAsState()
     val share by host.shareClipboard.collectAsState()
+    // No helper in this build: nothing to set up, only the switch.
+    if (!HelperLaunch.AVAILABLE) {
+        return if (share) ClipboardView(on = true, line = "Copies from your other devices arrive here. Send clipboard sends this phone’s.")
+        else ClipboardView(on = false, line = "Off. Nothing is shared either way.")
+    }
     return when (val now = helper) {
-        HelperState.NotSetUp -> ClipboardView(on = null, line = "Needs a one-time step", action = "Set up")
+        HelperState.NotSetUp -> ClipboardView(on = null, line = "Copies from your other devices arrive here. Set up once to share yours as you copy.", action = "Set up")
         HelperState.WaitingForCode, HelperState.Pairing, HelperState.Starting -> ClipboardView(on = null, line = "Setting up…")
         is HelperState.Running -> {
             val sharing by host.sharingWith.collectAsState()
@@ -478,13 +509,46 @@ private fun rememberClipboardView(state: Member.State): ClipboardView {
             if (share) ClipboardView(on = true, line = if (with.isEmpty() && waiting != null) waiting else Wording.sharedWith(with), live = with.isNotEmpty())
             else ClipboardView(on = false, line = "Off. What you copy stays on this phone.")
         }
-        is HelperState.Failed -> ClipboardView(on = null, line = "Not set up", problem = now.message, action = "Set up again")
+        is HelperState.Failed -> ClipboardView(on = null, line = "Not set up. Copies from your other devices still arrive.", problem = now.message, action = "Set up again")
         is HelperState.Stopped -> ClipboardView(
             on = null,
-            line = "Not running",
+            line = "Not running. Copies from your other devices still arrive.",
             problem = now.reason ?: "It stopped. It starts again by itself when it can; Reconnect tries now.",
             action = "Reconnect",
         )
+    }
+}
+
+/**
+ * Without the helper, what is copied on this phone goes when the person sends it: Android lets an
+ * app read the clipboard only while it is in front. Also in the notification and Quick Settings.
+ */
+@Composable
+private fun SendClipboardRow() {
+    val context = LocalContext.current
+    val host = context.app.garden
+    val helper by host.helper.state.collectAsState()
+    val share by host.shareClipboard.collectAsState()
+    if (!share || helper is HelperState.Running) return
+    val look = LocalLook.current
+    var tile by remember { mutableStateOf(SendClipboardTile.isAdded(context)) }
+    Hairline(inset = 16.dp)
+    Row(
+        Modifier.fillMaxWidth().padding(start = 16.dp, end = 14.dp, top = 12.dp, bottom = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Say("Send what you copied", look.type.bodyStrong)
+            Say("Android lets an app read what you copy only when you ask. Or select text and choose Copy to your devices.", look.type.small, color = look.colors.quiet)
+        }
+        PillButton("Send clipboard", { context.startActivity(SendClipboard.intent(context)) }, strong = true)
+    }
+    if (!tile) {
+        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 14.dp, bottom = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Say("Keep Send clipboard a swipe away, in Quick Settings.", look.type.small, color = look.colors.quiet, modifier = Modifier.weight(1f))
+            PillButton("Add to Quick Settings", { SendClipboardTile.ask(context) { tile = it } }, strong = false)
+        }
     }
 }
 
@@ -542,6 +606,39 @@ private fun rememberAllowances(): Pair<List<Allowance>, Boolean> {
         },
     )
     return list to nearby.granted
+}
+
+/** What setup offers to share, in the order the phone's page lists them, with what each lets the others do. */
+private val SHARES = listOf(
+    Category.FILES to ("Files" to "Browse and copy this phone’s files from your other devices"),
+    Category.PHOTOS to ("Photos" to "See and save your photos from your other devices"),
+    Category.CONTACTS to ("Contacts" to "Look people up from your other devices"),
+    Category.NOTIFICATIONS to ("Notifications" to "See and answer this phone’s notifications elsewhere"),
+    Category.MESSAGES to ("Messages" to "Read and send your texts from your other devices"),
+)
+
+/**
+ * What this phone could share with the garden, as setup lists it: each one's Share shows what it
+ * reads and where it goes, then Android's question. Done once it is shared and allowed.
+ */
+@Composable
+private fun rememberShares(): List<Allowance> {
+    val context = LocalContext.current
+    val garden = context.app.garden
+    // Shared and allowed on screens of their own: looked at again on the way back.
+    var looked by remember { mutableIntStateOf(0) }
+    LifecycleResumeEffect(Unit) {
+        looked++
+        onPauseOrDispose {}
+    }
+    @Suppress("UNUSED_EXPRESSION") looked
+    val sharing = garden.services.sharing
+    return SHARES.filter { (category, _) -> category in sharing.offerable }.map { (category, words) ->
+        val shared = sharing.shared(category)
+        Allowance(words.first, words.second, shared && garden.pages.asker.ready(category), if (shared) "Allow" else "Share") {
+            Disclosures.share(context, category) { looked++ }
+        }
+    }
 }
 
 /** Earbuds paired with this phone, as the garden screen needs them: what they are and what they're doing. */
@@ -615,7 +712,7 @@ fun GardenRoute(
     // The one-time clipboard step is optional and easy to miss (a phone updated from an earlier
     // build was never shown it): until it is done, this phone's own row says so.
     val helper by host.helper.state.collectAsState()
-    val toDo = when (helper) {
+    val toDo = if (!HelperLaunch.AVAILABLE) null else when (helper) {
         is HelperState.Running, HelperState.Starting -> null
         HelperState.NotSetUp, HelperState.WaitingForCode, HelperState.Pairing, is HelperState.Failed -> "Clipboard not set up"
         is HelperState.Stopped -> "Clipboard not running"
@@ -709,10 +806,13 @@ fun DevicePageRoute(
                         // "Reconnect" tries with the pairing this phone already has; anything else is the setup step.
                         onAction = { if (clipboard.action == "Reconnect") host.helper.reconnect() else onClipboardSetup() },
                     )
+                    SendClipboardRow()
                 }
                 val (allowances, nearby) = rememberAllowances()
                 LaunchedEffect(nearby) { if (nearby) host.allowed() }
                 Section("What this phone allows") { AllowRows(allowances) }
+            } else if (!isEarbuds && record != null) {
+                TextsFromHere(id, record.name)
             }
         }
         if (confirming && record != null) {

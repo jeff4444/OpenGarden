@@ -1,5 +1,4 @@
 <resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
-    <string name="app_description">Befreie deine AirPods aus Apples Ökosystem.</string>
     <string name="app_widget_description">Sieh den Akkustand deiner AirPods direkt vom Homescreen!</string>
     <string name="accessibility">Bedienungshilfen</string>
     <string name="tone_volume">Tonlautstärke</string>
@@ -130,7 +129,6 @@
     <string name="ambient_noise_reduction">Umgebungsgeräusch-Reduzierung</string>
     <string name="conversation_boost">Gesprächsverstärker</string>
     <string name="conversation_boost_description">Gesprächsverstärker fokussiert deine AirPods Pro auf die Person, die direkt vor dir spricht, und macht es einfacher, sie in einer persönlichen Unterhaltung zu hören.</string>
-    <string name="hearing_aid_description">AirPods können die Ergebnisse eines Hörtests nutzen, um Stimmen und Geräusche um dich herum klarer wiederzugeben.\n\nDie Hörhilfe ist nur für Personen mit leichtem bis mittelgradigem Hörverlust gedacht.</string>
     <string name="media_assist">Medienunterstützung</string>
     <string name="media_assist_description">AirPods Pro können die Ergebnisse eines Hörtests nutzen, um Musik, Videos und Anrufe klarer wiederzugeben.</string>
     <string name="adjust_media">Musik und Video anpassen</string>
@@ -181,8 +179,6 @@
     <string name="app_listener_service_label">Kamera-Listener</string>
     <string name="app_listener_service_description">Listener-Dienst für OpenGarden, um zu erkennen, wann die Kamera aktiv ist und damit die Kamerasteuerung über die AirPods zu aktivieren.</string>
     <string name="open_source_licenses">Open-Source-Lizenzen</string>
-    <string name="hearing_test">Hörtest aktualisieren</string>
-    <string name="update_hearing_test">Ergebnis des Hörtests aktualisieren</string>
     <string name="att_manager_is_null_try_reconnecting">ATT-Manager ist null. Bitte erneut verbinden.</string>
     <string name="permissions_required">Die folgenden Berechtigungen werden für die App benötigt. Bitte erteile sie, um fortzufahren.</string>
     <string name="shake_your_head_or_nod">Schüttle den Kopf oder nicke!</string>
@@ -190,7 +186,6 @@
     <string name="this_app_needs_root_access_to_hook_onto_the_bluetooth_library">Diese App benötigt Root-Zugriff, um sich in die Bluetooth-Bibliothek einzuhängen</string>
     <string name="root_access_denied">Root-Zugriff wurde verweigert. Bitte erteile Root-Berechtigungen.</string>
     <string name="troubleshooting_steps">Schritte zur Fehlerbehebung</string>
-    <string name="hearing_test_value_instruction">Bitte gib die Hörverlust-Werte in dB HL ein</string>
     <string name="about">Info</string>
     <string name="model_name">Modellname</string>
     <string name="model_number">Modellnummer</string>
@@ -198,9 +193,6 @@
     <string name="version">Version</string>
     <string name="hearing_health">Hörgesundheit</string>
     <string name="hearing_protection">Gehörschutz</string>
-    <string name="workspace_use">Verwendung am Arbeitsplatz</string>
-    <string name="ppe">EN 352 Schutz</string>
-    <string name="workspace_use_description">EN 352 Schutz begrenzt die maximale Medienlautstärke auf 82 dB(A) und erfüllt die geltenden Anforderungen der Norm EN 352 für persönlichen Gehörschutz.</string>
     <string name="environmental_noise">Umgebungsgeräusche</string>
     <string name="reconnect_to_last_device">Mit zuletzt verbundenem Gerät neu verbinden</string>
     <string name="disconnect">Trennen</string>
@@ -208,7 +200,6 @@
     <string name="listening_mode_transparency_description">Lässt externe Geräusche durch</string>
     <string name="listening_mode_adaptive_description">Passt externe Geräusche dynamisch an</string>
     <string name="listening_mode_noise_cancellation_description">Blockiert externe Geräusche</string>
-    <string name="unlock_advanced_features">Erweiterte Funktionen freischalten</string>
     <string name="buy_price">Kaufen für %s</string>
     <string name="restore_purchases">Käufe wiederherstellen</string>
     <string name="ear_detection_description">Stoppt die Audiowiedergabe automatisch, wenn du die AirPods abnimmst, und setzt sie fort, wenn du sie wieder aufsetzt.</string>

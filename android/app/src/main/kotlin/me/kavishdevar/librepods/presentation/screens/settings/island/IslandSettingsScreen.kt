@@ -1,7 +1,5 @@
 package me.kavishdevar.librepods.presentation.screens.settings.island
 
-import android.content.Intent
-import android.provider.Settings
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -82,11 +80,9 @@ fun IslandSettingsRoute(
         navigateToCompactSizeAndPosition = navigateToCompactSizeAndPosition,
         navigateToExpandedCustomize = navigateToExpandedCustomize,
         navigateToCompactCustomize = navigateToCompactCustomize,
+        // What the service does is said first, then Android's settings (Google Play's rule).
         navigateToAndroidAccessibility = {
-            val intent = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK
-            }
-            context.startActivity(intent)
+            context.startActivity(dev.opengarden.app.live.ControlDisclosure.intent(context))
         },
         accessibilityServiceAvailable = uiState.accessibilityServiceAvailable,
         updateIslandSettings = { islandSettings ->

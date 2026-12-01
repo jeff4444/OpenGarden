@@ -97,7 +97,6 @@ fun RenderScreenContent(
 ) {
     val navigate: (Screen) -> Unit = { target -> if (target !in backStack) backStack.add(target) } // prevents multiple clicks while transitioning
     // Nothing to buy in OpenGarden. Screens still take this until they are redrawn.
-    fun navigateToPurchase() {}
 
     val navigateBack: (() -> Unit)? = if (backStack.size > 1) {
         {
@@ -135,8 +134,9 @@ fun RenderScreenContent(
                 joined = screen.joined,
                 onDone = {
                     onboardingComplete()
-                    // The last step is optional and one-time: offered once, here.
-                    val setUp = dev.opengarden.helper.HelperLink.of(context).isSetUp()
+                    // The last step is optional and one-time: offered once, here (in the full
+                    // build; the Play build has no helper to set up).
+                    val setUp = !dev.opengarden.helper.HelperLaunch.AVAILABLE || dev.opengarden.helper.HelperLink.of(context).isSetUp()
                     restartAt(if (setUp) Screen.Garden else Screen.ClipboardSetup(inSetup = true, joined = screen.joined))
                 },
             )
@@ -211,7 +211,6 @@ fun RenderScreenContent(
                 navigateToLeftLongPress = { navigate(Screen.LongPress(screen.macAddress, left)) },
                 navigateToRightLongPress = { navigate(Screen.LongPress(screen.macAddress, right)) },
                 navigateToStemPress = { type -> navigate(Screen.StemPress(screen.macAddress, type.name)) },
-                navigateToPurchase = ::navigateToPurchase,
                 navigateToEqualizer = { navigate(Screen.Equalizer(screen.macAddress)) },
                 navigateToHeadTracking = { navigate(Screen.HeadTracking(screen.macAddress)) },
                 navigateToAccessibility = { navigate(Screen.Accessibility(screen.macAddress)) },
@@ -248,7 +247,6 @@ fun RenderScreenContent(
             AppSettingsScreen(
                 viewModel = appSettingsViewModel,
                 navigateBack = navigateBack,
-                navigateToPurchase = ::navigateToPurchase,
                 navigateToOpenSourceLicenses = { navigate(Screen.OpenSourceLicenses) },
                 navigateToReleaseNotesScreen = { navigate(Screen.ReleaseNotes) },
                 navigateToBleSettingsScreen = { navigate(Screen.BLESettings) },
@@ -270,7 +268,6 @@ fun RenderScreenContent(
             HeadTrackingScreen(
                 viewModel = appleViewModel,
                 navigateBack = navigateBack,
-                navigateToPurchase = ::navigateToPurchase
             )
         }
 
@@ -285,7 +282,6 @@ fun RenderScreenContent(
             AccessibilitySettingsScreen(
                 viewModel = appleViewModel,
                 navigateBack = navigateBack,
-                navigateToPurchase = ::navigateToPurchase,
                 navigateToTransparencyCustomization = {
                     navigate(Screen.TransparencyCustomization(screen.macAddress))
                 }
@@ -372,7 +368,6 @@ fun RenderScreenContent(
             HearingProtectionScreen(
                 viewModel = appleViewModel,
                 navigateBack = navigateBack,
-                navigateToPurchase = ::navigateToPurchase
             )
         }
 
@@ -414,7 +409,6 @@ fun RenderScreenContent(
                 viewModel = appleViewModel,
                 name = screen.bud,
                 navigateBack = navigateBack,
-                navigateToPurchase = ::navigateToPurchase
             )
         }
 

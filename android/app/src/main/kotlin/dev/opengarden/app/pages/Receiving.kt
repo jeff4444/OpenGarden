@@ -37,9 +37,10 @@ import java.util.UUID
 /**
  * Where a file sent to this phone is written. Photos and videos go into the gallery
  * (Pictures/OpenGarden) and everything else into Download, both through MediaStore, which needs
- * no permission; a file dropped on an open folder goes into that folder, which needs All files
- * access. Either way it is written out of sight (a pending MediaStore item, or a hidden partial
- * file beside where it lands) and only appears once it is put in place.
+ * no permission, in either build; a file dropped on an open folder goes into that folder, which
+ * needs All files access (the Play build writes into a picked folder itself, in PickedFolders).
+ * Either way it is written out of sight (a pending MediaStore item, or a hidden partial file
+ * beside where it lands) and only appears once it is put in place.
  */
 internal class Receiving(private val phone: PhoneSources) {
 
@@ -146,7 +147,7 @@ internal class Receiving(private val phone: PhoneSources) {
     }
 
     /** Throws if the phone hasn't room for [size] bytes, keeping a little back for the system. */
-    private fun roomFor(size: Long) {
+    internal fun roomFor(size: Long) {
         val free = runCatching { StatFs(Environment.getExternalStorageDirectory().path).availableBytes }.getOrNull() ?: return
         if (size > 0 && size > free - KEEP_FREE) {
             throw ServiceError(ServiceError.Code.TOO_LARGE, "There isn’t room for it on ${phone.name()}: ${Formatter.formatShortFileSize(context, maxOf(0, free))} free.")
@@ -164,13 +165,15 @@ internal class Receiving(private val phone: PhoneSources) {
             name.substringAfterLast('/').trim().trimStart('.').ifBlank { "File" }
 
         /** "name.ext", else "name (2).ext", "name (3).ext"…: a name that's taken is never written over. */
-        fun unique(folder: File, name: String): File {
-            val first = File(folder, name)
-            if (!first.exists()) return first
+        fun unique(folder: File, name: String): File = File(folder, unique(name) { File(folder, it).exists() })
+
+        /** [name], else "name (2).ext", "name (3).ext"…: the first that isn't [taken]. */
+        fun unique(name: String, taken: (String) -> Boolean): String {
+            if (!taken(name)) return name
             val dot = name.lastIndexOf('.').takeIf { it > 0 }
             val base = if (dot != null) name.substring(0, dot) else name
             val ext = if (dot != null) name.substring(dot) else ""
-            return generateSequence(2) { it + 1 }.map { File(folder, "$base ($it)$ext") }.first { !it.exists() }
+            return generateSequence(2) { it + 1 }.map { "$base ($it)$ext" }.first { !taken(it) }
         }
     }
 }

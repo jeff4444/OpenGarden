@@ -233,9 +233,12 @@ internal fun ScreenActions(model: DevicePageModel) {
             else SmallButton("Apps on $here", { start(choice) }, Modifier.fillMaxWidth(), icon = Icons.Display, enabled = choice.ready, padding = 6.dp)
         }
         val needs = screen?.needs?.takeIf { screen.running == null }
+        // Shown, but only watched: what to do on the phone to use it from here.
+        val controlNeeds = live.offer(model.id)?.controlNeeds?.takeIf { screen != null && (screen.running?.request?.control == false || (screen.running == null && screen.ready)) }
         when {
             needs != null -> Needs(needs)
             said != null -> Say(said!!, look.type.tiny, color = look.colors.quiet)
+            controlNeeds != null -> Say(controlNeeds, look.type.tiny, color = look.colors.quiet)
         }
     }
 }
@@ -285,6 +288,8 @@ internal fun ScreenCard(model: DevicePageModel) {
         )
     }
     if (rows.isEmpty()) return
+    // Why it can only be watched from here, and what to do there, in the device's own words.
+    val controlNeeds = live.offer(model.id)?.controlNeeds
     val scope = rememberCoroutineScope()
     val said = remember(model.id) { androidx.compose.runtime.mutableStateMapOf<String, String?>() }
     Card {
@@ -293,11 +298,12 @@ internal fun ScreenCard(model: DevicePageModel) {
             val key = choice.request.kind.name + choice.request.display
             val running = choice.running
             val line = when {
-                running != null -> PageWords.session(running, here)
+                running != null -> PageWords.session(running, here)?.let { words -> if (!running.request.control && controlNeeds != null) "$words. $controlNeeds" else words }
                 said[key] != null -> said[key]
                 choice.needs != null -> choice.needs
                 !model.device.here -> "It can show its screen when it’s back"
                 choice.request.display == Request.NEW_DISPLAY -> "Its apps on a screen of their own here, while the phone stays locked"
+                controlNeeds != null -> "See ${model.name} here. $controlNeeds"
                 computer -> "See ${model.name} here" + if (choice.request.control) " and use it by touch" else ""
                 else -> "See ${model.name} here and use it with the mouse and keyboard"
             }
@@ -359,7 +365,14 @@ internal fun ColumnScope.ScreenSwitches(live: Live, self: String, phone: Boolean
             }, small = true)
         }
     }
-    if (phone && on) {
+    // A phone whose screen is shown only when started on it: the way to start it.
+    val showScreen = LocalPageHost.current?.showScreen
+    if (phone && on && showScreen != null) {
+        Row(Modifier.fillMaxWidth().padding(start = 46.dp, end = 14.dp, bottom = 12.dp)) {
+            SmallButton("Show on a computer…", showScreen, small = true)
+        }
+    }
+    if (phone && on && LocalPageHost.current?.opensAppsApart != false) {
         Hairline(inset = 16.dp)
         SwitchRow(Icons.Lock, "Let my computers open apps here", "Apps opened there get past ${PageWords.whose(self)} lock screen", live.separateAllowed, "Let my computers open apps here") { want ->
             live.separateAllowed = want
@@ -369,9 +382,26 @@ internal fun ColumnScope.ScreenSwitches(live: Live, self: String, phone: Boolean
     if (on) {
         // Using it, not only watching it: off at first, and asked about even when on.
         Hairline(inset = 16.dp)
-        SwitchRow(Icons.Write, "Let my devices use it", PageWords.controlLine(live.controlAllowed, self, phone), live.controlAllowed, "Let my devices use it") { want ->
-            live.controlAllowed = want
-            changes++
+        val host = LocalPageHost.current
+        // What the system here still needs (a phone's accessibility setting), said while it is on.
+        val needsHere = host?.controlNeeds()?.takeIf { live.controlAllowed }
+        SwitchRow(Icons.Write, "Let my devices use it", needsHere ?: PageWords.controlLine(live.controlAllowed, self, phone), live.controlAllowed, "Let my devices use it") { want ->
+            if (want && host != null) {
+                // On a phone without its helper, what Android needs is explained and asked for first;
+                // it stays off if the person says not now.
+                host.controlTurningOn { yes ->
+                    if (yes) live.controlAllowed = true
+                    changes++
+                }
+            } else {
+                live.controlAllowed = want
+                changes++
+            }
+        }
+        if (needsHere != null) {
+            Row(Modifier.fillMaxWidth().padding(start = 46.dp, end = 14.dp, bottom = 12.dp)) {
+                SmallButton("Turn on…", { host?.controlTurningOn { changes++ } }, small = true)
+            }
         }
     }
     // Asked before another device sees or uses this one: every time, or once for each device.

@@ -275,8 +275,9 @@ fun DebugScreen(
                                         }
                                     }
                                     is MagicKeyResponsePacket -> buildString {
+                                        // Only that a key came, never the key: it lets anyone recognise and read these AirPods.
                                         packet.magicKeys.entries.forEach { (key, value) ->
-                                            append("${key.name}: ${value.toHexString()}\n")
+                                            append("${key.name}: ${value.size} bytes\n")
                                         }
                                     }
                                     else -> packet.payload.toHexString()

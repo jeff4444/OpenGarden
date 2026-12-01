@@ -1,5 +1,4 @@
 <resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
-    <string name="app_description">Libere seus AirPods do ecossistema da Apple.</string>
     <string name="app_widget_description">Veja o status da bateria dos seus AirPods diretamente na tela inicial!</string>
     <string name="accessibility">Acessibilidade</string>
     <string name="tone_volume">Volume do Tom</string>
@@ -130,7 +129,6 @@
     <string name="ambient_noise_reduction">Redução de Ruído Ambiental</string>
     <string name="conversation_boost">Amplificação de Conversa</string>
     <string name="conversation_boost_description">A Amplificação de Conversa foca seus AirPods Pro na pessoa falando na sua frente, facilitando ouvir em uma conversa face a face.</string>
-    <string name="hearing_aid_description">Os AirPods podem usar os resultados de um teste auditivo para fazer ajustes que melhoram a clareza de vozes e sons ao seu redor.\n\nO Auxiliar de Audição é destinado apenas para pessoas com perda auditiva leve a moderada percebida.</string>
     <string name="media_assist">Assistente de Mídia</string>
     <string name="media_assist_description">Os AirPods Pro podem usar os resultados de um teste auditivo para fazer ajustes que melhoram a clareza de música, vídeo e chamadas.</string>
     <string name="adjust_media">Ajustar Música e Vídeo</string>
@@ -181,8 +179,6 @@
     <string name="app_listener_service_label">Ouvinte de câmera</string>
     <string name="app_listener_service_description">Serviço de ouvinte do OpenGarden para detectar quando a câmera está ativa para ativar o controle da câmera nos AirPods.</string>
     <string name="open_source_licenses">Licenças de Código Aberto</string>
-    <string name="hearing_test">Atualizar Teste Auditivo</string>
-    <string name="update_hearing_test">Atualizar Resultado do Teste Auditivo</string>
     <string name="att_manager_is_null_try_reconnecting">O gerenciador ATT está nulo, tente reconectar.</string>
     <string name="permissions_required">As seguintes permissões são necessárias para usar o aplicativo. Por favor, conceda-as para continuar.</string>
     <string name="shake_your_head_or_nod">Balance a cabeça ou acene!</string>
@@ -190,7 +186,6 @@
     <string name="this_app_needs_root_access_to_hook_onto_the_bluetooth_library">Este aplicativo precisa de acesso root para conectar-se à biblioteca Bluetooth</string>
     <string name="root_access_denied">O acesso root foi negado. Por favor, conceda permissões root.</string>
     <string name="troubleshooting_steps">Etapas de Solução de Problemas</string>
-    <string name="hearing_test_value_instruction">Por favor, digite os valores de perda em dbHL</string>
     <string name="about">Sobre</string>
     <string name="model_name">Nome do Modelo</string>
     <string name="model_number">Número do Modelo</string>
@@ -198,9 +193,6 @@
     <string name="version">Versão</string>
     <string name="hearing_health">Saúde Auditiva</string>
     <string name="hearing_protection">Proteção Auditiva</string>
-    <string name="workspace_use">Uso no Local de Trabalho</string>
-    <string name="ppe">Proteção EN 352</string>
-    <string name="workspace_use_description">A Proteção EN 352 limita o nível máximo de mídia a 82 dBA e atende aos requisitos aplicáveis do padrão EN 352 para proteção auditiva pessoal.</string>
     <string name="environmental_noise">Ruído Ambiental</string>
     <string name="reconnect_to_last_device">Reconectar ao último dispositivo conectado</string>
     <string name="disconnect">Desconectar</string>

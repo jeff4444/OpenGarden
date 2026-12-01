@@ -232,11 +232,14 @@ class LiveService(
             ?: return refuse(from, id, LiveError(LiveError.Code.NOT_OFFERED, "$selfName can't send that."))
         problem(asked)?.let { return refuse(from, id, it) }
         if (host == null) return
+        // Used, not only watched, only where this device can be used now (a phone's helper or its
+        // accessibility service, a Mac's Accessibility): else it is watched, and asked about as such.
+        val usable = runCatching { ownOffer().control }.getOrDefault(false)
         // What the person here chose to show, by inviting [from] to it a moment ago, is theirs to have.
         val invited = invitations[from to asked.kind]?.takeIf { System.currentTimeMillis() - it.first < INVITED_MS && (!asked.control || it.second) } != null
-        if (invited) return begin(from, id, asked)
-        // Used, not only watched, only where the person here switched that on: else it is watched.
-        val request = if (asked.control && !switches.control) asked.copy(control = false) else asked
+        if (invited) return begin(from, id, if (asked.control && !usable) asked.copy(control = false) else asked)
+        // And only where the person here switched that on.
+        val request = if (asked.control && !(switches.control && usable)) asked.copy(control = false) else asked
         consent(from, id, request) { begin(from, id, request) }
     }
 
@@ -444,13 +447,16 @@ class LiveService(
         asks.remove(message.id)
         ask.timeout?.cancel(false)
         val grant = message.grant
-        val session = Session(grant.session, from, ask.request.kind, sending = false, request = ask.request, since = System.currentTimeMillis(), output = ask.output)
+        // Used, not only watched, only where the source granted it: a window here then neither
+        // sends input nor offers it. A source from before Grant.control took it as asked.
+        val request = if (ask.request.control && grant.control == false) ask.request.copy(control = false) else ask.request
+        val session = Session(grant.session, from, request.kind, sending = false, request = request, since = System.currentTimeMillis(), output = ask.output)
         live[session.id] = session
         published()
         val host = host ?: return
         hostTurn.execute {
             val failure = try {
-                host.watch(session.id, grant, from, ask.request, ask.output)
+                host.watch(session.id, grant, from, request, ask.output)
                 null
             } catch (e: Exception) {
                 e
@@ -641,8 +647,17 @@ class LiveService(
             sends = offer.sends.filter(::sharing).toSet(),
             needs = offer.needs.filterKeys(::sharing),
             separate = offer.separate && separateAllowed,
+            // A watcher that wants to use this device is told what to do here first: the host's
+            // words when its system needs something, else the switch's.
+            controlNeeds = when {
+                !offer.control -> offer.controlNeeds
+                !switches.control -> controlSwitchedOff()
+                else -> null
+            },
         )
     }
+
+    private fun controlSwitchedOff(): String = "To use it from here, turn on “Let my devices use it” on $selfName."
 
     override fun sharing(kind: Kind): Boolean = switches.shared(kind)
 
@@ -671,11 +686,15 @@ class LiveService(
         get() = switches.control
         set(value) {
             if (!switches.control(value)) return
-            // Switched off: whoever is using this device now stops.
-            if (!value) later {
-                for (session in live.values.filter { it.sending && it.request.control }) {
-                    finish(session, "Using $selfName from another device is switched off there.", peer = true, host = true)
+            later {
+                // Switched off: whoever is using this device now stops.
+                if (!value) {
+                    for (session in live.values.filter { it.sending && it.request.control }) {
+                        finish(session, "Using $selfName from another device is switched off there.", peer = true, host = true)
+                    }
                 }
+                // The offer's words for a watcher that wants to use it change with the switch.
+                broadcast()
             }
         }
 
@@ -853,6 +872,13 @@ class LiveService(
         /** Switched on until the person switches them off: the Screen switch. The Camera switch starts off. */
         private val ON_AT_FIRST = setOf(Kind.SCREEN, Kind.APP, Kind.COMPUTER)
 
+        /**
+         * For a new install, before its live sessions first run in [folder]: [kinds] start
+         * switched off, whatever they would be otherwise (a phone's Screen switch, for Google
+         * Play's rules). An install from before keeps the switches it has.
+         */
+        fun startOff(folder: File, kinds: Set<Kind>) = Switches.startOff(folder, kinds)
+
         /** What a device sends of [kind], in a sentence: "Pixel 10 Pro can't send its screen." */
         private fun thing(kind: Kind): String = when (kind) {
             Kind.SCREEN, Kind.COMPUTER -> "its screen"
@@ -913,6 +939,14 @@ class LiveService(
         companion object {
             const val SEE = "see"
             const val USE = "use"
+            private const val FILE = "switches.json"
+
+            fun startOff(folder: File, kinds: Set<Kind>) {
+                val file = File(folder, FILE)
+                if (file.exists() || kinds.isEmpty()) return
+                folder.mkdirs()
+                file.writeText(Wire.json.encodeToString(Saved.serializer(), Saved(shared = kinds.associateWith { false })))
+            }
         }
 
         @Serializable
@@ -927,7 +961,7 @@ class LiveService(
             val allowed: Map<String, Set<String>> = emptyMap(),
         )
 
-        private val file = File(folder, "switches.json")
+        private val file = File(folder, FILE)
         private var saved: Saved = runCatching { Wire.json.decodeFromString(Saved.serializer(), file.readText()) }.getOrDefault(Saved())
 
         @Synchronized

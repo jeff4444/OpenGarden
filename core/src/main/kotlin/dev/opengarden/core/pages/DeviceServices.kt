@@ -67,7 +67,16 @@ class DeviceServices(
     private val link = Link(member)
     private val streams = StreamTable()
     private val kept = KeptStore(File(folder, "kept"))
-    private val store: SharingStore = SharingStore(folder, sources, switched = { server.catalogueChanged(link.here) }, clear = { client.clearKept() })
+    private val store: SharingStore = SharingStore(
+        folder,
+        sources,
+        switched = {
+            // A category switched off stops being watched here at once; its page goes from the others.
+            server.switched()
+            server.catalogueChanged(link.here)
+        },
+        clear = { client.clearKept() },
+    )
     /** Where what other devices do here is told (set by the app); see [dev.opengarden.core.activity.Activities]. */
     @Volatile var activities: dev.opengarden.core.activity.Activities? = null
 
@@ -268,6 +277,13 @@ class DeviceServices(
 
     companion object {
         const val CHANNEL = 16
+
+        /**
+         * For a new install, before its device services first run in [folder]: [categories]
+         * start off and waiting ([Sharing.waiting]), so nothing private is shared until the
+         * person chooses. An install from before keeps the choices it has.
+         */
+        fun startOff(folder: File, categories: Set<Category>) = SharingStore.startOff(folder, categories)
         private const val SWEEP_EVERY_S = 60L
         private const val RECONCILE_EVERY_S = 3L
     }

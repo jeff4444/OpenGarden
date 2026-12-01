@@ -1,5 +1,4 @@
 <resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
-    <string name="app_description">Apple 생태계 밖에서도 AirPods의 기능을 자유롭게 사용하세요.</string>
     <string name="app_widget_description">홈 화면에서 AirPods 배터리 상태를 바로 확인하세요!</string>
     <string name="accessibility">손쉬운 사용</string>
     <string name="tone_volume">효과음 음량</string>
@@ -130,7 +129,6 @@
     <string name="ambient_noise_reduction">주변 소음 감소</string>
     <string name="conversation_boost">대화 부스트</string>
     <string name="conversation_boost_description">앞에서 말하는 사람의 목소리를 더 잘 들을 수 있도록 AirPods Pro가 소리를 조절합니다.</string>
-    <string name="hearing_aid_description">AirPods는 청력 검사 결과를 사용하여 주변의 목소리와 소리가 더 또렷하게 들리도록 조절할 수 있습니다.\n\n보청기 기능은 경도에서 중등도의 청력 손실을 느끼는 사람만을 대상으로 합니다.</string>
     <string name="media_assist">미디어 지원</string>
     <string name="media_assist_description">AirPods Pro는 청력 검사 결과를 사용하여 음악, 동영상 및 통화 소리가 더 또렷하게 들리도록 조절할 수 있습니다.</string>
     <string name="adjust_media">음악 및 동영상 조절</string>
@@ -186,8 +184,6 @@
     <string name="app_listener_service_label">카메라 감지</string>
     <string name="app_listener_service_description">카메라 사용을 감지하여 AirPods의 카메라 제어를 활성화하는 OpenGarden 서비스입니다.</string>
     <string name="open_source_licenses">오픈 소스 라이선스</string>
-    <string name="hearing_test">청력 검사 결과 수정</string>
-    <string name="update_hearing_test">청력 검사 결과 업데이트</string>
     <string name="att_manager_is_null_try_reconnecting">AirPods와 통신할 준비가 되지 않았습니다(ATT). 다시 연결해 보세요.</string>
     <string name="permissions_required">앱을 사용하려면 다음 권한이 필요합니다. 계속하려면 권한을 허용하세요.</string>
     <string name="shake_your_head_or_nod">고개를 가로젓거나 끄덕여 보세요!</string>
@@ -195,7 +191,6 @@
     <string name="this_app_needs_root_access_to_hook_onto_the_bluetooth_library">Bluetooth 라이브러리에 후킹을 적용하려면 루트 권한이 필요합니다.</string>
     <string name="root_access_denied">루트 접근이 거부되었습니다. 루트 권한을 허용하세요.</string>
     <string name="troubleshooting_steps">문제 해결 단계</string>
-    <string name="hearing_test_value_instruction">청력 검사 결과의 청력 손실 값을 dB HL 단위로 입력하세요.</string>
     <string name="about">정보</string>
     <string name="model_name">모델 이름</string>
     <string name="model_number">모델 번호</string>
@@ -203,9 +198,6 @@
     <string name="version">버전</string>
     <string name="hearing_health">청력 건강</string>
     <string name="hearing_protection">청력 보호</string>
-    <string name="workspace_use">작업장 사용</string>
-    <string name="ppe">EN 352 청력 보호</string>
-    <string name="workspace_use_description">EN 352 청력 보호는 미디어 재생 소리를 최대 82 dBA로 제한하며, 개인 청력 보호에 적용되는 EN 352 표준 요구사항을 충족합니다.</string>
     <string name="environmental_noise">환경 소음</string>
     <string name="reconnect_to_last_device">마지막으로 연결한 AirPods에 다시 연결</string>
     <string name="disconnect">연결 해제</string>
@@ -213,7 +205,6 @@
     <string name="listening_mode_transparency_description">외부 소리를 들려줍니다</string>
     <string name="listening_mode_adaptive_description">외부 소음을 상황에 맞게 조절합니다</string>
     <string name="listening_mode_noise_cancellation_description">외부 소리를 차단합니다</string>
-    <string name="unlock_advanced_features">고급 기능 잠금 해제</string>
     <string name="buy_price">%s에 구매</string>
     <string name="restore_purchases">구매 복원</string>
     <string name="ear_detection_description">AirPods를 빼면 오디오를 자동으로 멈추고, 다시 착용하면 재생을 계속합니다.</string>

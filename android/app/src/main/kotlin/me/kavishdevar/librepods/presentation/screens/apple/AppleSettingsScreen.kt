@@ -98,6 +98,7 @@ import me.kavishdevar.librepods.presentation.viewmodel.AppleUiState
 import me.kavishdevar.librepods.presentation.viewmodel.AppleViewModel
 import kotlin.math.roundToInt
 import kotlin.time.Duration.Companion.milliseconds
+import dev.opengarden.helper.HelperLaunch
 
 @Composable
 fun AppleSettingsRoute(
@@ -109,7 +110,6 @@ fun AppleSettingsRoute(
     navigateToLeftLongPress: () -> Unit,
     navigateToRightLongPress: () -> Unit,
     navigateToStemPress: (StemPressType) -> Unit,
-    navigateToPurchase: () -> Unit,
     navigateToEqualizer: () -> Unit,
     navigateToHeadTracking: () -> Unit,
     navigateToAccessibility: () -> Unit,
@@ -146,7 +146,6 @@ fun AppleSettingsRoute(
         navigateToLeftLongPress = navigateToLeftLongPress,
         navigateToRightLongPress = navigateToRightLongPress,
         navigateToStemPress = navigateToStemPress,
-        navigateToPurchase = navigateToPurchase,
         navigateToEqualizer = navigateToEqualizer,
         navigateToHeadTracking = navigateToHeadTracking,
         navigateToAccessibility = navigateToAccessibility,
@@ -187,7 +186,6 @@ fun AppleSettingsScreen(
     navigateToLeftLongPress: () -> Unit,
     navigateToRightLongPress: () -> Unit,
     navigateToStemPress: (StemPressType) -> Unit,
-    navigateToPurchase: () -> Unit,
     navigateToEqualizer: () -> Unit,
     navigateToHeadTracking: () -> Unit,
     navigateToAccessibility: () -> Unit,
@@ -360,7 +358,6 @@ fun AppleSettingsScreen(
                                 endImageVector = LocalIcons.current.SpeakerMax,
                                 independent = true,
                                 description = stringResource(R.string.adaptive_audio_description),
-                                enabled = uiState.isPremium
                             )
 
                             Spacer(modifier = Modifier.height(16.dp))
@@ -381,11 +378,14 @@ fun AppleSettingsScreen(
                         orientation = StyledListItemOrientation.Vertical
                     )
                 }
-                item(key = "spacer_system_microphone") {
-                    Spacer(modifier = Modifier.height(16.dp))
-                }
-                item(key = "system_microphone") {
-                    SystemMicrophoneSettings()
+                // The AirPods as every app's microphone needs the helper (the full build only).
+                if (HelperLaunch.AVAILABLE) {
+                    item(key = "spacer_system_microphone") {
+                        Spacer(modifier = Modifier.height(16.dp))
+                    }
+                    item(key = "system_microphone") {
+                        SystemMicrophoneSettings()
+                    }
                 }
             }
 
@@ -459,11 +459,14 @@ fun AppleSettingsScreen(
                 item(key = "spatial_audio") {
                     SpatialAudioSettings()
                 }
-                item(key = "spacer_system_spatial_audio") {
-                    Spacer(modifier = Modifier.height(16.dp))
-                }
-                item(key = "system_spatial_audio") {
-                    SystemSpatialAudioSettings()
+                // The AirPods as Android's head tracker needs the helper (the full build only).
+                if (HelperLaunch.AVAILABLE) {
+                    item(key = "spacer_system_spatial_audio") {
+                        Spacer(modifier = Modifier.height(16.dp))
+                    }
+                    item(key = "system_spatial_audio") {
+                        SystemSpatialAudioSettings()
+                    }
                 }
             }
 
@@ -498,23 +501,6 @@ fun AppleSettingsScreen(
 //                }
 
             item(key = "upgrade_button") {
-                if (!uiState.isPremium) {
-                    Spacer(modifier = Modifier.height(28.dp))
-                    StyledButton(
-                        onClick = navigateToPurchase,
-                        backdrop = rememberLayerBackdrop(),
-                        modifier = Modifier.fillMaxWidth(),
-                        maxScale = 0.05f,
-                        surfaceColor = MaterialTheme.colorScheme.primary
-                    ) {
-                        Text(
-                            stringResource(R.string.unlock_advanced_features),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onPrimary
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(8.dp))
-                }
             }
 
             item(key = "spacer_audio") { Spacer(modifier = Modifier.height(16.dp)) }
@@ -538,7 +524,7 @@ fun AppleSettingsScreen(
                             checked
                         )
                     },
-                    conversationAwarenessChecked = conversationAwarenessChecked && uiState.isPremium,
+                    conversationAwarenessChecked = conversationAwarenessChecked,
                     onConversationAwarenessCheckedChange = { checked ->
                         setControlCommandBoolean(
                             ControlCommandIdentifier.CONVERSATION_DETECT_CONFIG,
@@ -554,7 +540,6 @@ fun AppleSettingsScreen(
                     },
                     navigateToEqualizer = navigateToEqualizer,
                     vendorIdHook = uiState.vendorIdHook,
-                    isPremium = uiState.isPremium
                 )
             }
 
@@ -598,7 +583,6 @@ fun AppleSettingsScreen(
                         label = stringResource(R.string.sleep_detection),
                         checked = state.controlStates[id]?.getOrNull(0) == 0x01.toByte(),
                         onCheckedChange = { setControlCommandBoolean(id, it) },
-                        enabled = uiState.isPremium
                     )
                 }
             }
@@ -733,7 +717,6 @@ fun AppleSettingsScreenPreviewApple() {
             navigateToLeftLongPress = {},
             navigateToRightLongPress = {},
             navigateToStemPress = {},
-            navigateToPurchase = {},
             navigateToEqualizer = {},
             navigateToHeadTracking = {},
             navigateToAccessibility = {},
@@ -775,7 +758,6 @@ fun AppleSettingsScreenPreviewMaterial() {
             navigateToLeftLongPress = {},
             navigateToRightLongPress = {},
             navigateToStemPress = {},
-            navigateToPurchase = {},
             navigateToEqualizer = {},
             navigateToHeadTracking = {},
             navigateToAccessibility = {},

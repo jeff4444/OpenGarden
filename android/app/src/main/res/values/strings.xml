@@ -1,6 +1,6 @@
 <resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
     <string name="app_name" translatable="false">OpenGarden</string>
-    <string name="app_description">Liberate your AirPods from Apple\'s ecosystem.</string>
+    <string name="app_description">One garden for your phones, computers and earbuds: files, photos, texts, the clipboard, screens and your AirPods, between your own devices.</string>
     <string name="app_widget_description">See your AirPods battery status right from your home screen!</string>
     <string name="accessibility">Accessibility</string>
     <string name="tone_volume">Tone Volume</string>
@@ -154,7 +154,7 @@
     <string name="ambient_noise_reduction">Ambient Noise Reduction</string>
     <string name="conversation_boost">Conversation Boost</string>
     <string name="conversation_boost_description">Conversation Boost focuses your AirPods Pro on the person talking in front of you, making it easier to hear in a face-to-face conversation.</string>
-    <string name="hearing_aid_description">AirPods can use the results of a hearing test to make adjustments that improve the clarity of voices and sounds around you.\n\nHearing Aid is only intended for people with perceived mild to moderate hearing loss.</string>
+    <string name="hearing_aid_description">Turns on your AirPods\' own hearing aid feature, which uses the results of a hearing test to make voices and sounds around you clearer.\n\nOpenGarden only switches your AirPods\' features on and off. It isn\'t a medical device, and it doesn\'t test or treat hearing.</string>
     <string name="media_assist">Media Assist</string>
     <string name="media_assist_description">AirPods Pro can use the results of a hearing test to make adjustments that improve the clarity of music, video, and calls.</string>
     <string name="adjust_media">Adjust Music and Video</string>
@@ -210,8 +210,8 @@
     <string name="app_listener_service_label">Camera listener</string>
     <string name="app_listener_service_description">Listener service for OpenGarden to detect when the camera is active to activate camera control on AirPods.</string>
     <string name="open_source_licenses">Open Source Licenses</string>
-    <string name="hearing_test">Update Hearing Test</string>
-    <string name="update_hearing_test">Update Hearing Test Result</string>
+    <string name="hearing_test">Hearing Test Results</string>
+    <string name="update_hearing_test">Enter Hearing Test Results</string>
     <string name="att_manager_is_null_try_reconnecting">ATT Manager is null, Try reconnecting.</string>
     <string name="permissions_required">The following permissions are required to use the app. Please grant them to continue.</string>
     <string name="shake_your_head_or_nod">Shake your head or nod!</string>
@@ -219,7 +219,7 @@
     <string name="this_app_needs_root_access_to_hook_onto_the_bluetooth_library">This app needs root access to hook onto the Bluetooth library</string>
     <string name="root_access_denied">Root access was denied. Please grant root permissions.</string>
     <string name="troubleshooting_steps">Troubleshooting Steps</string>
-    <string name="hearing_test_value_instruction">Please enter the loss values in dbHL</string>
+    <string name="hearing_test_value_instruction">Enter the results of a hearing test you took elsewhere, in dB HL</string>
     <string name="about">About</string>
     <string name="model_name">Model Name</string>
     <string name="model_number">Model Number</string>
@@ -227,9 +227,9 @@
     <string name="version">Version</string>
     <string name="hearing_health">Hearing Health</string>
     <string name="hearing_protection">Hearing Protection</string>
-    <string name="workspace_use">Workspace Use</string>
-    <string name="ppe">EN 352 Protection</string>
-    <string name="workspace_use_description">EN 352 Protection limits the maximum level of media to 82 dBA, and meets applicable EN 352 Standard requirements for personal hearing protection.</string>
+    <string name="workspace_use">Loud Workplaces</string>
+    <string name="ppe">Media Limit</string>
+    <string name="workspace_use_description">Turns on your AirPods\' own limit for media, 82 dBA, meant for loud workplaces. OpenGarden only switches it on and off; it doesn\'t make your AirPods hearing protection.</string>
     <string name="environmental_noise">Environmental Noise</string>
     <string name="reconnect_to_last_device">Reconnect to last connected device</string>
     <string name="disconnect">Disconnect</string>
@@ -237,7 +237,6 @@
     <string name="listening_mode_transparency_description">Lets in external sounds</string>
     <string name="listening_mode_adaptive_description">Dynamically adjust external noise</string>
     <string name="listening_mode_noise_cancellation_description">Blocks out external sounds</string>
-    <string name="unlock_advanced_features">Unlock advanced features</string>
     <string name="buy_price">Buy %s</string>
     <string name="restore_purchases">Restore purchases</string>
     <string name="ear_detection_description">Automatically stop playing audio when you take them off, and resume playback when you put them back on.</string>
@@ -385,7 +384,8 @@
     <string name="text_scale">Font scale</string>
     <string name="font_scale">Font scale</string>
     <string name="island_settings">Island settings</string>
-    <string name="accessibility_service_description">Camera control, the interactive island popup, and the head mouse, which draws its cursor and taps where it points</string>
+    <string name="accessibility_service_description">Lets your other devices in your garden use this phone, while you allow it: their taps, swipes, Back, Home and typing come in here. It reads only the text field you are typing in, to type into it. The AirPods head mouse taps through it too, and the earbuds pop-up shows over the status bar. Nothing it sees is kept or sent anywhere else.</string>
+    <string name="accessibility_service_summary">Your other devices can use this phone while you allow it</string>
     <string name="size_and_position">Size and Position</string>
     <string name="press_and_hold">Press and Hold</string>
     <string name="customize">Customize</string>

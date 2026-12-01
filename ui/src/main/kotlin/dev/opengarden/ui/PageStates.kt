@@ -157,7 +157,7 @@ internal fun asking(kind: DeviceKind, category: Category, name: String, what: St
         kind == DeviceKind.PHONE -> Asking(
             "$notYet Ask, and a notification on $name takes you straight to the switch.",
             "Asked. Look for the notification on $name.",
-            listOf("A notification from OpenGarden appears on $name.", "Tap it, then Allow.", "The $what show here as soon as it’s allowed."),
+            listOf("A notification from OpenGarden appears on $name.", "Tap it, read what would be shared, then Continue and Allow.", "The $what show here as soon as it’s allowed."),
         )
         kind == DeviceKind.MAC && category == Category.MESSAGES -> Asking(
             "OpenGarden on the Mac needs Full Disk Access to read Messages. Ask, and System Settings opens on $name at that switch.",

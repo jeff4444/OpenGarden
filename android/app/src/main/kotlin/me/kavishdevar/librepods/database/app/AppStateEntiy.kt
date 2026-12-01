@@ -8,6 +8,8 @@ data class AppStateEntity(
     @PrimaryKey
     val id: Int = 0,
 
+    // LibrePods' paid tier, which OpenGarden never had: nothing reads these two any more. The
+    // columns stay so phones that already have the database need no migration.
     val isPremium: Boolean = false,
 
     val hasCompletedOnboarding: Boolean = false,

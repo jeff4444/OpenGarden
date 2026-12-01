@@ -86,7 +86,6 @@ import kotlin.system.exitProcess
 fun AppSettingsScreen(
     viewModel: AppSettingsViewModel = viewModel(),
     navigateBack: (() -> Unit)?,
-    navigateToPurchase: () -> Unit,
     navigateToOpenSourceLicenses: () -> Unit,
     navigateToReleaseNotesScreen: () -> Unit,
     navigateToBleSettingsScreen: () -> Unit,
@@ -214,6 +213,15 @@ fun AppSettingsScreen(
             Spacer(modifier = Modifier.height(16.dp))
 
             AppInfoCard(navigateToReleaseNotesScreen)
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            // What OpenGarden reads and where it goes, reachable from the app itself as well as from Health Connect.
+            val context = androidx.compose.ui.platform.LocalContext.current
+            StyledListItem(
+                contentText = stringResource(R.string.privacy_policy),
+                onClick = { context.startActivity(android.content.Intent(context, me.kavishdevar.librepods.presentation.activities.PrivacyPolicyActivity::class.java)) },
+            )
 
             Spacer(modifier = Modifier.height(16.dp))
 

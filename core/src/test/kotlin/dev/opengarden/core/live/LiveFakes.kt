@@ -42,6 +42,8 @@ class FakeHost(@Volatile var now: Offer) : LiveHost {
     val outputs = ConcurrentHashMap<String, Output>()
     val controls = CopyOnWriteArrayList<Pair<String, kotlinx.serialization.json.JsonObject>>()
     val requests = ConcurrentHashMap<String, Request>()
+    /** What each session this host watches was handed as, granted control and all. */
+    val watched = ConcurrentHashMap<String, Request>()
     val heard = ConcurrentHashMap<String, CopyOnWriteArrayList<LiveChannel.Frame>>()
     val ends = CopyOnWriteArrayList<Pair<String, String?>>()
     val opened = CopyOnWriteArrayList<Triple<String, Double?, String>>()
@@ -90,6 +92,7 @@ class FakeHost(@Volatile var now: Offer) : LiveHost {
 
     override fun watch(session: String, grant: Grant, source: String, request: Request, output: Output) {
         grants[session] = grant
+        watched[session] = request
         outputs[session] = output
         if (idle) return
         val channel = LiveChannel.connect(grant.hosts, grant.port, grant.session, grant.key.base64UrlToBytes())

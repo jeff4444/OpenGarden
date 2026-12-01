@@ -108,12 +108,20 @@ data class Offer(
     val cameras: List<Camera> = emptyList(),
     val encodes: Set<Codec> = emptySet(),
     val decodes: Set<Codec> = emptySet(),
-    /** It can be used, not only watched: a phone through its helper, a Mac given Accessibility. */
+    /**
+     * It can be used now, not only watched: a phone through its helper or its accessibility
+     * service, a Mac given Accessibility. A watcher that asks to use it is granted only this.
+     */
     val control: Boolean = false,
     /** A separate screen may be made on it ("Apps on the Mac"): switched on, on the device itself. */
     val separate: Boolean = false,
     /** Kinds it could send but can't now, and why, in words. */
     val needs: Map<Kind, String> = emptyMap(),
+    /**
+     * Why another device can only watch it, not use it, and what to do there, in words for the
+     * watcher ("To use it from here, turn on …"); null when it can be used, or it doesn't say.
+     */
+    val controlNeeds: String? = null,
 ) {
     companion object {
         /** This contract. A device that hears a higher version uses what it knows of it. */

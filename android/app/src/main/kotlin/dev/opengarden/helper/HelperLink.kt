@@ -101,7 +101,8 @@ class HelperLink(context: Context) {
     /** A folder of this object's own for copies on their way to the garden; what it hands to [onCopied] is in here. */
     val clips: File = File(this.context.cacheDir, "clipboard")
 
-    private val _state = MutableStateFlow<HelperState>(if (HelperStore.isSetUp(this.context)) HelperState.Starting else HelperState.NotSetUp)
+    // A phone that moved to the Play build from the full one still has its helper's key: no helper here all the same.
+    private val _state = MutableStateFlow<HelperState>(if (isSetUp()) HelperState.Starting else HelperState.NotSetUp)
     val state: StateFlow<HelperState> = _state.asStateFlow()
 
     /**
@@ -150,13 +151,15 @@ class HelperLink(context: Context) {
     // slow receiver never stops the connection being read.
     private val events = Executors.newSingleThreadExecutor { Thread(it, "helper-events").apply { isDaemon = true } }
 
-    fun isSetUp(): Boolean = HelperStore.isSetUp(context)
+    fun isSetUp(): Boolean = HelperLaunch.AVAILABLE && HelperStore.isSetUp(context)
 
     /**
      * Begins keeping the connection. Safe to call again. While the phone isn't set up this only
      * makes the token (so a developer's script can read it) and waits.
      */
     fun start() {
+        // The Play build has no helper to keep a connection to.
+        if (!HelperLaunch.AVAILABLE) return
         lock.withLock {
             if (started) return
             started = true
@@ -379,7 +382,7 @@ class HelperLink(context: Context) {
     fun startPairing() {
         start()
         try {
-            PairingService.start(context)
+            HelperLaunch.pair(context)
         } catch (e: Exception) {
             // Android only lets an app start this while it is on screen.
             Log.w(TAG, "setup could not start: ${e.javaClass.simpleName}")
@@ -400,7 +403,7 @@ class HelperLink(context: Context) {
         }
         thread(name = "helper-reconnect", isDaemon = true) {
             try {
-                Reconnector.ensureRunning(context, true) { Log.i(TAG, "reconnect: $it") }
+                HelperLaunch.ensureRunning(context) { Log.i(TAG, "reconnect: $it") }
             } catch (t: Throwable) {
                 Log.w(TAG, "reconnect: ${t.javaClass.simpleName}")
             } finally {

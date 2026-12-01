@@ -1,5 +1,4 @@
 <resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
-    <string name="app_description">Звільніть ваші AirPods від екосистеми Apple</string>
     <string name="app_widget_description">Перегляньте статус батареї ваших AirPods прямо з головного екрана!</string>
     <string name="accessibility">Доступність</string>
     <string name="tone_volume">Гучність Тону</string>
@@ -130,7 +129,6 @@
     <string name="ambient_noise_reduction">Зменшення навколишнього шуму</string>
     <string name="conversation_boost">Підсилення розмови</string>
     <string name="conversation_boost_description">Підсилення розмови фокусує ваші AirPods Pro на людині, яка говорить перед вами, полегшуючи спілкування віч-на-віч.</string>
-    <string name="hearing_aid_description">AirPods можуть використовувати результати тесту слуху для налаштувань, які покращують чіткість голосів та звуків навколо вас.\n\nРежим слухового апарата призначений лише для людей із легким або помірним зниженням слуху.</string>
     <string name="media_assist">Допомога з медіа</string>
     <string name="media_assist_description">AirPods Pro можуть використовувати результати тесту слуху для налаштувань, які покращують чіткість музики, відео та дзвінків.</string>
     <string name="adjust_media">Налаштувати музику та відео</string>
@@ -181,8 +179,6 @@
     <string name="app_listener_service_label">Слухач камери</string>
     <string name="app_listener_service_description">Служба слухача OpenGarden для виявлення, коли камера активна, щоб активувати керування камерою на AirPods.</string>
     <string name="open_source_licenses">Ліцензії Відкритого Коду</string>
-    <string name="hearing_test">Оновити Тест Слуху</string>
-    <string name="update_hearing_test">Оновити Результат Тесту Слуху</string>
     <string name="att_manager_is_null_try_reconnecting">Менеджер АТТ відсутній, спробуйте перепідключитися.</string>
     <string name="permissions_required">Для використання додатку потрібні наступні дозволи. Будь ласка, надайте їх, щоб продовжити.</string>
     <string name="shake_your_head_or_nod">Похитайте головою або кивніть!</string>
@@ -190,7 +186,6 @@
     <string name="this_app_needs_root_access_to_hook_onto_the_bluetooth_library">Цей додаток потребує root-доступу, щоб підключитися до бібліотеки Bluetooth</string>
     <string name="root_access_denied">Root-доступ було відмовлено. Будь ласка, надайте root-дозволи.</string>
     <string name="troubleshooting_steps">Кроки Усунення Несправностей</string>
-    <string name="hearing_test_value_instruction">Будь ласка, введіть значення втрат у дБНС</string>
     <string name="about">Про додаток</string>
     <string name="model_name">Назва Моделі</string>
     <string name="model_number">Номер Моделі</string>
@@ -198,9 +193,6 @@
     <string name="version">Версія</string>
     <string name="hearing_health">Здоров\'я Слуху</string>
     <string name="hearing_protection">Захист Слуху</string>
-    <string name="workspace_use">Використання На Робочому Місці</string>
-    <string name="ppe">Захист EN 352</string>
-    <string name="workspace_use_description">Захист EN 352 обмежує максимальний рівень медіа до 82 дБА та відповідає застосовним стандартам EN 352 для особистого захисту слуху.</string>
     <string name="environmental_noise">Навколишній Шум</string>
     <string name="reconnect_to_last_device">Перепідключитися до останнього підключеного пристрою</string>
     <string name="disconnect">Відʼєднатися</string>

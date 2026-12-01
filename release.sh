@@ -9,6 +9,16 @@
 #   ./release.sh upload     make that release from what build/release/ already holds, without
 #                           building again: for when those very files have just been tried out.
 #   ... --replace           (after publish or upload) replace a version published before.
+#   ./release.sh sent-to-play
+#                           note that this version's Play bundle went to Google Play (in
+#                           docs/releases/play.txt, to commit), so it is never replaced.
+#
+# The phone app comes in two builds from the same source and key (android/app/build.gradle.kts):
+# the full build, published on GitHub as the APK, and the Play build, an app bundle in
+# build/play/ for uploading to Google Play by hand. The bundle is never published on GitHub.
+#
+# Google Play refuses a version code it has seen before, so a version whose bundle went to Play
+# is never replaced: raise the version instead.
 #
 # A version that was published before is never changed unless asked, with `--replace` after
 # publish or upload: then that release's phone and Mac files and its notes are replaced, and its
@@ -40,23 +50,46 @@ version="$(value major).$(value minor).$(value patch)"
 [ "$stage" = "stable" ] || version="$version-$stage.$(value build)"
 
 out="build/release"
+play="build/play"
+played="docs/releases/play.txt"
+code="$(./gradlew -q printAppVersion 2>/dev/null | sed -n 's/^VERSION_CODE=//p' | head -1)"
+
+if [ "$1" = "sent-to-play" ]; then
+    [ -s "$play/OpenGarden-$version-play.aab" ] || { echo "No Play bundle for $version in $play: build it first." >&2; exit 1; }
+    grep -q "^$version " "$played" 2>/dev/null && { echo "$version is noted as sent to Play already."; exit 0; }
+    echo "$version ${code:-?} $(date +%Y-%m-%d)" >> "$played"
+    echo "Noted: $version (version code ${code:-?}) went to Google Play. Commit $played."
+    exit 0
+fi
+
 if [ "$1" != "upload" ]; then
-rm -rf "$out"
-mkdir -p "$out"
+rm -rf "$out" "$play"
+mkdir -p "$out" "$play"
 
 echo "==> Tests"
 ./gradlew -q :core:test :ui:testDebugUnitTest
 
-echo "==> Phone app"
-rm -f android/app/build/outputs/apk/release/app-release.apk
-./gradlew -q :android:app:assembleRelease
-apk="android/app/build/outputs/apk/release/app-release.apk"
+echo "==> Phone app (the full build, for GitHub)"
+rm -f android/app/build/outputs/apk/full/release/app-full-release.apk
+./gradlew -q :android:app:assembleFullRelease
+apk="android/app/build/outputs/apk/full/release/app-full-release.apk"
 [ -f "$apk" ] || { echo "No release key, so no signed phone app: see the top of this script. The debug build is never published." >&2; exit 1; }
 apksigner="$(ls -d "${ANDROID_HOME:-$HOME/Library/Android/sdk}"/build-tools/*/apksigner 2>/dev/null | sort -V | tail -1)"
 [ -n "$apksigner" ] || { echo "No apksigner (Android build tools) to check the phone app's signature with." >&2; exit 1; }
 certificate="$("$apksigner" verify --print-certs "$apk")" || { echo "The phone app's signature doesn't verify." >&2; exit 1; }
 echo "$certificate" | grep -q "CN=Android Debug" && { echo "The phone app is signed with a debug key: a release needs the release key." >&2; exit 1; }
 cp "$apk" "$out/OpenGarden-$version-android.apk"
+
+echo "==> Phone app (the Play build, for Google Play)"
+rm -f android/app/build/outputs/bundle/playRelease/app-play-release.aab
+./gradlew -q :android:app:bundlePlayRelease
+aab="android/app/build/outputs/bundle/playRelease/app-play-release.aab"
+[ -s "$aab" ] || { echo "No Play bundle was built." >&2; exit 1; }
+jarsigner -verify "$aab" >/dev/null 2>&1 || { echo "The Play bundle's signature doesn't verify." >&2; exit 1; }
+# Nothing of the helper may be in it: Google Play doesn't allow it.
+unzip -p "$aab" 'base/dex/*.dex' | strings | grep -q 'Ldev/opengarden/helper/daemon/Main;\|Ldev/opengarden/helper/PairingService;' &&
+    { echo "The Play bundle carries the helper: it must not." >&2; exit 1; }
+cp "$aab" "$play/OpenGarden-$version-play.aab"
 
 echo "==> Mac app"
 sh mac/bundle.sh
@@ -77,7 +110,7 @@ hdiutil create -volname "OpenGarden" -srcfolder "$stage" -fs HFS+ -format UDZO -
 
 (cd "$out" && shasum -a 256 OpenGarden-* > SHA256SUMS.txt)
 echo "==> Built $version:"
-ls -lh "$out" | awk 'NR>1 {print "    " $5 "  " $9}'
+ls -lh "$out" "$play"/*.aab | awk 'NF>5 {print "    " $5 "  " $9}'
 fi
 
 [ "$1" = "publish" ] || [ "$1" = "upload" ] || exit 0
@@ -91,6 +124,7 @@ notes="docs/releases/$version.md"
 
 if gh release view "v$version" >/dev/null 2>&1; then
     [ "$2" = "--replace" ] || { echo "v$version is published already. To replace its files and move its tag, run again with --replace; or raise the version." >&2; exit 1; }
+    ! grep -q "^$version " "$played" 2>/dev/null || { echo "v$version went to Google Play ($played), which never takes the same version twice: raise the version instead." >&2; exit 1; }
     # Published before under this version: the same release gets these files in place of its
     # own earlier ones, and these notes, and its tag moves to this commit, so that the source
     # behind the tag is the source of the files. Files this script doesn't build (the Windows
