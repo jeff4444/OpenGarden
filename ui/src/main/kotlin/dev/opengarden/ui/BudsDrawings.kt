@@ -78,7 +78,7 @@ enum class BudsPart(val shape: Size) {
     PAIR(Size(400f, 300f)),
     LEFT(Size(400f, 300f)),
     RIGHT(Size(400f, 300f)),
-    CASE(Size(300f, 400f)),
+    CASE(Size(320f, 380f)),
 }
 
 /** Pixel Buds in their colour, drawn to fit inside [modifier]'s bounds (the pair, unless [part] says). */
@@ -299,9 +299,9 @@ internal fun DrawScope.bud(colour: BudsColour, dark: Boolean, c: Offset, r: Floa
 }
 
 /**
- * The case's outline, shut, [w] across with its foot at [foot]: an egg standing up, taller than it
- * is wide (Google gives 63.3 by 49.9 mm), domed above and below with a short straight side
- * between.
+ * The case's outline, shut, [w] across with its foot at [foot]: an egg standing up, 1.17 times as
+ * tall as it is wide and as round below as above, a little fuller than an ellipse (measured off a
+ * photo of the real one; Google's 63.3 by 49.9 mm counts its hinge).
  */
 private fun pebble(cx: Float, foot: Float, w: Float): RoundRect {
     val h = CASE_HEIGHT * w
@@ -310,14 +310,14 @@ private fun pebble(cx: Float, foot: Float, w: Float): RoundRect {
         Rect(cx - half, foot - h, cx + half, foot),
         topLeft = CornerRadius(half, 0.42f * h),
         topRight = CornerRadius(half, 0.42f * h),
-        bottomRight = CornerRadius(half, 0.44f * h),
-        bottomLeft = CornerRadius(half, 0.44f * h),
+        bottomRight = CornerRadius(half, 0.42f * h),
+        bottomLeft = CornerRadius(half, 0.42f * h),
     )
 }
 
 /** How tall the case is for its width, and how far down its seam is. */
-private const val CASE_HEIGHT = 1.27f
-private const val SEAM = 0.42f
+private const val CASE_HEIGHT = 1.17f
+private const val SEAM = 0.35f
 
 /** Shades [shape] as the case's shell: lit from the upper left, turning into shade below, with light bounced up from the table. */
 private fun DrawScope.shell(shape: Path, colour: BudsColour, dark: Boolean, cx: Float, top: Float, foot: Float, w: Float) {
@@ -357,7 +357,7 @@ private fun DrawScope.statusLight(at: Offset, w: Float) {
 
 /**
  * The case, shut, [w] across with its foot at [foot] and centred on [cx]: a smooth pebble, its
- * seam a little above the middle (seen a little from above, so it bows down slightly), and
+ * seam a third of the way down (seen a little from above, so it bows down slightly), and
  * the status light under it.
  */
 internal fun DrawScope.closedCase(colour: BudsColour, dark: Boolean, cx: Float, foot: Float, w: Float) {
@@ -376,7 +376,7 @@ internal fun DrawScope.closedCase(colour: BudsColour, dark: Boolean, cx: Float, 
     rotate(-12f, Offset(cx - 0.2f * w, top + 0.17f * h)) {
         softOval(Offset(cx - 0.2f * w, top + 0.17f * h), 0.22f * w, 0.08f * w, Color.White.copy(alpha = 0.3f + 0.2f * (1f - colour.shell.luminance())))
     }
-    statusLight(Offset(cx, seam + 0.12f * h), w)
+    statusLight(Offset(cx, seam + 0.09f * h), w)
 }
 
 /**
@@ -465,8 +465,8 @@ internal fun DrawScope.openCase(colour: BudsColour, dark: Boolean, cx: Float, fo
                 Rect(cx - half, seam, cx + half, foot),
                 topLeft = CornerRadius.Zero,
                 topRight = CornerRadius.Zero,
-                bottomRight = CornerRadius(half, 0.44f * h),
-                bottomLeft = CornerRadius(half, 0.44f * h),
+                bottomRight = CornerRadius(half, 0.42f * h),
+                bottomLeft = CornerRadius(half, 0.42f * h),
             ),
         )
     }

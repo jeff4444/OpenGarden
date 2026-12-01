@@ -108,7 +108,7 @@ fun DrawScope.budsTakingOut(t: Float, colour: BudsColour, colors: Palette) {
     val h = box.height
     val dark = colors.isDark
     // The case, standing at 71% across with its foot a little above the bottom.
-    val caseW = 0.29f * w
+    val caseW = 0.31f * w
     val cx = box.left + 0.71f * w
     val foot = box.top + 0.88f * h
     // Where the buds end up: the pair as it is drawn on its own, about 28% across.
