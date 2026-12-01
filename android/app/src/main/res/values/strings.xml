@@ -461,7 +461,7 @@
     <string name="connect">Connect</string>
     <string name="show_prox_card">Show card</string>
     <string name="hide_prox_card">Hide card</string>
-    <string name="use_video_loop">Play a looping video</string>
+    <string name="use_case_animation">Play the case animation</string>
     <string name="proximity_card">Proximity card</string>
     <string name="proximity_card_description">Show a popup when you open the charging case near your phone.</string>
     <string name="show_connect_button">Show connect button</string>

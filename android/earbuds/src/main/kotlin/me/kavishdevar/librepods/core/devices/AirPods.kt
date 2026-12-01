@@ -19,7 +19,6 @@
 package me.kavishdevar.librepods.core.devices
 
 import androidx.annotation.DrawableRes
-import androidx.annotation.RawRes
 import kotlinx.serialization.Serializable
 import me.kavishdevar.librepods.core.R
 
@@ -67,7 +66,6 @@ data class AirPodsSpec(
     // Each pod on its own, for the page's left / right / case battery header.
     @DrawableRes val leftImageRes: Int? = null,
     @DrawableRes val rightImageRes: Int? = null,
-    @RawRes val videoResId: Int = R.raw.airpods_pro_2_prox_loop,
     val baseCapabilities: Set<BaseCapability>,
 )
 

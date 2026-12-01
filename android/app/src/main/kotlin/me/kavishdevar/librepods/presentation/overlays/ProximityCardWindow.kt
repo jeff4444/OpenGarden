@@ -63,15 +63,17 @@ class ProximityCardWindow(
     private var spec by mutableStateOf(AirPodsSpecs.getSpec(AirPodsModel.AIRPODS_PRO_3))
     private var images by mutableStateOf(null as CardImages?)
 
-    /** The card's pictures; [videoResId] 0 means none, and the pictures are shown instead. */
+    /**
+     * The card's pictures for a device that isn't AirPods, and its own animation; with neither
+     * animation, the card animates the pictures as it does AirPods'.
+     */
     data class CardImages(
         val primaryImageRes: Int = 0,
         val caseImageRes: Int? = null,
-        val videoResId: Int = 0,
         // Pictures drawn in code, in place of the two above (Pixel Buds).
         val primaryPicture: androidx.compose.ui.graphics.painter.Painter? = null,
         val casePicture: androidx.compose.ui.graphics.painter.Painter? = null,
-        // An animation drawn in Compose, ahead of the video.
+        // An animation drawn in Compose (Pixel Buds); AirPods get the case animation made from their pictures.
         val animation: (@androidx.compose.runtime.Composable (androidx.compose.ui.Modifier) -> Unit)? = null,
     )
     private var onConnect: () -> Unit = {}
@@ -284,7 +286,6 @@ class ProximityCardWindow(
 
                         primaryImageRes = images?.primaryImageRes ?: spec.primaryImageRes,
                         caseImageRes = images?.caseImageRes ?: spec.caseImageRes,
-                        videoResId = images?.videoResId ?: spec.videoResId,
                         primaryPicture = images?.primaryPicture,
                         casePicture = images?.casePicture,
                         animation = images?.animation,

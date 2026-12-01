@@ -23,6 +23,8 @@ data class ProximityCardSettings(
 
     val centerOnTablet: Boolean = true,
 
+    // The case animation, or the still pictures when off. Named from when it was a video; the
+    // name stays so saved settings still read.
     val useVideo: Boolean = true,
 
     val requireBothBudsInCase: Boolean = true,

@@ -85,10 +85,13 @@ import java.time.ZoneId
 /**
  * Draws screens to pictures without opening a window: for looking at a change, and for holding
  * the built screens up against the agreed design. Run with ./gradlew :mac:snapshots or
- * :windows:snapshots; the second argument says which computer's screens ("mac", "windows").
+ * :windows:snapshots; the second argument says which computer's screens ("mac", "windows"), or
+ * "case" for the phone's case card (./gradlew :mac:snapshots --args="<folder> case").
  */
 fun main(args: Array<String>) {
     val folder = File(args.firstOrNull() ?: "snapshots").apply { mkdirs() }
+    // The phone's case card animation, which is drawn by shared code, so it can be looked at here.
+    if (args.getOrNull(1) == "case") return CaseSnapshots.draw(folder)
     val windows = args.getOrNull(1) == "windows"
     val desktop = if (windows) Desktop.Windows else Desktop.Mac
     fun render(width: Int, height: Int, scale: Float, dark: Boolean = false, pointer: Offset? = null, content: @Composable () -> Unit): ByteArray {
