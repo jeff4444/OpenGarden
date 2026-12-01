@@ -11,7 +11,7 @@
   <img src="https://img.shields.io/badge/macOS-13%2B-000000?logo=apple&logoColor=white" alt="macOS 13+">
   <img src="https://img.shields.io/badge/Windows-10%2B-0078D4?logo=windows&logoColor=white" alt="Windows 10+">
   <br>
-  <a href="https://github.com/jeff4444/OpenGarden/releases"><img src="https://img.shields.io/badge/release-1.0.0--beta.4-1A7F45" alt="Release 1.0.0-beta.4"></a>
+  <a href="https://github.com/jeff4444/OpenGarden/releases"><img src="https://img.shields.io/badge/release-1.0.0--beta.5-1A7F45" alt="Release 1.0.0-beta.5"></a>
   <img src="https://img.shields.io/badge/licence-GPL--3.0-blue" alt="GPL-3.0">
   <img src="https://img.shields.io/badge/accounts%20%26%20servers-none-1A7F45" alt="No accounts or servers">
   <a href="https://github.com/sponsors/jeff4444"><img src="https://img.shields.io/badge/sponsor-%E2%9D%A4-DB61A2?logo=githubsponsors&logoColor=white" alt="Sponsor"></a>
