@@ -131,9 +131,38 @@ Your AirPods go where you are, by one ladder of rules that runs on every device,
 3. **Notifications and other short sounds never move them.** A chime plays where it is.
 4. **With nothing playing**, they follow the device you're using, but only when the device that
    has them says nobody's using it.
+5. **In your ears (or just out of the case) with no device connected**, exactly one device
+   connects them, taking turns so two never race: the one playing, then the one you're using, then
+   the one that had them last, then a phone. The rest stand down; if the first fails, the next tries.
 
 The AirPods' own broadcast says which device has them, so a device that can't hear the one with
 the AirPods never treats them as free.
+
+### It checks and fixes itself
+
+Every device checks its AirPods every few seconds, beside the rules. Nothing is done about a gap
+until it has lasted a few seconds, each fix is tried a few times with longer waits in between, and
+every check and fix goes in the hand-off log with its reason.
+
+- **Connected means fully connected.** Connected but with the Bluetooth link gone: the stale
+  connection is dropped. In your ears with the link up but no sound: the sound is connected. The
+  sound connected but not playing out of them, just after they came: they're made the output. On
+  the phone, the AirPods' own control channel is reopened if it closed.
+- **The device that has them is the one that says so.** The AirPods' broadcast names the device
+  with their sound. A device with only a link stops counting them as its own, so playing something
+  there still brings them over.
+- **The right device has them.** Taken mid-song by a device that then does nothing with them, they
+  go back to the device that was playing, and it plays on. Not if you chose that device ("Bring
+  them here"), or took them straight back.
+- **Every move is checked.** A move that says it worked must, within seconds, have the AirPods
+  connected, playing out of them, and named by their broadcast. If not, it's tried once more.
+- **Nothing stays stuck**: speakers left silent, a song left paused for a move that never came, a
+  device that says forever that it's taking them, waits left over when the clock changed.
+- **What it can't fix, it says**: "Your AirPods are connected but not playing here" or "Couldn't
+  connect your AirPods to this phone", with a tap to try again. On a Mac or PC, the same words show
+  in the AirPods' line, and "Bring them here" tries again.
+- **Share hand-off log** (phone, in the hand-off settings) sends the log through the share sheet.
+  It has no names or contents in it.
 
 - **Three switches, the same on every device:** "Come here when something plays", "Even from a
   device that is playing", and "Follow the device I'm using".

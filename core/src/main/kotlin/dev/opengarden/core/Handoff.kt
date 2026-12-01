@@ -37,11 +37,37 @@ package dev.opengarden.core
  *    the device can't tell is media must keep going 1.5 s first, which chimes don't.
  * 4. **Idle.** With nothing playing anywhere, they follow the device the person is using, so
  *    pressing play is instant, but only when the device that has them says nobody is using it.
+ * 5. **Worn, and no device has them** (in the ears, or a bud just out of the case as a phone saw,
+ *    their broadcast naming no device, for a few seconds): exactly one device connects them. Each
+ *    device waits its turn, so two never try at once, and says TAKING when it starts, which stops
+ *    the rest (they say they stand down); if it fails, the next in turn tries. First the device
+ *    playing (or on a call), then the device in use, then the device that had them last, then any
+ *    device, phones first, a Mac next, a PC last. (A phone used to connect at once on seeing a bud
+ *    leave the case; two phones both did, and the AirPods went to whichever won.)
  *
  * What the device that has them is doing comes from that device itself (its word over the garden,
  * or its beacon) and from the earbuds' own broadcast, which says whether their device plays or is
  * on a call and which device it is. When the broadcast names a device that hasn't said anything,
  * nothing is assumed: they're never "free", and a sound here must win as over a playing device.
+ *
+ * **Beside the rules, every device checks itself** every look ([HandoffEngine], [HealthCheck]),
+ * and puts right what it finds, each gap only once it has lasted a few seconds, with growing waits
+ * and a few tries at most, every step written to the hand-off log:
+ * - **Connected means fully connected.** Counted as connected with the system's link down: the
+ *   stale connection is dropped. Link up and worn but no sound connected: the sound is connected.
+ *   Sound connected but not the output, just after they came: made the output. Link up but the
+ *   AirPods' control channel down (a phone): opened.
+ * - **The holder is real.** The earbuds' broadcast names the device that has their sound. A device
+ *   with only a link, while the broadcast names another, stops counting them as its own (so a
+ *   sound there can still take them); one the broadcast names counts them as here.
+ * - **The right device has them.** Taken mid-song, unasked, by a device that then does nothing
+ *   with them, the device that was playing takes them back and plays on, unless the person chose
+ *   that device ("Bring them here") or it took them straight back (the overrule).
+ * - **Every take is checked.** A take that says it worked must, within seconds, have them here,
+ *   as the output, and named by their broadcast; if not, it is tried once more, then given up.
+ * - **Nothing stays stuck**: a device saying TAKING for longer than any take lasts, speakers left
+ *   silent, a song held for a give-way that never happened, waits left over when the clock went back.
+ * - **What can't be fixed is said**, with a way to try again ([Trouble]).
  */
 object Handoff {
     /** What the device that has the earbuds is doing, from the best information to hand. */
@@ -55,6 +81,8 @@ object Handoff {
         val takeFromBusy: Boolean = true,
         /** Bring them to the device in use while nothing plays. */
         val follow: Boolean = true,
+        /** Connect them when they're worn and no device has them (rung 5). */
+        val connectWhenFree: Boolean = true,
     )
 
     /** What one device can see at one moment. Times are in milliseconds. */
@@ -89,6 +117,10 @@ object Handoff {
         ALREADY_HERE, NOT_WORN, NOTHING_PLAYING, SWITCHED_OFF,
         HOST_ON_CALL, HOST_PLAYING, NOT_STARTED_BY_PERSON, OVERRULED, DID_NOT_COME, ANOTHER_TAKING,
         PLAY_STARTED, SOUND_LASTED, NEWEST_PLAY, IN_USE_HERE,
+        /** Worn, and no device has them (rung 5). */
+        NOBODY_HAS_THEM,
+        /** Taken from this device mid-song by one that then did nothing with them. */
+        TAKE_BACK,
     }
 
     sealed interface Decision {
@@ -191,6 +223,12 @@ object Handoff {
         }
 
         fun active(now: Long): Boolean = now < until
+
+        /** Forgets it all (the clock went back, and "until" may be far ahead). */
+        fun reset() {
+            tookFromBusyAt = Long.MIN_VALUE
+            until = Long.MIN_VALUE
+        }
 
         companion object {
             /**

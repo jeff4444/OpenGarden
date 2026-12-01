@@ -204,6 +204,13 @@ class AppleDevice(
         super.disconnectAudio()
     }
 
+    // Taking the music link down and up again (to make them the output) is ours too: not the user
+    // disconnecting them in Android's settings.
+    override fun reconnectA2dp() {
+        audioDisconnectedByUsAt = SystemClock.elapsedRealtime()
+        super.reconnectA2dp()
+    }
+
     override fun disconnectByUser() {
         Log.i(TAG, "disconnected by the user; holding off reconnecting until they connect again")
         _settings.update { it.copy(stayDisconnected = true) }

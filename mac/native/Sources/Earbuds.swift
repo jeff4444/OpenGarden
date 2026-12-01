@@ -4,12 +4,22 @@
 // macOS comes from the hand-off helper built in the LibrePods fork (Audio, Adverts, Media).
 //
 //   earbuds.watch {address?}      start reporting; address picks the AirPods if there are several
-//   -> earbuds.seen {found, name, address, here, heardAgo, worn, state, holder, playing, sinceInput, bluetooth}
-//                                 ten times a second: everything the engine needs to see
+//   -> earbuds.seen {found, name, address, here, heardAgo, worn, state, holder, playing, sinceInput, bluetooth,
+//                    link, audio, output, quieted, holderIsMe}
+//                                 ten times a second: everything the engine needs to see. For its health
+//                                 checks: link, the Bluetooth connection is up; audio, their sound output
+//                                 is there; output, it is the default output; quieted, this Mac's speakers
+//                                 are silenced by hand-off; holderIsMe, whether the broadcast names this Mac
+//                                 (the end of its own Bluetooth address; "no" only once a "yes" was seen)
 //   earbuds.take {}               connect them here and make them the sound output
 //   -> earbuds.took {ok, seconds, why}
 //   earbuds.release {}            let them go
+//   earbuds.repair {what}         put one missing piece right: "audio" (connected without a sound output:
+//                                 the connection is closed and opened again), "route" (their output is
+//                                 there but isn't the default: made the default); "control" and "forget"
+//                                 are a phone's, and do nothing here
 //   media.pause {}                pause what is playing
+//   media.play {}                 carry on what was paused (the earbuds came back)
 //   speakers.quiet {on}           silence this Mac's own speakers, or let them sound again
 //   beacon.say {uuid?}            broadcast this (nothing, if missing)
 //   beacon.listen {uuids}         report these when heard
@@ -34,6 +44,11 @@ final class Earbuds: NSObject {
     private var takeStarted = Date()
     private var quieted: AudioObjectID?
     private var quietTries = 0
+    private var ownTail: String?
+    private var ownTailAt = Date.distantPast
+    private var ownTailProven = false
+    private var soundAt = Date.distantPast
+    private var sound: (connected: Bool, output: Bool) = (false, false)
 
     /// Sounds that aren't the person playing something. macOS names some of these processes with a
     /// bundle id and some without (the notification sound on macOS 27 comes from a process called
@@ -81,7 +96,12 @@ final class Earbuds: NSObject {
             if let device = shared.device, device.isConnected() { device.closeConnection() }
             answer([:])
         }
+        Bridge.on("earbuds.repair") { ask, answer in
+            shared.repair(ask["what"] as? String ?? "")
+            answer([:])
+        }
         Bridge.on("media.pause") { _, answer in answer(["ok": Media.pause()]) }
+        Bridge.on("media.play") { _, answer in answer(["ok": Media.play()]) }
         Bridge.on("speakers.quiet") { ask, answer in
             shared.quiet(ask["on"] as? Bool ?? false)
             answer([:])
@@ -190,13 +210,35 @@ final class Earbuds: NSObject {
             seen["name"] = device.name ?? "AirPods"
             seen["address"] = (device.addressString ?? "").uppercased().replacingOccurrences(of: "-", with: ":")
             seen["here"] = device.isConnected()
+            // For the health checks: the connection itself, and their sound output (looked at twice a second).
+            seen["link"] = device.isConnected()
+            if Date().timeIntervalSince(soundAt) > 0.5 {
+                soundAt = Date()
+                let theirs = theirOutput()
+                sound = (theirs != nil, theirs != nil && Audio.defaultOutput()?.id == theirs?.id)
+            }
+            seen["audio"] = sound.connected
+            seen["output"] = sound.output
         }
+        seen["quieted"] = quieted != nil
         let age = Date().timeIntervalSince(advertAt)
         seen["heardAgo"] = age < 3600 ? Int(age * 1000) : -1
         if let advert {
             seen["worn"] = advert.worn
             seen["state"] = Int(advert.state.raw)
-            seen["holder"] = [UInt8](advert.tail)[4...6].map { String(format: "%02x", $0) }.joined()
+            let holder = [UInt8](advert.tail)[4...6].map { String(format: "%02x", $0) }.joined()
+            seen["holder"] = holder
+            // "No" only once a "yes" has shown this Mac's address reads as the AirPods write it: one that
+            // read otherwise must never take itself for another device. Until then the engine learns
+            // its name for itself, as before.
+            if advert.state.raw != 0, let own = ownTailNow() {
+                if holder == own {
+                    ownTailProven = true
+                    seen["holderIsMe"] = true
+                } else if ownTailProven {
+                    seen["holderIsMe"] = false
+                }
+            }
         }
         let sound = Self.sounding()
         seen["playing"] = sound.playing
@@ -205,6 +247,49 @@ final class Earbuds: NSObject {
         let idle = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!)
         seen["sinceInput"] = Int(idle * 1000)
         Bridge.say("earbuds.seen", seen)
+    }
+
+    /// The end of this Mac's own Bluetooth address ("0cc519"): how the AirPods name the device that has them.
+    private func ownTailNow() -> String? {
+        if ownTail == nil || Date().timeIntervalSince(ownTailAt) > 60 {
+            ownTailAt = Date()
+            if let address = IOBluetoothHostController.default()?.addressAsString() {
+                let hex = address.lowercased().filter { $0.isHexDigit }
+                if hex.count == 12 { ownTail = String(hex.suffix(6)) }
+            }
+        }
+        return ownTail
+    }
+
+    /// Their sound output, when macOS has one for them.
+    private func theirOutput() -> Audio.Device? {
+        guard let name = device?.name else { return nil }
+        return Audio.outputs().first { $0.bluetooth && Self.plain($0.name) == Self.plain(name) }
+    }
+
+    // MARK: Putting right
+
+    /// What the engine's health check asks for, once a gap has lasted a few seconds.
+    private func repair(_ what: String) {
+        guard let device, !taking else { return }
+        switch what {
+        case "route":
+            if let theirs = theirOutput() {
+                Self.diag("making them the sound output, as hand-off's check asked")
+                Audio.setDefaultOutput(theirs.id)
+            }
+        case "audio":
+            // Connected, but macOS gave them no sound output: close the connection and open it again.
+            guard device.isConnected() else { return }
+            Self.diag("connected without a sound output: connecting them again, as hand-off's check asked")
+            device.closeConnection()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+                guard let self, let device = self.device, !device.isConnected() else { return }
+                _ = device.openConnection(self)
+            }
+        default:
+            break
+        }
     }
 
     // MARK: Taking
