@@ -3,7 +3,7 @@ import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 // What the Mac app and the Windows app share: the screens in ui/ (which hold no platform code),
 // compiled here for the desktop; the window's own screens and the menu-bar or tray panel; and the
 // workings around each app's native layer (clipboard, hand-off, the app itself). Each app adds
-// only what its system makes different. Pictures and the font are the phone app's own files.
+// only what its system makes different. The AirPods pictures and the font are the phone app's own files.
 plugins {
     alias(libs.plugins.kotlin.jvm)
     alias(libs.plugins.compose.multiplatform)
@@ -15,15 +15,12 @@ java {
     targetCompatibility = JavaVersion.VERSION_17
 }
 
-// The earbuds renders, phone fronts and Inter, gathered from where the phone app keeps them.
+// The AirPods renders and Inter, gathered from where the phone app keeps them. Pixel Buds and
+// phones are drawn in code (ui/), so there are no files of them.
 val gatherPictures = tasks.register<Sync>("gatherPictures") {
     into(layout.buildDirectory.dir("generated/pictures"))
     from("../android/earbuds/src/main/res-apple/drawable-nodpi") {
         include("img_airpods_*_buds.png", "img_airpods_max_*.png")
-        into("pictures")
-    }
-    from("../android/app/src/main/res/drawable-nodpi") {
-        include("img_pixel_buds_pro_2_*.png", "img_phone_*.webp")
         into("pictures")
     }
     from("../android/app/src/main/res/font") {

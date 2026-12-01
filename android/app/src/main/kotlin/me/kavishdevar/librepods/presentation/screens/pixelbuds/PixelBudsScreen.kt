@@ -18,12 +18,12 @@
 
 package me.kavishdevar.librepods.presentation.screens.pixelbuds
 
-import androidx.annotation.RawRes
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -31,7 +31,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -64,12 +63,10 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import com.airbnb.lottie.compose.LottieAnimation
-import com.airbnb.lottie.compose.LottieCompositionSpec
-import com.airbnb.lottie.compose.LottieConstants
-import com.airbnb.lottie.compose.rememberLottieComposition
+import dev.opengarden.ui.BudsColour
+import dev.opengarden.ui.BudsFitting
+import dev.opengarden.ui.HeadGesture
 import kotlinx.coroutines.delay
-import me.kavishdevar.librepods.R
 import me.kavishdevar.librepods.core.bluetooth.maestro.Proto
 import me.kavishdevar.librepods.core.devices.ConnectionState
 import me.kavishdevar.librepods.core.devices.PixelBudsDevice
@@ -91,7 +88,6 @@ import me.kavishdevar.librepods.presentation.components.primitives.StyledScaffol
 import me.kavishdevar.librepods.presentation.components.primitives.StyledSlider
 import me.kavishdevar.librepods.presentation.components.primitives.styledListItem
 import me.kavishdevar.librepods.presentation.components.primitives.styledToggle
-import me.kavishdevar.librepods.presentation.overlays.LoopingVideoView
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -134,12 +130,13 @@ fun PixelBudsScreen(
             Spacer(modifier = Modifier.height(topPadding))
 
             Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                val colors = PixelBudsArt.colors()
                 BatteryView(
                     batteryList = state.battery,
-                    primaryImageRes = PixelBudsArt.buds(metadata),
-                    caseImageRes = PixelBudsArt.case(metadata),
-                    leftImageRes = PixelBudsArt.leftBud(metadata),
-                    rightImageRes = PixelBudsArt.rightBud(metadata),
+                    primary = remember(metadata.sku, colors) { PixelBudsArt.buds(metadata, colors) },
+                    caseImage = remember(metadata.sku, colors) { PixelBudsArt.case(metadata, colors) },
+                    left = remember(metadata.sku, colors) { PixelBudsArt.leftBud(metadata, colors) },
+                    right = remember(metadata.sku, colors) { PixelBudsArt.rightBud(metadata, colors) },
                     caseIconRes = PixelBudsArt.caseIcon,
                 )
             }
@@ -179,7 +176,7 @@ fun PixelBudsScreen(
                 }
                 Balance(device, state)
 
-                FitTestSection(device, metadata.sku)
+                FitTestSection(device, PixelBudsArt.colour(metadata))
 
                 SoundLevel(device, state)
 
@@ -188,7 +185,7 @@ fun PixelBudsScreen(
                     flagToggle(device, state, PixelBudsSetting.MULTIPOINT, "Multipoint", "Stays connected to two devices at once")
                 }
 
-                HeadGestures(device, state)
+                HeadGestures(device, state, PixelBudsArt.colour(metadata))
 
                 StyledList(title = "Case sounds") {
                     flagToggle(device, state, PixelBudsSetting.BUD_RETURN_SOUND, "Bud return sound", "Chimes when a bud goes back in the case")
@@ -429,7 +426,7 @@ private fun Balance(device: PixelBudsDevice, state: PixelBudsState) {
 }
 
 @Composable
-private fun FitTestSection(device: PixelBudsDevice, sku: Int?) {
+private fun FitTestSection(device: PixelBudsDevice, colour: BudsColour) {
     val context = LocalContext.current
     val test = remember(device) { PixelBudsFitTest(context.applicationContext, device) }
     val s = test.state.collectAsState().value
@@ -457,10 +454,11 @@ private fun FitTestSection(device: PixelBudsDevice, sku: Int?) {
         }
     }
     val needsFixing = listOfNotNull(s.left, s.right).any { it.grade == PixelBudsFitResult.Grade.ADJUST || it.grade == PixelBudsFitResult.Grade.CHANGE_TIPS }
-    AnimatedVisibility(visible = (s.running || needsFixing) && (sku == null || sku == 10)) {
-        LoopingVideoView(
-            videoResId = R.raw.pixel_buds_fitting_hazel,
-            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp))
+    AnimatedVisibility(visible = s.running || needsFixing) {
+        BudsFitting(
+            colour = colour,
+            colors = PixelBudsArt.colors(),
+            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(MaterialTheme.colorScheme.surfaceContainer)
         )
     }
 }
@@ -509,7 +507,7 @@ private fun SoundLevel(device: PixelBudsDevice, state: PixelBudsState) {
 }
 
 @Composable
-private fun HeadGestures(device: PixelBudsDevice, state: PixelBudsState) {
+private fun HeadGestures(device: PixelBudsDevice, state: PixelBudsState, colour: BudsColour) {
     var on by remember { mutableStateOf(false) }
     var last by remember { mutableStateOf<Pair<Int, Long>?>(null) }  // the last recognised gesture
     var moving by remember { mutableStateOf<PixelBudsHeadGesture?>(null) }
@@ -554,7 +552,12 @@ private fun HeadGestures(device: PixelBudsDevice, state: PixelBudsState) {
         var nod by remember { mutableStateOf(true) }
         LaunchedEffect(Unit) { while (true) { delay(4000); nod = !nod } }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            LottieLoop(if (nod) R.raw.pixel_buds_head_nod else R.raw.pixel_buds_head_shake, Modifier.weight(1f).clip(RoundedCornerShape(24.dp)))
+            HeadGesture(
+                nod = nod,
+                colour = colour,
+                colors = PixelBudsArt.colors(),
+                modifier = Modifier.weight(1f).clip(RoundedCornerShape(24.dp)).background(MaterialTheme.colorScheme.surfaceContainer)
+            )
         }
     }
 }
@@ -563,16 +566,6 @@ private fun gestureName(value: Int) = when (value) {
     PixelBudsHeadGesture.NOD -> "Nod"
     PixelBudsHeadGesture.SHAKE -> "Shake"
     else -> "Gesture $value"
-}
-
-@Composable
-private fun LottieLoop(@RawRes resId: Int, modifier: Modifier = Modifier) {
-    val composition by rememberLottieComposition(LottieCompositionSpec.RawRes(resId))
-    LottieAnimation(
-        composition = composition,
-        iterations = LottieConstants.IterateForever,
-        modifier = modifier.aspectRatio(412f / 300f)
-    )
 }
 
 @Composable

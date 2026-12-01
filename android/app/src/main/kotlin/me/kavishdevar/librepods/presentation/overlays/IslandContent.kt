@@ -97,9 +97,10 @@ fun IslandContent(
     onAdaptiveStrengthChanged: (Int) -> Unit,
 
     // The device's picture, and the monochrome icon used instead when the settings ask for one;
-    // null keeps the AirPods ones.
+    // null keeps the AirPods ones. [image], a picture drawn in code (Pixel Buds), comes before [imageRes].
     @androidx.annotation.DrawableRes imageRes: Int? = null,
     @androidx.annotation.DrawableRes monochromeIconRes: Int? = null,
+    image: androidx.compose.ui.graphics.painter.Painter? = null,
 ) {
     val density = LocalDensity.current
 
@@ -359,14 +360,19 @@ fun IslandContent(
                             )
                         }
                     } else {
-                        Image(
-                            bitmap = ImageBitmap.imageResource(imageRes ?: coreR.drawable.img_airpods_pro_2_buds),
-                            contentDescription = null,
-                            modifier = Modifier
-                                .heightIn(max = 64.dp)
-                                .aspectRatio(1f)
-                                .fillMaxHeight(0.8f)
-                        )
+                        val pictureModifier = Modifier
+                            .heightIn(max = 64.dp)
+                            .aspectRatio(1f)
+                            .fillMaxHeight(0.8f)
+                        if (image != null) {
+                            Image(painter = image, contentDescription = null, modifier = pictureModifier)
+                        } else {
+                            Image(
+                                bitmap = ImageBitmap.imageResource(imageRes ?: coreR.drawable.img_airpods_pro_2_buds),
+                                contentDescription = null,
+                                modifier = pictureModifier
+                            )
+                        }
                     }
                 }
 

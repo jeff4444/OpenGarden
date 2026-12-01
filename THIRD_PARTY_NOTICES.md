@@ -34,13 +34,15 @@ it lacks the camera, pairing-code and helper libraries above).
 
 ## Pictures of devices
 
-- **AirPods and Pixel Buds:** the renders LibrePods ships, and Google's Pixel Buds artwork as
-  described in `android/app/.../components/pixelbuds/PixelBudsArt.kt`.
-- **Pixel phones** (`android/app/src/main/res/drawable-nodpi/img_phone_pixel_*.webp`): the
-  device frames that come with Android Studio (its "device art", in AOSP's
-  `platform/tools/adt/idea`, `artwork/resources/device-art-resources`), made smaller. They are
-  Google's artwork, used only to show which phone is which; no separate licence for them was
-  found. If Google asks, they will be replaced.
+- **AirPods:** the renders LibrePods ships (`android/earbuds/src/main/res-apple`).
+- **Pixel Buds:** OpenGarden's own drawings, made in code under this project's licence: the buds,
+  each bud, the case and their animations (`ui/src/main/kotlin/dev/opengarden/ui/BudsDrawings.kt`
+  and `BudsMotion.kt`), and the buds and case symbols (`ic_pixel_buds*.xml` in the phone app).
+  None of Google's artwork is in them; only the colours follow the real colourways. The seal
+  check's sound is OpenGarden's own too, made on the phone when it is needed
+  (`PixelBudsFitSound.kt`).
+- **Pixel phones:** drawn in code (`phoneFront` in `ui/.../DeviceDrawings.kt`) from each model's
+  measurements: its shape, where its screen is and how round its corners are.
 - **Macs:** none are included. A Mac's picture is the one macOS has for that model, read by the
   Mac app on that Mac and shared with the garden; until then a Mac is drawn as a plain laptop.
 

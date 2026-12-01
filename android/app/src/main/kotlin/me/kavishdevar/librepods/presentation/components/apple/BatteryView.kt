@@ -44,7 +44,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.res.imageResource
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
@@ -70,9 +72,32 @@ fun BatteryView(
     @DrawableRes leftImageRes: Int? = null,
     @DrawableRes rightImageRes: Int? = null,
     @DrawableRes caseIconRes: Int? = null,
+) = BatteryView(
+    batteryList = batteryList,
+    primary = painterResource(primaryImageRes),
+    caseImage = caseImageRes?.let { painterResource(it) },
+    surfaceColor = surfaceColor,
+    left = leftImageRes?.let { painterResource(it) },
+    right = rightImageRes?.let { painterResource(it) },
+    caseIconRes = caseIconRes,
+)
+
+/**
+ * The same with the pictures as painters, for earbuds that are drawn rather than pictured (Pixel
+ * Buds). Without a [caseImage] the AirPods case stands in, except beside separate buds, where none shows.
+ */
+@Composable
+fun BatteryView(
+    batteryList: Set<Battery>,
+    primary: Painter,
+    caseImage: Painter?,
+    surfaceColor: Color = Color.Unspecified,
+    left: Painter? = null,
+    right: Painter? = null,
+    @DrawableRes caseIconRes: Int? = null,
 ) {
-    if (leftImageRes != null && rightImageRes != null && batteryList.none { it.component == BatteryComponent.HEADSET }) {
-        SeparateParts(batteryList, leftImageRes, rightImageRes, caseImageRes, surfaceColor, caseIconRes)
+    if (left != null && right != null && batteryList.none { it.component == BatteryComponent.HEADSET }) {
+        SeparateParts(batteryList, left, right, caseImage, surfaceColor, caseIconRes)
         return
     }
     Row(
@@ -93,7 +118,7 @@ fun BatteryView(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Image(
-                    painter = androidx.compose.ui.res.painterResource(primaryImageRes),
+                    painter = primary,
                     contentDescription = "Headset",
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -125,7 +150,7 @@ fun BatteryView(
                     contentAlignment = Alignment.Center
                 ) {
                     Image(
-                        painter = androidx.compose.ui.res.painterResource(primaryImageRes),
+                        painter = primary,
                         contentDescription = stringResource(R.string.buds),
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -190,7 +215,7 @@ fun BatteryView(
                     contentAlignment = Alignment.Center
                 ) {
                     Image(
-                        painter = androidx.compose.ui.res.painterResource(caseImageRes?: coreR.drawable.img_airpods_pro_3_case),
+                        painter = caseImage ?: painterResource(coreR.drawable.img_airpods_pro_3_case),
                         contentDescription = stringResource(R.string.case_alt),
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -212,16 +237,16 @@ fun BatteryView(
 @Composable
 private fun SeparateParts(
     batteryList: Set<Battery>,
-    @DrawableRes leftImageRes: Int,
-    @DrawableRes rightImageRes: Int,
-    @DrawableRes caseImageRes: Int?,
+    left: Painter,
+    right: Painter,
+    caseImage: Painter?,
     surfaceColor: Color,
     @DrawableRes caseIconRes: Int?,
 ) {
     val parts = listOfNotNull(
-        Triple(BatteryComponent.LEFT, leftImageRes, R.string.left),
-        Triple(BatteryComponent.RIGHT, rightImageRes, R.string.right),
-        caseImageRes?.let { Triple(BatteryComponent.CASE, it, R.string.case_alt) },
+        Triple(BatteryComponent.LEFT, left, R.string.left),
+        Triple(BatteryComponent.RIGHT, right, R.string.right),
+        caseImage?.let { Triple(BatteryComponent.CASE, it, R.string.case_alt) },
     )
     Row(
         modifier = Modifier
@@ -244,7 +269,7 @@ private fun SeparateParts(
                     contentAlignment = Alignment.Center
                 ) {
                     Image(
-                        painter = androidx.compose.ui.res.painterResource(image),
+                        painter = image,
                         contentDescription = stringResource(label),
                         contentScale = ContentScale.Fit,
                         modifier = Modifier.fillMaxSize()

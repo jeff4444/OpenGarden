@@ -15,6 +15,7 @@ Studio's C++ tools.
 ./gradlew :mac:test                                 # the Mac app's tests
 sh mac/bundle.sh install                            # OpenGarden.app, signed and bundled
 ./gradlew :mac:snapshots                            # every Mac screen drawn, light and dark
+./gradlew :mac:snapshots --args="$PWD/mac/build/case case"  # the phone's AirPods case card, drawn
 ./release.sh                                        # the phone and Mac apps, into build/release/
 ```
 

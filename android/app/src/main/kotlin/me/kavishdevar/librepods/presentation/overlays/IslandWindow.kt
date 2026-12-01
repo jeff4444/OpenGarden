@@ -99,6 +99,7 @@ class IslandWindow(
     private var openApp: () -> Unit = {}
     private var imageRes by mutableStateOf(null as Int?)
     private var monochromeIconRes by mutableStateOf(null as Int?)
+    private var image by mutableStateOf(null as androidx.compose.ui.graphics.painter.Painter?)
     private var batteries by mutableStateOf(emptyList<BannerBattery>())
 
     /** The Material design shows a banner instead of the island. */
@@ -218,13 +219,15 @@ class IslandWindow(
         imageRes: Int? = null,
         monochromeIconRes: Int? = null,
         batteries: List<BannerBattery> = emptyList(),
+        // A picture drawn in code (Pixel Buds), in place of [imageRes].
+        image: androidx.compose.ui.graphics.painter.Painter? = null,
     ) {
         if (Looper.myLooper() != Looper.getMainLooper()) {
             Handler(Looper.getMainLooper()).post {
                 show(name, batteryLevel, type, reversed, otherDeviceName, onReverseAction,
                     openApp, showOffListeningMode, noiseControlModeValue, onNoiseControlModeChanged,
                     adaptiveStrength, onAdaptiveStrengthChanged, forcedState, keepOpen, imageRes, monochromeIconRes,
-                    batteries)
+                    batteries, image)
             }
             return
         }
@@ -235,6 +238,7 @@ class IslandWindow(
         this.batteryLevel = batteryLevel
         this.imageRes = imageRes
         this.monochromeIconRes = monochromeIconRes
+        this.image = image
 
         this.name = name
         this.type = type
@@ -436,7 +440,8 @@ class IslandWindow(
                         adaptiveStrength = this@IslandWindow.adaptiveStrength,
                         onAdaptiveStrengthChanged = this@IslandWindow.onAdaptiveStrengthChanged,
                         imageRes = this@IslandWindow.imageRes,
-                        monochromeIconRes = this@IslandWindow.monochromeIconRes
+                        monochromeIconRes = this@IslandWindow.monochromeIconRes,
+                        image = this@IslandWindow.image
                     )
                 }
             }

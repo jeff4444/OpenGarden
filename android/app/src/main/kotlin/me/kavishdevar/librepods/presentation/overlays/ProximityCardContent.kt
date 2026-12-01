@@ -1,12 +1,11 @@
 package me.kavishdevar.librepods.presentation.overlays
 
-import android.annotation.SuppressLint
+import android.animation.ValueAnimator
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.layout.Layout
 import android.view.RoundedCorner
 import android.view.Display
 import android.hardware.display.DisplayManager
-import android.content.res.Configuration
 import android.graphics.SurfaceTexture
 import android.media.MediaMetadataRetriever
 import android.media.MediaPlayer
@@ -54,6 +53,7 @@ import androidx.compose.material3.contentColorFor
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -64,14 +64,18 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import dev.opengarden.ui.CaseAnimation
+import dev.opengarden.ui.CaseMotion
 import kotlinx.coroutines.launch
 import me.kavishdevar.librepods.R
 import me.kavishdevar.librepods.core.devices.Battery
@@ -89,7 +93,6 @@ import kotlin.math.roundToInt
 import android.view.Surface as AndroidSurface
 import me.kavishdevar.librepods.core.R as coreR
 
-@SuppressLint("LocalContextResourcesRead", "LocalContextConfigurationRead")
 @Composable
 fun ProximityCardContent(
     name: String,
@@ -98,9 +101,9 @@ fun ProximityCardContent(
 
     @DrawableRes primaryImageRes: Int = coreR.drawable.img_airpods_pro_3_buds,
     @DrawableRes caseImageRes: Int? = null,
-    @RawRes videoResId: Int = coreR.raw.airpods_pro_2_prox_loop,
-    @RawRes lottieLightRes: Int = 0,
-    @RawRes lottieDarkRes: Int = 0,
+    // Pictures drawn in code, in place of the two above (Pixel Buds).
+    primaryPicture: Painter? = null,
+    casePicture: Painter? = null,
     animation: (@Composable (Modifier) -> Unit)? = null,
 
     cardState: ProximityCardState,
@@ -129,26 +132,6 @@ fun ProximityCardContent(
 
     val darkTheme = backgroundColor.luminance() < 0.5f
     val textColor = if (settings.backgroundColor is OverlayBackgroundColor.Default) if (darkTheme) Color.White else Color.Black else contentColorFor(backgroundColor)
-
-    val context = LocalContext.current
-
-    val videoResId = remember(darkTheme) {
-        // 0: this device has no video (Pixel Buds), use the pictures instead.
-        if (videoResId == 0) return@remember 0
-        val config = Configuration(context.resources.configuration).apply {
-            uiMode = (uiMode and Configuration.UI_MODE_NIGHT_MASK.inv()) or
-                if (darkTheme) Configuration.UI_MODE_NIGHT_YES
-                else Configuration.UI_MODE_NIGHT_NO
-        }
-
-        val themedContext = context.createConfigurationContext(config)
-
-        themedContext.resources.getIdentifier(
-            context.resources.getResourceEntryName(videoResId),
-            "raw",
-            context.packageName
-        )
-    }
 
     val draggableState = rememberDraggableState { delta ->
         coroutineScope.launch {
@@ -293,14 +276,36 @@ fun ProximityCardContent(
                         },
                         contentAlignment = Alignment.Center
                     ) {
-                        if (settings.useVideo && (videoResId != 0 || lottieLightRes != 0 || animation != null)) {
-                            VideoBatteryLayout(
+                        if (settings.useVideo) {
+                            AnimatedBatteryLayout(
                                 batteryList = batteries,
-                                videoResId = videoResId,
-                                animation = animation,
-                                lottieResId = if (darkTheme && lottieDarkRes != 0) lottieDarkRes else lottieLightRes,
                                 surfaceColor = backgroundColor,
                                 fitContent = autoHeight
+                            ) { modifier ->
+                                when {
+                                    animation != null -> animation(modifier)
+                                    // Another device's pictures start the entrance over.
+                                    else -> key(primaryImageRes, caseImageRes) {
+                                        CaseAnimation(
+                                            buds = painterResource(primaryImageRes),
+                                            case = caseImageRes?.let { painterResource(it) },
+                                            // The card's own text colour, faint, so the glow shows
+                                            // on any background the settings give it: light on a
+                                            // dark card, a soft grey halo on a light one.
+                                            glow = textColor.copy(alpha = if (darkTheme) 0.16f else 0.07f),
+                                            shadow = Color.Black.copy(alpha = if (darkTheme) 0.5f else 0.16f),
+                                            still = remember { !ValueAnimator.areAnimatorsEnabled() },
+                                            modifier = modifier
+                                        )
+                                    }
+                                }
+                            }
+                        } else if (primaryPicture != null) {
+                            BatteryView(
+                                batteryList = batteries,
+                                primary = primaryPicture,
+                                caseImage = casePicture,
+                                surfaceColor = backgroundColor
                             )
                         } else {
                             BatteryView(
@@ -335,14 +340,12 @@ fun ProximityCardContent(
 }
 
 @Composable
-private fun VideoBatteryLayout(
+private fun AnimatedBatteryLayout(
     batteryList: Set<Battery>,
-    @RawRes videoResId: Int,
-    @RawRes lottieResId: Int = 0,
-    animation: (@Composable (Modifier) -> Unit)? = null,
     surfaceColor: Color,
-    // Size to the video across the full width, with each battery centered under its object.
-    fitContent: Boolean = false
+    // Size to the animation across the full width, with each battery centered under its object.
+    fitContent: Boolean = false,
+    picture: @Composable (Modifier) -> Unit
 ) {
     val headsetBattery = batteryList.find { it.component == BatteryComponent.HEADSET }
 
@@ -368,16 +371,7 @@ private fun VideoBatteryLayout(
             },
             contentAlignment = Alignment.Center
         ) {
-            if (animation != null) {
-                animation(Modifier.fillMaxWidth())
-            } else if (lottieResId != 0) {
-                LottieLoop(resId = lottieResId, modifier = Modifier.fillMaxWidth())
-            } else {
-                LoopingVideoView(
-                    videoResId = videoResId,
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
+            picture(Modifier.fillMaxWidth())
         }
 
         if (headsetBattery != null) {
@@ -436,9 +430,10 @@ private fun VideoBatteryLayout(
             }
 
             if (fitContent) {
-                // In the video the buds sit at 28% of the width and the case at 71%.
+                // Where the case animation stands the buds and the case (Pixel Buds' animations
+                // stand theirs at the same places).
                 CenteredAtFractions(
-                    fractions = listOf(0.28f, 0.71f),
+                    fractions = listOf(CaseMotion.BUDS_AT, CaseMotion.CASE_AT),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Box(contentAlignment = Alignment.Center) { budsGroup() }
@@ -465,98 +460,6 @@ private fun VideoBatteryLayout(
     }
 }
 
-/** A Lottie animation looping at its own aspect ratio (Pixel Buds' cards use Google's). */
-@Composable
-private fun LottieLoop(@RawRes resId: Int, modifier: Modifier = Modifier) {
-    val composition by com.airbnb.lottie.compose.rememberLottieComposition(
-        com.airbnb.lottie.compose.LottieCompositionSpec.RawRes(resId)
-    )
-    val ratio = composition?.bounds?.let { if (it.height() > 0) it.width().toFloat() / it.height() else null } ?: (312f / 230f)
-    com.airbnb.lottie.compose.LottieAnimation(
-        composition = composition,
-        iterations = com.airbnb.lottie.compose.LottieConstants.IterateForever,
-        modifier = modifier.aspectRatio(ratio)
-    )
-}
-
-@Composable
-fun LoopingVideoView(
-    @RawRes videoResId: Int,
-    modifier: Modifier = Modifier
-) {
-    val context = LocalContext.current
-    var isVideoReady by remember { mutableStateOf(false) }
-    // Read the size before the first frame, so the card has its final height when it slides in.
-    val aspectRatio = remember(videoResId) {
-        val retriever = MediaMetadataRetriever()
-        try {
-            val afd = context.resources.openRawResourceFd(videoResId)
-            retriever.setDataSource(afd.fileDescriptor, afd.startOffset, afd.length)
-            afd.close()
-            val w = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toFloatOrNull()
-            val h = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toFloatOrNull()
-            if (w != null && h != null && h > 0f) w / h else 16f / 9f
-        } catch (_: Exception) {
-            16f / 9f
-        } finally {
-            retriever.release()
-        }
-    }
-
-    AndroidView(
-        modifier = modifier
-            .aspectRatio(aspectRatio)
-            .alpha(if (isVideoReady) 1f else 0f),
-        factory = { ctx ->
-            TextureView(ctx).apply {
-                isOpaque = false
-                surfaceTextureListener = object : TextureView.SurfaceTextureListener {
-                    private var mediaPlayer: MediaPlayer? = null
-
-                    override fun onSurfaceTextureAvailable(
-                        surfaceTexture: SurfaceTexture,
-                        width: Int,
-                        height: Int
-                    ) {
-                        val surface = AndroidSurface(surfaceTexture)
-                        mediaPlayer = MediaPlayer().apply {
-                            val uri = Uri.parse("android.resource://${ctx.packageName}/$videoResId")
-                            setDataSource(ctx, uri)
-                            setSurface(surface)
-                            isLooping = true
-                            setOnInfoListener { _, what, _ ->
-                                if (what == MediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START) {
-                                    isVideoReady = true
-                                }
-                                false
-                            }
-                            setOnPreparedListener { mp ->
-                                mp.start()
-                            }
-                            prepareAsync()
-                        }
-                    }
-
-                    override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) = Unit
-
-                    override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
-                        mediaPlayer?.release()
-                        mediaPlayer = null
-                        return true
-                    }
-
-                    override fun onSurfaceTextureUpdated(st: SurfaceTexture) {
-                        if (!isVideoReady) isVideoReady = true
-                        val mp = mediaPlayer ?: return
-                        if (mp.isPlaying && mp.duration > 0 && mp.currentPosition >= mp.duration - 60) {
-                            mp.seekTo(0)
-                        }
-                    }
-                }
-            }
-        }
-    )
-}
 
 private val CARD_INSET = 8.dp
 
