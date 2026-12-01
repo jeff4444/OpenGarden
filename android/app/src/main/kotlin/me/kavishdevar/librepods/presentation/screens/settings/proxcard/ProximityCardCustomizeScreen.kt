@@ -185,7 +185,7 @@ fun ProximityCardCustomizeScreen(
                 )
 
                 StyledToggle(
-                    label = stringResource(R.string.use_video_loop),
+                    label = stringResource(R.string.use_case_animation),
                     checked = proximityCardSettings.useVideo,
                     onCheckedChange = {
                         updateProximityCardSettings(

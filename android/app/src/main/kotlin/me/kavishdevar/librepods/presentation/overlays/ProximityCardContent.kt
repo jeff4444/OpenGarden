@@ -1,12 +1,11 @@
 package me.kavishdevar.librepods.presentation.overlays
 
-import android.annotation.SuppressLint
+import android.animation.ValueAnimator
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.layout.Layout
 import android.view.RoundedCorner
 import android.view.Display
 import android.hardware.display.DisplayManager
-import android.content.res.Configuration
 import android.graphics.SurfaceTexture
 import android.media.MediaMetadataRetriever
 import android.media.MediaPlayer
@@ -54,6 +53,7 @@ import androidx.compose.material3.contentColorFor
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -66,12 +66,15 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import dev.opengarden.ui.CaseAnimation
+import dev.opengarden.ui.CaseMotion
 import kotlinx.coroutines.launch
 import me.kavishdevar.librepods.R
 import me.kavishdevar.librepods.core.devices.Battery
@@ -89,7 +92,6 @@ import kotlin.math.roundToInt
 import android.view.Surface as AndroidSurface
 import me.kavishdevar.librepods.core.R as coreR
 
-@SuppressLint("LocalContextResourcesRead", "LocalContextConfigurationRead")
 @Composable
 fun ProximityCardContent(
     name: String,
@@ -98,7 +100,8 @@ fun ProximityCardContent(
 
     @DrawableRes primaryImageRes: Int = coreR.drawable.img_airpods_pro_3_buds,
     @DrawableRes caseImageRes: Int? = null,
-    @RawRes videoResId: Int = coreR.raw.airpods_pro_2_prox_loop,
+    // Pixel Buds bring their own animation, as Lottie or drawn in Compose; AirPods have none, and
+    // get OpenGarden's case animation made from their pictures.
     @RawRes lottieLightRes: Int = 0,
     @RawRes lottieDarkRes: Int = 0,
     animation: (@Composable (Modifier) -> Unit)? = null,
@@ -129,26 +132,6 @@ fun ProximityCardContent(
 
     val darkTheme = backgroundColor.luminance() < 0.5f
     val textColor = if (settings.backgroundColor is OverlayBackgroundColor.Default) if (darkTheme) Color.White else Color.Black else contentColorFor(backgroundColor)
-
-    val context = LocalContext.current
-
-    val videoResId = remember(darkTheme) {
-        // 0: this device has no video (Pixel Buds), use the pictures instead.
-        if (videoResId == 0) return@remember 0
-        val config = Configuration(context.resources.configuration).apply {
-            uiMode = (uiMode and Configuration.UI_MODE_NIGHT_MASK.inv()) or
-                if (darkTheme) Configuration.UI_MODE_NIGHT_YES
-                else Configuration.UI_MODE_NIGHT_NO
-        }
-
-        val themedContext = context.createConfigurationContext(config)
-
-        themedContext.resources.getIdentifier(
-            context.resources.getResourceEntryName(videoResId),
-            "raw",
-            context.packageName
-        )
-    }
 
     val draggableState = rememberDraggableState { delta ->
         coroutineScope.launch {
@@ -293,15 +276,32 @@ fun ProximityCardContent(
                         },
                         contentAlignment = Alignment.Center
                     ) {
-                        if (settings.useVideo && (videoResId != 0 || lottieLightRes != 0 || animation != null)) {
-                            VideoBatteryLayout(
+                        if (settings.useVideo) {
+                            AnimatedBatteryLayout(
                                 batteryList = batteries,
-                                videoResId = videoResId,
-                                animation = animation,
-                                lottieResId = if (darkTheme && lottieDarkRes != 0) lottieDarkRes else lottieLightRes,
                                 surfaceColor = backgroundColor,
                                 fitContent = autoHeight
-                            )
+                            ) { modifier ->
+                                val lottieResId = if (darkTheme && lottieDarkRes != 0) lottieDarkRes else lottieLightRes
+                                when {
+                                    animation != null -> animation(modifier)
+                                    lottieResId != 0 -> LottieLoop(resId = lottieResId, modifier = modifier)
+                                    // Another device's pictures start the entrance over.
+                                    else -> key(primaryImageRes, caseImageRes) {
+                                        CaseAnimation(
+                                            buds = painterResource(primaryImageRes),
+                                            case = caseImageRes?.let { painterResource(it) },
+                                            // The card's own text colour, faint, so the glow shows
+                                            // on any background the settings give it: light on a
+                                            // dark card, a soft grey halo on a light one.
+                                            glow = textColor.copy(alpha = if (darkTheme) 0.16f else 0.07f),
+                                            shadow = Color.Black.copy(alpha = if (darkTheme) 0.5f else 0.16f),
+                                            still = remember { !ValueAnimator.areAnimatorsEnabled() },
+                                            modifier = modifier
+                                        )
+                                    }
+                                }
+                            }
                         } else {
                             BatteryView(
                                 batteryList = batteries,
@@ -335,14 +335,12 @@ fun ProximityCardContent(
 }
 
 @Composable
-private fun VideoBatteryLayout(
+private fun AnimatedBatteryLayout(
     batteryList: Set<Battery>,
-    @RawRes videoResId: Int,
-    @RawRes lottieResId: Int = 0,
-    animation: (@Composable (Modifier) -> Unit)? = null,
     surfaceColor: Color,
-    // Size to the video across the full width, with each battery centered under its object.
-    fitContent: Boolean = false
+    // Size to the animation across the full width, with each battery centered under its object.
+    fitContent: Boolean = false,
+    picture: @Composable (Modifier) -> Unit
 ) {
     val headsetBattery = batteryList.find { it.component == BatteryComponent.HEADSET }
 
@@ -368,16 +366,7 @@ private fun VideoBatteryLayout(
             },
             contentAlignment = Alignment.Center
         ) {
-            if (animation != null) {
-                animation(Modifier.fillMaxWidth())
-            } else if (lottieResId != 0) {
-                LottieLoop(resId = lottieResId, modifier = Modifier.fillMaxWidth())
-            } else {
-                LoopingVideoView(
-                    videoResId = videoResId,
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
+            picture(Modifier.fillMaxWidth())
         }
 
         if (headsetBattery != null) {
@@ -436,9 +425,10 @@ private fun VideoBatteryLayout(
             }
 
             if (fitContent) {
-                // In the video the buds sit at 28% of the width and the case at 71%.
+                // Where the case animation stands the buds and the case (Pixel Buds' animations
+                // stand theirs at the same places).
                 CenteredAtFractions(
-                    fractions = listOf(0.28f, 0.71f),
+                    fractions = listOf(CaseMotion.BUDS_AT, CaseMotion.CASE_AT),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Box(contentAlignment = Alignment.Center) { budsGroup() }
