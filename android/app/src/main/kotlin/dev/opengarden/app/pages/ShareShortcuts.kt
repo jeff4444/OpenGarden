@@ -23,7 +23,6 @@ import android.content.Intent
 import android.content.pm.ShortcutInfo
 import android.content.pm.ShortcutManager
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.graphics.drawable.Icon
 import android.os.Handler
 import android.os.HandlerThread
@@ -32,20 +31,18 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Canvas
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asAndroidBitmap
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
 import androidx.compose.ui.graphics.drawscope.inset
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
-import dev.opengarden.app.PhonePictures
 import dev.opengarden.core.DeviceKind
 import dev.opengarden.ui.DevicePictureFiles
 import dev.opengarden.ui.Palette
 import dev.opengarden.ui.PictureOf
 import dev.opengarden.ui.ShareTarget
-import dev.opengarden.ui.phoneScreen
+import dev.opengarden.ui.phoneFront
 import dev.opengarden.ui.plainComputer
 import dev.opengarden.ui.plainPhone
 import kotlin.math.roundToInt
@@ -144,14 +141,14 @@ internal object ShareIcons {
             // Inside the part every launcher shape keeps (the middle 72 of 108).
             val box = side * 0.46f
             val left = (side - box) / 2
-            val picture = picture(context, target.picture, box.roundToInt())
+            val picture = picture(target.picture, box.roundToInt())
             drawImage(picture, dstOffset = IntOffset(left.roundToInt(), left.roundToInt()), dstSize = IntSize(box.roundToInt(), box.roundToInt()), alpha = if (target.here) 1f else 0.55f)
         }
         return image.asAndroidBitmap()
     }
 
     /** The device drawn into a square of [side] pixels, keeping its shape. */
-    private fun picture(context: Context, of: PictureOf, side: Int): ImageBitmap {
+    private fun picture(of: PictureOf, side: Int): ImageBitmap {
         val image = ImageBitmap(side, side)
         val canvas = Canvas(image)
         val colors = Palette.Light
@@ -160,12 +157,9 @@ internal object ShareIcons {
             when (of.kind) {
                 DeviceKind.PHONE -> {
                     val front = DevicePictureFiles.fronts[of.model]
-                    val frame = front?.let { PhonePictures.fronts[it.file] }?.let { frame(context, it, side) }
-                    if (front != null && frame != null) {
-                        val w = side * front.shape
-                        val x = (side - w) / 2
-                        inset(x, 0f, x, 0f) { phoneScreen(colors, front) }
-                        drawImage(frame, dstOffset = IntOffset(x.roundToInt(), 0), dstSize = IntSize(w.roundToInt(), side))
+                    if (front != null) {
+                        val x = (side - side * front.shape) / 2
+                        inset(x, 0f, x, 0f) { phoneFront(colors, front) }
                     } else {
                         plainPhone(colors)
                     }
@@ -175,14 +169,5 @@ internal object ShareIcons {
         }
         return image
     }
-
-    /** A phone's frame picture, decoded no larger than needed. */
-    private fun frame(context: Context, resource: Int, height: Int): ImageBitmap? = runCatching {
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeResource(context.resources, resource, bounds)
-        var sample = 1
-        while (bounds.outHeight / (sample * 2) >= height) sample *= 2
-        BitmapFactory.decodeResource(context.resources, resource, BitmapFactory.Options().apply { inSampleSize = sample })?.asImageBitmap()
-    }.getOrNull()
 
 }

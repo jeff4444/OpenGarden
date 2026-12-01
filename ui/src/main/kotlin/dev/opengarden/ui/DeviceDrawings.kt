@@ -19,7 +19,6 @@
 package dev.opengarden.ui
 
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
@@ -32,28 +31,26 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.painter.Painter
-import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.graphics.drawscope.Stroke
 import dev.opengarden.core.DeviceKind
+import kotlin.math.max
+import kotlin.math.min
 
 /**
- * Which picture file shows a device, and how to draw the ones that need more than a file. The
- * files themselves are loaded by each platform (they are packaged differently on a phone and a
- * Mac); what is decided here is the same on both, so a device looks the same wherever it is seen.
+ * How each device is pictured: which picture file shows a pair of AirPods, and the measurements
+ * each Pixel's front is drawn from. The files themselves are loaded by each platform (they are
+ * packaged differently on a phone and a Mac); what is decided here is the same on both, so a
+ * device looks the same wherever it is seen. Pixel Buds and phones are drawn in code
+ * ([pixelBuds], [phoneFront]); only AirPods are pictures.
  */
 object DevicePictureFiles {
 
-    /** The file (without its ending) that shows these earbuds. Colour codes are Google's, carried as "colour". */
-    fun earbuds(of: PictureOf): String = when {
-        of.model.startsWith("Pixel Buds") -> when (of.details["colour"]?.toIntOrNull()) {
-            6 -> "img_pixel_buds_pro_2_porcelain_white"
-            12 -> "img_pixel_buds_pro_2_mojito"
-            11 -> "img_pixel_buds_pro_2_raspberry"
-            17 -> "img_pixel_buds_pro_2_sterling"
-            else -> "img_pixel_buds_pro_2_dark_haze"
-        }
-        else -> airPods[of.model] ?: "img_airpods_pro_3_buds"
-    }
+    /** The colour to draw these earbuds in when they are Pixel Buds (colour codes are Google's, carried as "colour"); null for AirPods. */
+    fun pixelBuds(of: PictureOf): BudsColour? =
+        if (of.model.startsWith("Pixel Buds")) BudsColour.of(of.details["colour"]?.toIntOrNull()) else null
+
+    /** The file (without its ending) that shows these AirPods. */
+    fun earbuds(of: PictureOf): String = airPods[of.model] ?: "img_airpods_pro_3_buds"
 
     /** By the model names the earbuds code gives AirPods. */
     private val airPods = mapOf(
@@ -74,43 +71,44 @@ object DevicePictureFiles {
         "Unknown AirPods" to "img_airpods_pro_2_buds",
     )
 
-    /** A phone's front: [file] is its frame with a clear screen; the rest says where the screen is. */
-    class Front(val file: String, val shape: Float, val left: Float, val top: Float, val width: Float, val height: Float, val corner: Float)
+    /**
+     * A phone's front as measured: its [shape] (width over height), where its screen is (as
+     * fractions of the front's width and height) and the screen's [corner] (a fraction of the
+     * screen's width). The frame and camera are drawn around it ([phoneFront]).
+     */
+    class Front(val shape: Float, val left: Float, val top: Float, val width: Float, val height: Float, val corner: Float)
 
-    /** The phones there are fronts for, by model name. See THIRD_PARTY_NOTICES.md. */
+    /** The phones there are fronts for, by model name. */
     val fronts: Map<String, Front> = mapOf(
-        "Pixel 6" to Front("img_phone_pixel_6", 1209f / 2553f, 0.0496f, 0.0270f, 0.8933f, 0.9401f, 0.070f),
-        "Pixel 6 Pro" to Front("img_phone_pixel_6_pro", 1527f / 3289f, 0.0269f, 0.0219f, 0.9430f, 0.9486f, 0.070f),
-        "Pixel 6a" to Front("img_phone_pixel_6a", 1207f / 2555f, 0.0472f, 0.0270f, 0.8948f, 0.9393f, 0.070f),
-        "Pixel 7" to Front("img_phone_pixel_7", 1200f / 2541f, 0.0492f, 0.0228f, 0.9000f, 0.9445f, 0.070f),
-        "Pixel 7 Pro" to Front("img_phone_pixel_7_pro", 1547f / 3272f, 0.0310f, 0.0202f, 0.9308f, 0.9535f, 0.070f),
-        "Pixel 7a" to Front("img_phone_pixel_7a", 1226f / 2559f, 0.0563f, 0.0270f, 0.8809f, 0.9379f, 0.070f),
-        "Pixel 8" to Front("img_phone_pixel_8", 1187f / 2513f, 0.0413f, 0.0219f, 0.9099f, 0.9550f, 0.070f),
-        "Pixel 8 Pro" to Front("img_phone_pixel_8_pro", 1469f / 3104f, 0.0395f, 0.0187f, 0.9149f, 0.9639f, 0.070f),
-        "Pixel 8a" to Front("img_phone_pixel_8a", 1198f / 2539f, 0.0476f, 0.0224f, 0.9015f, 0.9453f, 0.070f),
-        "Pixel 9" to Front("img_phone_pixel_9", 1198f / 2531f, 0.0459f, 0.0229f, 0.9015f, 0.9577f, 0.081f),
-        "Pixel 9 Pro" to Front("img_phone_pixel_9_pro", 1408f / 2974f, 0.0426f, 0.0205f, 0.9091f, 0.9603f, 0.085f),
-        "Pixel 9 Pro XL" to Front("img_phone_pixel_9_pro_xl", 1466f / 3101f, 0.0389f, 0.0181f, 0.9168f, 0.9649f, 0.080f),
-        "Pixel 9a" to Front("img_phone_pixel_9a", 1224f / 2570f, 0.0564f, 0.0284f, 0.8824f, 0.9432f, 0.081f),
-        "Pixel 10" to Front("img_phone_pixel_10", 1198f / 2531f, 0.0492f, 0.0217f, 0.9015f, 0.9577f, 0.081f),
-        "Pixel 10 Pro" to Front("img_phone_pixel_10_pro", 1408f / 2965f, 0.0419f, 0.0202f, 0.9091f, 0.9632f, 0.077f),
-        "Pixel 10 Pro XL" to Front("img_phone_pixel_10_pro_xl", 1466f / 3101f, 0.0409f, 0.0177f, 0.9168f, 0.9649f, 0.080f),
-        "Pixel 10a" to Front("img_phone_pixel_10a", 1218f / 2553f, 0.0534f, 0.0251f, 0.8867f, 0.9495f, 0.081f),
+        "Pixel 6" to Front(1209f / 2553f, 0.0496f, 0.0270f, 0.8933f, 0.9401f, 0.070f),
+        "Pixel 6 Pro" to Front(1527f / 3289f, 0.0269f, 0.0219f, 0.9430f, 0.9486f, 0.070f),
+        "Pixel 6a" to Front(1207f / 2555f, 0.0472f, 0.0270f, 0.8948f, 0.9393f, 0.070f),
+        "Pixel 7" to Front(1200f / 2541f, 0.0492f, 0.0228f, 0.9000f, 0.9445f, 0.070f),
+        "Pixel 7 Pro" to Front(1547f / 3272f, 0.0310f, 0.0202f, 0.9308f, 0.9535f, 0.070f),
+        "Pixel 7a" to Front(1226f / 2559f, 0.0563f, 0.0270f, 0.8809f, 0.9379f, 0.070f),
+        "Pixel 8" to Front(1187f / 2513f, 0.0413f, 0.0219f, 0.9099f, 0.9550f, 0.070f),
+        "Pixel 8 Pro" to Front(1469f / 3104f, 0.0395f, 0.0187f, 0.9149f, 0.9639f, 0.070f),
+        "Pixel 8a" to Front(1198f / 2539f, 0.0476f, 0.0224f, 0.9015f, 0.9453f, 0.070f),
+        "Pixel 9" to Front(1198f / 2531f, 0.0459f, 0.0229f, 0.9015f, 0.9577f, 0.081f),
+        "Pixel 9 Pro" to Front(1408f / 2974f, 0.0426f, 0.0205f, 0.9091f, 0.9603f, 0.085f),
+        "Pixel 9 Pro XL" to Front(1466f / 3101f, 0.0389f, 0.0181f, 0.9168f, 0.9649f, 0.080f),
+        "Pixel 9a" to Front(1224f / 2570f, 0.0564f, 0.0284f, 0.8824f, 0.9432f, 0.081f),
+        "Pixel 10" to Front(1198f / 2531f, 0.0492f, 0.0217f, 0.9015f, 0.9577f, 0.081f),
+        "Pixel 10 Pro" to Front(1408f / 2965f, 0.0419f, 0.0202f, 0.9091f, 0.9632f, 0.077f),
+        "Pixel 10 Pro XL" to Front(1466f / 3101f, 0.0409f, 0.0177f, 0.9168f, 0.9649f, 0.080f),
+        "Pixel 10a" to Front(1218f / 2553f, 0.0534f, 0.0251f, 0.8867f, 0.9495f, 0.081f),
     )
 }
 
 private fun DrawScope.screen(look: Palette, at: Offset, size: Size, corner: Float) =
     drawRoundRect(Brush.verticalGradient(listOf(look.screenTop, look.screenBottom), startY = at.y, endY = at.y + size.height), at, size, CornerRadius(corner))
 
-/** A phone there is a front for: its screen, then [frame] (the picture of its front) over it. */
+/** A phone there is a front for, drawn from its measurements and kept to its shape. */
 @Composable
-fun PhoneFront(front: DevicePictureFiles.Front, frame: Painter, modifier: Modifier = Modifier) {
+fun PhoneFront(front: DevicePictureFiles.Front, modifier: Modifier = Modifier) {
     val colors = look.colors
     Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        Box(Modifier.aspectRatio(front.shape, matchHeightConstraintsFirst = true)) {
-            Canvas(Modifier.fillMaxSize()) { phoneScreen(colors, front) }
-            Image(frame, null, Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds)
-        }
+        Canvas(Modifier.aspectRatio(front.shape, matchHeightConstraintsFirst = true)) { phoneFront(colors, front) }
     }
 }
 
@@ -156,6 +154,59 @@ fun PlainDesktop(modifier: Modifier = Modifier) {
 fun DrawScope.phoneScreen(colors: Palette, front: DevicePictureFiles.Front) {
     val w = size.width * front.width
     screen(colors, Offset(size.width * front.left, size.height * front.top), Size(w, size.height * front.height), w * front.corner)
+}
+
+/**
+ * A phone's front as [front] measures it, filling the area drawn (which has the phone's shape):
+ * black glass inside a thin dark frame that catches the light along its top and left, the screen,
+ * and the front camera's punch hole centred near the top.
+ */
+fun DrawScope.phoneFront(colors: Palette, front: DevicePictureFiles.Front) {
+    val w = size.width
+    val h = size.height
+    val screenAt = Offset(w * front.left, h * front.top)
+    val screenSize = Size(w * front.width, h * front.height)
+    // The frame follows the screen's corner, a bezel further out.
+    val bezel = min(screenAt.x, screenAt.y)
+    val outer = CornerRadius(screenSize.width * front.corner + bezel)
+    drawRoundRect(Color(0xFF0B0B0D), size = size, cornerRadius = outer)
+    val edge = max(1f, bezel * 0.42f)
+    drawRoundRect(
+        Brush.linearGradient(
+            0f to Color(0xFF8C8F97),
+            0.3f to Color(0xFF4C4E54),
+            0.65f to Color(0xFF2A2C30),
+            1f to Color(0xFF55585F),
+            start = Offset.Zero,
+            end = Offset(w, h),
+        ),
+        topLeft = Offset(edge / 2, edge / 2),
+        size = Size(w - edge, h - edge),
+        cornerRadius = CornerRadius(outer.x - edge / 2),
+        style = Stroke(edge),
+    )
+    phoneScreen(colors, front)
+    // The front camera: a dark lens in a black ring, with a glint.
+    val hole = screenSize.width * 0.036f
+    val camera = Offset(w / 2, screenAt.y + max(hole * 1.8f, screenSize.height * 0.036f))
+    drawCircle(Color(0xFF030304), hole, camera)
+    drawCircle(
+        Brush.radialGradient(listOf(Color(0xFF2B3345), Color(0xFF07080A)), center = camera + Offset(-hole * 0.2f, -hole * 0.2f), radius = hole * 0.7f),
+        radius = hole * 0.58f,
+        center = camera,
+    )
+    drawCircle(Color.White.copy(alpha = 0.4f), hole * 0.15f, camera + Offset(-hole * 0.22f, -hole * 0.24f))
+    // A faint sheen across the glass, from the top left.
+    drawRoundRect(
+        Brush.linearGradient(
+            0f to Color.White.copy(alpha = 0.1f),
+            0.45f to Color.White.copy(alpha = 0f),
+            start = Offset.Zero,
+            end = Offset(w * 0.9f, h * 0.55f),
+        ),
+        size = size,
+        cornerRadius = outer,
+    )
 }
 
 /** A phone there is no picture of, centred in the area drawn. */

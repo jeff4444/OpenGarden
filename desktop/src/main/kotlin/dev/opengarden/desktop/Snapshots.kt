@@ -518,7 +518,7 @@ object Samples {
         Sample("mac-menu-happening-pointer-on-stop", 380, 660, pointer = Offset(328f, 128f)) {
             MenuPanel(garden, null, null, {}, {}, {}, {}, menuQuick(), happening = happening(activities(LocalDesktop.current.self)))
         },
-    ) + devicePages() + liveScreens() + CameraSamples.mac()
+    ) + devicePages() + liveScreens() + CameraSamples.mac() + ArtSamples.all()
 
     /** The menu bar panel's controls with made-up devices, a song playing on the phone and, if asked, photos on their way. */
     private fun menuQuick(sending: Boolean = false) = MenuQuick(

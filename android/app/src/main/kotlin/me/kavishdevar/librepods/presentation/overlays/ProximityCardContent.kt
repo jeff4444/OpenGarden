@@ -64,6 +64,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
@@ -99,8 +100,9 @@ fun ProximityCardContent(
     @DrawableRes primaryImageRes: Int = coreR.drawable.img_airpods_pro_3_buds,
     @DrawableRes caseImageRes: Int? = null,
     @RawRes videoResId: Int = coreR.raw.airpods_pro_2_prox_loop,
-    @RawRes lottieLightRes: Int = 0,
-    @RawRes lottieDarkRes: Int = 0,
+    // Pictures drawn in code, in place of the two above (Pixel Buds).
+    primaryPicture: Painter? = null,
+    casePicture: Painter? = null,
     animation: (@Composable (Modifier) -> Unit)? = null,
 
     cardState: ProximityCardState,
@@ -293,14 +295,20 @@ fun ProximityCardContent(
                         },
                         contentAlignment = Alignment.Center
                     ) {
-                        if (settings.useVideo && (videoResId != 0 || lottieLightRes != 0 || animation != null)) {
+                        if (settings.useVideo && (videoResId != 0 || animation != null)) {
                             VideoBatteryLayout(
                                 batteryList = batteries,
                                 videoResId = videoResId,
                                 animation = animation,
-                                lottieResId = if (darkTheme && lottieDarkRes != 0) lottieDarkRes else lottieLightRes,
                                 surfaceColor = backgroundColor,
                                 fitContent = autoHeight
+                            )
+                        } else if (primaryPicture != null) {
+                            BatteryView(
+                                batteryList = batteries,
+                                primary = primaryPicture,
+                                caseImage = casePicture,
+                                surfaceColor = backgroundColor
                             )
                         } else {
                             BatteryView(
@@ -338,7 +346,6 @@ fun ProximityCardContent(
 private fun VideoBatteryLayout(
     batteryList: Set<Battery>,
     @RawRes videoResId: Int,
-    @RawRes lottieResId: Int = 0,
     animation: (@Composable (Modifier) -> Unit)? = null,
     surfaceColor: Color,
     // Size to the video across the full width, with each battery centered under its object.
@@ -370,8 +377,6 @@ private fun VideoBatteryLayout(
         ) {
             if (animation != null) {
                 animation(Modifier.fillMaxWidth())
-            } else if (lottieResId != 0) {
-                LottieLoop(resId = lottieResId, modifier = Modifier.fillMaxWidth())
             } else {
                 LoopingVideoView(
                     videoResId = videoResId,
@@ -465,19 +470,6 @@ private fun VideoBatteryLayout(
     }
 }
 
-/** A Lottie animation looping at its own aspect ratio (Pixel Buds' cards use Google's). */
-@Composable
-private fun LottieLoop(@RawRes resId: Int, modifier: Modifier = Modifier) {
-    val composition by com.airbnb.lottie.compose.rememberLottieComposition(
-        com.airbnb.lottie.compose.LottieCompositionSpec.RawRes(resId)
-    )
-    val ratio = composition?.bounds?.let { if (it.height() > 0) it.width().toFloat() / it.height() else null } ?: (312f / 230f)
-    com.airbnb.lottie.compose.LottieAnimation(
-        composition = composition,
-        iterations = com.airbnb.lottie.compose.LottieConstants.IterateForever,
-        modifier = modifier.aspectRatio(ratio)
-    )
-}
 
 @Composable
 fun LoopingVideoView(

@@ -39,6 +39,7 @@ import dev.opengarden.ui.DevicePictures
 import dev.opengarden.ui.GardenLook
 import dev.opengarden.ui.PhoneFront
 import dev.opengarden.ui.PictureOf
+import dev.opengarden.ui.PixelBuds
 import dev.opengarden.ui.PlainComputer
 import dev.opengarden.ui.PlainPhone
 import org.jetbrains.skia.Image
@@ -70,8 +71,8 @@ fun DesktopLook(
 }
 
 /**
- * The pictures of devices as the desktop apps load them: the same files the phone app has, from the
- * app's resources. A computer is shown by the picture it gave the garden of itself ([shared], by
+ * The pictures of devices as the desktop apps load them: AirPods from the same files the phone app
+ * has, in the app's resources; Pixel Buds and phones drawn, as on the phone. A computer is shown by the picture it gave the garden of itself ([shared], by
  * device). [own] is the system's picture of this computer's model (a Mac has one), which also
  * stands for a computer of the same kind and model that hasn't given one; any other is drawn plain
  * (a laptop, or a desktop for a PC that says it is one) until its picture arrives.
@@ -82,12 +83,11 @@ private class DesktopPictures(private val own: Painter?, private val ownKind: De
     override fun Draw(of: PictureOf, modifier: Modifier) {
         Box(modifier, contentAlignment = Alignment.Center) {
             when (of.kind) {
-                DeviceKind.EARBUDS -> file(DevicePictureFiles.earbuds(of) + ".png")?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit) }
-                DeviceKind.PHONE -> {
-                    val front = DevicePictureFiles.fronts[of.model]
-                    val frame = front?.let { file(it.file + ".webp") }
-                    if (front != null && frame != null) PhoneFront(front, frame) else PlainPhone()
+                DeviceKind.EARBUDS -> {
+                    val buds = DevicePictureFiles.pixelBuds(of)
+                    if (buds != null) PixelBuds(buds) else file(DevicePictureFiles.earbuds(of) + ".png")?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit) }
                 }
+                DeviceKind.PHONE -> DevicePictureFiles.fronts[of.model]?.let { PhoneFront(it) } ?: PlainPhone()
                 DeviceKind.MAC, DeviceKind.PC -> {
                     val picture = shared[of.id] ?: own.takeIf { of.kind == ownKind && of.model == ownModel }
                     if (picture != null) Image(picture, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit) else PlainComputer(of)

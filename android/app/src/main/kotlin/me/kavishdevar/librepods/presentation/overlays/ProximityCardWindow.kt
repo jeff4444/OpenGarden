@@ -65,13 +65,13 @@ class ProximityCardWindow(
 
     /** The card's pictures; [videoResId] 0 means none, and the pictures are shown instead. */
     data class CardImages(
-        val primaryImageRes: Int,
-        val caseImageRes: Int?,
+        val primaryImageRes: Int = 0,
+        val caseImageRes: Int? = null,
         val videoResId: Int = 0,
-        // A Lottie animation in place of the video, for light and dark cards.
-        val lottieLightRes: Int = 0,
-        val lottieDarkRes: Int = 0,
-        // An animation drawn in Compose, ahead of both.
+        // Pictures drawn in code, in place of the two above (Pixel Buds).
+        val primaryPicture: androidx.compose.ui.graphics.painter.Painter? = null,
+        val casePicture: androidx.compose.ui.graphics.painter.Painter? = null,
+        // An animation drawn in Compose, ahead of the video.
         val animation: (@androidx.compose.runtime.Composable (androidx.compose.ui.Modifier) -> Unit)? = null,
     )
     private var onConnect: () -> Unit = {}
@@ -285,8 +285,8 @@ class ProximityCardWindow(
                         primaryImageRes = images?.primaryImageRes ?: spec.primaryImageRes,
                         caseImageRes = images?.caseImageRes ?: spec.caseImageRes,
                         videoResId = images?.videoResId ?: spec.videoResId,
-                        lottieLightRes = images?.lottieLightRes ?: 0,
-                        lottieDarkRes = images?.lottieDarkRes ?: 0,
+                        primaryPicture = images?.primaryPicture,
+                        casePicture = images?.casePicture,
                         animation = images?.animation,
 
                         cardState = cardState,

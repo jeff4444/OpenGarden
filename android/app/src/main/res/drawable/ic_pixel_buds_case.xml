@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Google's "gs_tws_case" symbol, from the Pixel Buds app; tinted where used. -->
+<!-- The Pixel Buds case, drawn for OpenGarden: a pebble with its lid parted from the base and the
+     status light below the seam. Tinted where used. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp"
     android:height="24dp"
@@ -7,5 +8,9 @@
     android:viewportHeight="960">
     <path
         android:fillColor="#FFFFFFFF"
-        android:pathData="M480,800q100,0 170-70t70-170V440H240V560q0,100 70,170t170,70ZM243,360H717q-14-88-81.5-144T480,160T324.5,216T243,360Zm557,40H160q0-134 93-227T480,80t227,93t93,227ZM480,880q-134,0-227-93T160,560V400H800V560q0,134-93,227T480,880Zm0-440Zm0-80Z" />
+        android:pathData="M160,428C160,304 302,240 480,240C658,240 800,304 800,428Z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="M160,466L800,466L800,498C800,646 660,720 480,720C300,720 160,646 160,498ZM462,558a18,18 0,1 0,36 0a18,18 0,1 0,-36 0Z" />
 </vector>

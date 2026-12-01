@@ -1524,23 +1524,15 @@ class LibrePodsService: Service() {
             batteries = device.state.value.battery,
             onConnect = { serviceCoroutineScope.launch(Dispatchers.IO) { device.connectByUser() } },
             airPodsConnected = true,
-            images = if (device.metadata.value.deviceType == 6 || device.metadata.value.deviceType == null) {
-                // Pro 2 (or not read yet: the only Pixel Buds here): a turntable of the Pro 2 model.
-                val bud = PixelBudsArt.buds(device.metadata.value)
+            images = run {
+                // The buds drawn in their colour, lifting out of their case; still pictures when
+                // the card's settings turn the animation off.
+                val metadata = device.metadata.value
+                val colors = PixelBudsArt.colors(this)
                 ProximityCardWindow.CardImages(
-                    primaryImageRes = bud,
-                    caseImageRes = PixelBudsArt.case(device.metadata.value),
-                    animation = { modifier ->
-                        me.kavishdevar.librepods.presentation.components.pixelbuds.PixelBudsTurntable(PixelBudsArt.pro2Turntable, modifier)
-                    },
-                )
-            } else {
-                // Other Pixel Buds: Google's own animation, which draws their shape.
-                ProximityCardWindow.CardImages(
-                    primaryImageRes = PixelBudsArt.buds(device.metadata.value),
-                    caseImageRes = PixelBudsArt.case(device.metadata.value),
-                    lottieLightRes = PixelBudsArt.takeOutLight,
-                    lottieDarkRes = PixelBudsArt.takeOutDark,
+                    primaryPicture = PixelBudsArt.buds(metadata, colors),
+                    casePicture = PixelBudsArt.case(metadata, colors),
+                    animation = { modifier -> dev.opengarden.ui.BudsTakingOut(PixelBudsArt.colour(metadata), PixelBudsArt.colors(), modifier) },
                 )
             },
         )
@@ -2462,9 +2454,9 @@ class LibrePodsService: Service() {
                     },
                     adaptiveStrength = 50,
                     onAdaptiveStrengthChanged = { },
-                    imageRes = PixelBudsArt.buds(device.metadata.value as PixelBudsMetadata),
                     monochromeIconRes = PixelBudsArt.icon,
                     batteries = bannerBatteries(state.battery),
+                    image = PixelBudsArt.buds(device.metadata.value as PixelBudsMetadata, PixelBudsArt.colors(this)),
                 )
                 islandDevice = device.macAddress
             }
