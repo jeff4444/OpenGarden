@@ -415,6 +415,14 @@ Apple's own clipboard sharing doesn't pass it on to other Apple devices a second
 clipboard that Apple's sharing brought from another Mac (`com.apple.is-remote-clipboard`) is
 not treated as a copy made here: the Mac it was copied on shares it with the garden itself.
 
+On a phone, the helper reads and writes the clipboard in the background. Without it (the Play
+build, or a helper that isn't running) the phone still shares: what arrives is put on the
+clipboard by the app itself (Android lets an app write it from the background, though not read
+it), files as content URIs of the app's own FileProvider; and what is copied there is sent when
+the person says so ("Send clipboard" in the notification, a Quick Settings tile or the app),
+read in a moment's window of its own, since Android lets only the app in front read it. Its
+HOLD says `awake` by the screen, as the helper's does.
+
 ## Hand-off (channel 3)
 
 `{"e": earbuds, "s": state}`: what the sender is doing with those earbuds (their Bluetooth

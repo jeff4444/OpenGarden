@@ -2697,6 +2697,9 @@ class LibrePodsService: Service() {
             .setContentTitle(getString(R.string.service_running))
             .setContentText(getString(R.string.foreground_notification_description))
             .setContentIntent(pendingIntentNotifDisable).setCategory(Notification.CATEGORY_SERVICE)
+            // Android lets only the app in front read the clipboard: this sends what is copied
+            // here to the garden, from a window of its own (the helper, where it runs, needs no tap).
+            .addAction(R.drawable.ic_send_clipboard, "Send clipboard", dev.opengarden.app.SendClipboard.pending(this))
             .setPriority(NotificationCompat.PRIORITY_LOW).setOngoing(true).build()
 
         try {

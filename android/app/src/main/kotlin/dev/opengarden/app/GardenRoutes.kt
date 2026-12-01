@@ -29,6 +29,11 @@ import android.util.Log
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -41,7 +46,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontVariation
@@ -61,11 +69,16 @@ import dev.opengarden.ui.MergeScreen
 import dev.opengarden.ui.MergeWords
 import dev.opengarden.ui.Merging
 import dev.opengarden.ui.AddView
+import dev.opengarden.helper.HelperLaunch
 import dev.opengarden.helper.HelperLink
 import dev.opengarden.helper.HelperState
 import dev.opengarden.ui.ClipboardRows
 import dev.opengarden.ui.ClipboardSetupScreen
 import dev.opengarden.ui.ClipboardView
+import dev.opengarden.ui.Hairline
+import dev.opengarden.ui.LocalLook
+import dev.opengarden.ui.PillButton
+import dev.opengarden.ui.Say
 import dev.opengarden.ui.HelperStep
 import dev.opengarden.ui.AllowRows
 import dev.opengarden.ui.AllowScreen
@@ -461,14 +474,23 @@ fun ClipboardSetupRoute(inSetup: Boolean, joined: Boolean, onDone: () -> Unit, o
     }
 }
 
-/** What this phone's page says about its shared clipboard, from where the background step has got to. */
+/**
+ * What this phone's page says about its shared clipboard, from where the background step has got
+ * to. Copies from the other devices arrive whether or not the helper runs; without it, what is
+ * copied here goes when the person sends it (Send clipboard, below the row).
+ */
 @Composable
 private fun rememberClipboardView(state: Member.State): ClipboardView {
     val host = LocalContext.current.app.garden
     val helper by host.helper.state.collectAsState()
     val share by host.shareClipboard.collectAsState()
+    // No helper in this build: nothing to set up, only the switch.
+    if (!HelperLaunch.AVAILABLE) {
+        return if (share) ClipboardView(on = true, line = "Copies from your other devices arrive here. Send clipboard sends this phone’s.")
+        else ClipboardView(on = false, line = "Off. Nothing is shared either way.")
+    }
     return when (val now = helper) {
-        HelperState.NotSetUp -> ClipboardView(on = null, line = "Needs a one-time step", action = "Set up")
+        HelperState.NotSetUp -> ClipboardView(on = null, line = "Copies from your other devices arrive here. Set up once to share yours as you copy.", action = "Set up")
         HelperState.WaitingForCode, HelperState.Pairing, HelperState.Starting -> ClipboardView(on = null, line = "Setting up…")
         is HelperState.Running -> {
             val sharing by host.sharingWith.collectAsState()
@@ -478,13 +500,39 @@ private fun rememberClipboardView(state: Member.State): ClipboardView {
             if (share) ClipboardView(on = true, line = if (with.isEmpty() && waiting != null) waiting else Wording.sharedWith(with), live = with.isNotEmpty())
             else ClipboardView(on = false, line = "Off. What you copy stays on this phone.")
         }
-        is HelperState.Failed -> ClipboardView(on = null, line = "Not set up", problem = now.message, action = "Set up again")
+        is HelperState.Failed -> ClipboardView(on = null, line = "Not set up. Copies from your other devices still arrive.", problem = now.message, action = "Set up again")
         is HelperState.Stopped -> ClipboardView(
             on = null,
-            line = "Not running",
+            line = "Not running. Copies from your other devices still arrive.",
             problem = now.reason ?: "It stopped. It starts again by itself when it can; Reconnect tries now.",
             action = "Reconnect",
         )
+    }
+}
+
+/**
+ * Without the helper, what is copied on this phone goes when the person sends it: Android lets an
+ * app read the clipboard only while it is in front. Also in the notification and Quick Settings.
+ */
+@Composable
+private fun SendClipboardRow() {
+    val context = LocalContext.current
+    val host = context.app.garden
+    val helper by host.helper.state.collectAsState()
+    val share by host.shareClipboard.collectAsState()
+    if (!share || helper is HelperState.Running) return
+    val look = LocalLook.current
+    Hairline(inset = 16.dp)
+    Row(
+        Modifier.fillMaxWidth().padding(start = 16.dp, end = 14.dp, top = 12.dp, bottom = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Say("Send what you copied", look.type.bodyStrong)
+            Say("Android lets apps read it only when you ask. Also in Quick Settings and the notification.", look.type.small, color = look.colors.quiet)
+        }
+        PillButton("Send clipboard", { context.startActivity(SendClipboard.intent(context)) }, strong = true)
     }
 }
 
@@ -615,7 +663,7 @@ fun GardenRoute(
     // The one-time clipboard step is optional and easy to miss (a phone updated from an earlier
     // build was never shown it): until it is done, this phone's own row says so.
     val helper by host.helper.state.collectAsState()
-    val toDo = when (helper) {
+    val toDo = if (!HelperLaunch.AVAILABLE) null else when (helper) {
         is HelperState.Running, HelperState.Starting -> null
         HelperState.NotSetUp, HelperState.WaitingForCode, HelperState.Pairing, is HelperState.Failed -> "Clipboard not set up"
         is HelperState.Stopped -> "Clipboard not running"
@@ -709,6 +757,7 @@ fun DevicePageRoute(
                         // "Reconnect" tries with the pairing this phone already has; anything else is the setup step.
                         onAction = { if (clipboard.action == "Reconnect") host.helper.reconnect() else onClipboardSetup() },
                     )
+                    SendClipboardRow()
                 }
                 val (allowances, nearby) = rememberAllowances()
                 LaunchedEffect(nearby) { if (nearby) host.allowed() }
