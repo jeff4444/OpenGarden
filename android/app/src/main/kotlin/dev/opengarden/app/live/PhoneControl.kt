@@ -145,9 +145,11 @@ class ControlSession internal constructor(private val context: Context, private 
         val gesture = GestureDescription.Builder()
         val made = HashMap<Long, GestureDescription.StrokeDescription>()
         for (stroke in step.strokes) {
+            // In whole pixels: Android carries a stroke on only from exactly where the last one
+            // ended, which it measures along the path, and whole numbers come out exact.
             val path = Path().apply {
-                moveTo(stroke.from.x.coerceAtLeast(0f), stroke.from.y.coerceAtLeast(0f))
-                if (stroke.to != stroke.from) lineTo(stroke.to.x.coerceAtLeast(0f), stroke.to.y.coerceAtLeast(0f))
+                moveTo(stroke.from.x.whole(), stroke.from.y.whole())
+                if (stroke.to != stroke.from) lineTo(stroke.to.x.whole(), stroke.to.y.whole())
             }
             val before = strokes[stroke.finger]?.takeIf { stroke.carries && it.willContinue() }
             // A finger whose last part Android cut off starts again where it is.
@@ -309,5 +311,7 @@ class ControlSession internal constructor(private val context: Context, private 
 
     private companion object {
         const val TAG = "OpenGarden"
+
+        fun Float.whole(): Float = kotlin.math.round(this).coerceAtLeast(0f)
     }
 }
