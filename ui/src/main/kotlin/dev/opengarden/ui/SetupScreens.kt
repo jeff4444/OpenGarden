@@ -168,8 +168,17 @@ private fun Finder() {
     )
 }
 
-/** One thing the app needs allowed, with a sentence on why. [button] is what its button says. */
-data class Allowance(val title: String, val why: String, val allowed: Boolean, val onAllow: () -> Unit, val button: String = "Allow")
+/** One thing the app needs allowed, with a sentence on why. */
+data class Allowance(val title: String, val why: String, val allowed: Boolean, val onAllow: () -> Unit) {
+    /** What its button says. */
+    var button: String = "Allow"
+        private set
+
+    /** One whose button says [button] ("Share"). */
+    constructor(title: String, why: String, allowed: Boolean, button: String, onAllow: () -> Unit) : this(title, why, allowed, onAllow) {
+        this.button = button
+    }
+}
 
 /**
  * "Allow what it needs": everything the platform has to be asked for, once, in order. The first
