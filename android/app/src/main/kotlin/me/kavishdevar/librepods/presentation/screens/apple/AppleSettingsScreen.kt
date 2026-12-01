@@ -98,6 +98,7 @@ import me.kavishdevar.librepods.presentation.viewmodel.AppleUiState
 import me.kavishdevar.librepods.presentation.viewmodel.AppleViewModel
 import kotlin.math.roundToInt
 import kotlin.time.Duration.Companion.milliseconds
+import dev.opengarden.helper.HelperLaunch
 
 @Composable
 fun AppleSettingsRoute(
@@ -381,11 +382,14 @@ fun AppleSettingsScreen(
                         orientation = StyledListItemOrientation.Vertical
                     )
                 }
-                item(key = "spacer_system_microphone") {
-                    Spacer(modifier = Modifier.height(16.dp))
-                }
-                item(key = "system_microphone") {
-                    SystemMicrophoneSettings()
+                // The AirPods as every app's microphone needs the helper (the full build only).
+                if (HelperLaunch.AVAILABLE) {
+                    item(key = "spacer_system_microphone") {
+                        Spacer(modifier = Modifier.height(16.dp))
+                    }
+                    item(key = "system_microphone") {
+                        SystemMicrophoneSettings()
+                    }
                 }
             }
 
@@ -459,11 +463,14 @@ fun AppleSettingsScreen(
                 item(key = "spatial_audio") {
                     SpatialAudioSettings()
                 }
-                item(key = "spacer_system_spatial_audio") {
-                    Spacer(modifier = Modifier.height(16.dp))
-                }
-                item(key = "system_spatial_audio") {
-                    SystemSpatialAudioSettings()
+                // The AirPods as Android's head tracker needs the helper (the full build only).
+                if (HelperLaunch.AVAILABLE) {
+                    item(key = "spacer_system_spatial_audio") {
+                        Spacer(modifier = Modifier.height(16.dp))
+                    }
+                    item(key = "system_spatial_audio") {
+                        SystemSpatialAudioSettings()
+                    }
                 }
             }
 

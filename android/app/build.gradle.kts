@@ -97,9 +97,24 @@ android {
         applicationId = "dev.opengarden"
         targetSdk = 37
         versionCode = appVersionCode
-        // Never a Play Store build; the code that still asks goes with the billing code.
-        buildConfigField("Boolean", "PLAY_BUILD", "false")
         versionName = appVersionName
+    }
+    // Two builds from one source, with the same app ID, version and key, so a phone can move
+    // from one to the other and keep its garden:
+    // - full: published on GitHub, with the helper (run as the shell user through the phone's own
+    //   Wireless debugging) and everything only it can do (src/full);
+    // - play: for Google Play, which doesn't allow the helper. Every feature takes Android's own
+    //   way instead, and what only the helper can do is left out (src/play).
+    flavorDimensions += "distribution"
+    productFlavors {
+        create("full") {
+            dimension = "distribution"
+            buildConfigField("Boolean", "PLAY", "false")
+        }
+        create("play") {
+            dimension = "distribution"
+            buildConfigField("Boolean", "PLAY", "true")
+        }
     }
     buildTypes {
         release {
@@ -108,11 +123,6 @@ android {
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro"
             )
-            externalNativeBuild {
-                cmake {
-                    arguments += "-DCMAKE_BUILD_TYPE=Release"
-                }
-            }
             if (releaseSigningAvailable) {
                 signingConfig = signingConfigs.getByName("release")
             }
@@ -142,18 +152,11 @@ android {
     androidResources {
         generateLocaleConfig = true
     }
-    externalNativeBuild {
-        cmake {
-            path = file("src/main/cpp/CMakeLists.txt")
-            version = "3.22.1"
-        }
-    }
     lint {
         checkDependencies = false
         checkGeneratedSources = false
     }
 
-    ndkVersion = "30.0.14904198"
 
 }
 
@@ -212,16 +215,17 @@ dependencies {
 //    compileOnly(files("../../../framework-classes.jar"))
     implementation(libs.androidx.healthconnect.client)
     implementation(libs.materialKolor.material3)
-    // The helper (the shared clipboard's hands, run as the shell user) is started through the
-    // phone's own Wireless debugging, as in ClipBridge.
+    // The helper, in the full build only (the shared clipboard's hands, run as the shell user), is
+    // started through the phone's own Wireless debugging, as in ClipBridge.
     // On-device ADB: pairs with this phone's own adbd (SPAKE2/TLS) and opens a shell.
-    implementation(libs.libadb.android)
+    "fullImplementation"(libs.libadb.android)
     // X.509 self-signed certificate (sun.security.* shims) for the adb key pair.
-    implementation(libs.sun.security.android)
+    "fullImplementation"(libs.sun.security.android)
     // Bundled Conscrypt: TLS 1.3 for adb pairing without reaching into hidden platform classes,
     // so it behaves the same across OEM builds.
-    implementation(libs.conscrypt.android)
-    // Fallback if the adb library still reaches for the platform Conscrypt on some build.
+    "fullImplementation"(libs.conscrypt.android)
+    // Opens the few hidden Bluetooth calls the earbuds need (LibrePodsApplication), and in the
+    // full build lets the adb library reach the platform Conscrypt if it still does on some build.
     implementation(libs.hiddenapibypass)
     // Unit tests of the app's own choices that don't need Android (the Camera feature's).
     testImplementation(kotlin("test-junit"))

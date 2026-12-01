@@ -135,8 +135,9 @@ fun RenderScreenContent(
                 joined = screen.joined,
                 onDone = {
                     onboardingComplete()
-                    // The last step is optional and one-time: offered once, here.
-                    val setUp = dev.opengarden.helper.HelperLink.of(context).isSetUp()
+                    // The last step is optional and one-time: offered once, here (in the full
+                    // build; the Play build has no helper to set up).
+                    val setUp = !dev.opengarden.helper.HelperLaunch.AVAILABLE || dev.opengarden.helper.HelperLink.of(context).isSetUp()
                     restartAt(if (setUp) Screen.Garden else Screen.ClipboardSetup(inSetup = true, joined = screen.joined))
                 },
             )

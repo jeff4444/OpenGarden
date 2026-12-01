@@ -19,6 +19,7 @@ import me.kavishdevar.librepods.repository.HeartRateRepository
 import me.kavishdevar.librepods.repository.RecordingRepository
 import me.kavishdevar.librepods.repository.WidgetConfigRepository
 import me.kavishdevar.librepods.services.LibrePodsAccessibilityService
+import org.lsposed.hiddenapibypass.HiddenApiBypass
 
 /** Saved settings have been moved to OpenGarden's look (see onCreate). */
 private const val GARDEN_LOOK = "garden_look_v3"
@@ -55,7 +56,11 @@ class LibrePodsApplication: Application() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     override fun onCreate() {
-        System.loadLibrary("hiddenapi")
+        // The AirPods' link and the phone's audio connections use a few Bluetooth calls Android
+        // keeps out of its public API: BluetoothSocket's L2CAP constructor; the A2DP and headset
+        // profiles' connect, disconnect, active device and connection policy; a device's
+        // isConnected and battery level. Only android.bluetooth is opened, nothing else.
+        HiddenApiBypass.addHiddenApiExemptions("Landroid/bluetooth/")
 
         database = Room.databaseBuilder(
             applicationContext,

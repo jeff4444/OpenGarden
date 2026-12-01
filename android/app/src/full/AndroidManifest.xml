@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The full build (published on GitHub): the helper, which runs as the shell user once it is set
+     up through the phone's own Wireless debugging, and what only it makes possible. The Play
+     build has none of this (src/play stands in for it). -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <application>
+        <!-- The helper: one-time setup through the phone's own Wireless debugging. The code is
+             typed into this service's notification (see PairingService). -->
+        <service
+            android:name="dev.opengarden.helper.PairingService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+
+        <!-- Starts the helper again after a restart or an app update, and checks on it now and then. -->
+        <service
+            android:name="dev.opengarden.helper.WatchdogJob"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+
+        <receiver
+            android:name="dev.opengarden.helper.PairReplyReceiver"
+            android:exported="false" />
+
+        <receiver
+            android:name="dev.opengarden.helper.HelperBootReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+
+        <!-- Serves images and files copied on another device to whichever app they are pasted
+             into. Exported because the clip is placed on the clipboard by the shell-user helper,
+             which cannot hand out per-app URI grants for this provider. URIs carry a random
+             64-bit id, and only the shell user may write. -->
+        <provider
+            android:name="dev.opengarden.helper.ClipProvider"
+            android:authorities="${applicationId}.clips"
+            android:exported="true"
+            android:grantUriPermissions="true" />
+
+        <!-- The camera window: an app on this phone with another garden device's camera as its
+             front camera, opened inside OpenGarden's window (CameraWindow). Its own task, so
+             whatever the helper starts on the window's display never takes this screen along. -->
+        <activity
+            android:name="dev.opengarden.app.camera.CameraWindowActivity"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:taskAffinity="dev.opengarden.camerawindow"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|density|uiMode"
+            android:resizeableActivity="true"
+            android:theme="@style/Theme.OpenGarden.Viewer" />
+
+        <!-- Where the helper hands over the camera window's Binder: the shell's uid and a one-time
+             nonce sent over the helper's own channel, or nothing. Exported because the helper is
+             the shell, which can't be granted the app's own permissions. -->
+        <provider
+            android:name="dev.opengarden.app.camera.CameraWindowProvider"
+            android:authorities="${applicationId}.camerawindow"
+            android:exported="true" />
+    </application>
+
+</manifest>

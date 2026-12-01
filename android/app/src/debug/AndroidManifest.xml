@@ -4,13 +4,6 @@
      other apps don't: no app on the phone can open them. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <application>
-        <!-- adb shell am start -n dev.opengarden.dev/dev.opengarden.helper.TestCopyActivity -es text hello
-             (two dashes before "es"; see TestCopyActivity for the rest) -->
-        <activity
-            android:name="dev.opengarden.helper.TestCopyActivity"
-            android:exported="true"
-            android:permission="android.permission.DUMP"
-            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
         <!-- adb shell am broadcast -n dev.opengarden.dev/dev.opengarden.app.pages.PagesProbe -es what overview
              (two dashes before "es"): calls the device-page sources and logs what they answer
              under PagesProbe. See PagesProbe for the rest. Exported only so adb can reach it. -->
@@ -24,14 +17,6 @@
              can reach it (DUMP: the shell). -->
         <receiver
             android:name="dev.opengarden.app.activity.ActivityProbe"
-            android:exported="true"
-            android:permission="android.permission.DUMP" />
-        <!-- adb shell am broadcast -n dev.opengarden.dev/dev.opengarden.app.live.HelperProbe -es request '{...}'
-             (two dashes before "es"): one live session through the real helper and PhoneLive's
-             relay, watched over LiveChannel on 127.0.0.1. Logs under HelperProbe. Exported only so
-             adb can reach it (DUMP: the shell). -->
-        <receiver
-            android:name="dev.opengarden.app.live.HelperProbe"
             android:exported="true"
             android:permission="android.permission.DUMP" />
         <!-- adb shell am start -n dev.opengarden.dev/dev.opengarden.app.pages.ShareProbe -es what sheet
@@ -64,36 +49,6 @@
             android:excludeFromRecents="true"
             android:taskAffinity=""
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
-        <!-- adb shell am start -n dev.opengarden.dev/dev.opengarden.app.camera.CameraWindowProbe -es what open
-             (two dashes before "es"): the camera window with a test file as its camera, and
-             CameraWindowCheck in it. See CameraWindowProbe for the rest. Exported only so adb
-             can reach it. -->
-        <activity
-            android:name="dev.opengarden.app.camera.CameraWindowProbe"
-            android:exported="true"
-            android:permission="android.permission.DUMP"
-            android:excludeFromRecents="true"
-            android:taskAffinity=""
-            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
-        <!-- The app the probe opens in the window: it counts and checks the window camera's
-             frames. Exported because the helper (the shell) starts it, on the window's display. -->
-        <activity
-            android:name="dev.opengarden.app.camera.CameraWindowCheck"
-            android:exported="true"
-            android:permission="android.permission.DUMP"
-            android:excludeFromRecents="true"
-            android:taskAffinity="dev.opengarden.windowcheck"
-            android:theme="@android:style/Theme.Material.NoActionBar" />
-        <!-- adb shell am start -n dev.opengarden.dev/dev.opengarden.helper.NsdProbe -es what advertise|find|stop
-             (two dashes before "es"): whether one app's mDNS service is found by another app on
-             this phone, as one posing as Wireless debugging would be. See NsdProbe. -->
-        <activity
-            android:name="dev.opengarden.helper.NsdProbe"
-            android:exported="true"
-            android:permission="android.permission.DUMP"
-            android:excludeFromRecents="true"
-            android:taskAffinity=""
-            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
         <!-- adb shell am broadcast -n dev.opengarden.dev/dev.opengarden.app.live.QuestionProbe -es what see|use|camera|clear
              (two dashes before "es"): the question asked before another device sees this phone,
              with a made-up device. See QuestionProbe. -->
@@ -101,10 +56,13 @@
             android:name="dev.opengarden.app.live.QuestionProbe"
             android:exported="true"
             android:permission="android.permission.DUMP" />
-        <provider
-            android:name="dev.opengarden.helper.TestProvider"
-            android:authorities="${applicationId}.test"
-            android:exported="false"
-            android:grantUriPermissions="true" />
+        <!-- adb shell am start -n dev.opengarden.dev/me.kavishdevar.librepods.presentation.activities.TestActivity:
+             LibrePods' packet test screen. Debug builds only, and only for the shell (DUMP). -->
+        <activity
+            android:name="me.kavishdevar.librepods.presentation.activities.TestActivity"
+            android:exported="true"
+            android:permission="android.permission.DUMP"
+            android:theme="@style/Theme.LibrePods"
+            android:label="@string/test" />
     </application>
 </manifest>
