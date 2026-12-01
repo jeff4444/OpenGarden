@@ -235,9 +235,19 @@ fun DevicePageScreen(
     }
 }
 
-/** What OpenGarden does with what it knows. Short, because there is little to say. */
+/**
+ * Where OpenGarden's privacy policy is published: the one place it is named, for the privacy
+ * screen's link and the store listing. A placeholder until the policy has its own address.
+ */
+const val PRIVACY_POLICY_URL = "https://github.com/jeff4444/OpenGarden/blob/main/docs/PRIVACY.md"
+
+/**
+ * What OpenGarden does with what it knows: every kind of thing it can read, where that goes, and
+ * how to take it back. [onPolicy] opens the full policy ([PRIVACY_POLICY_URL]) where it can be
+ * opened.
+ */
 @Composable
-fun PrivacyScreen(onBack: () -> Unit) {
+fun PrivacyScreen(onBack: () -> Unit, onPolicy: (() -> Unit)? = null) {
     Ground {
         Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp)) {
             RoundButton(Icons.Back, "Back", onBack)
@@ -247,9 +257,36 @@ fun PrivacyScreen(onBack: () -> Unit) {
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             Say("Privacy", look.type.heading, Modifier.semantics { heading() })
-            PrivacyPoint("What stays on your devices", "Everything. OpenGarden has no accounts, no analytics, no crash reports and no advertising. Nothing about you or your devices is collected or sent to anyone.")
-            PrivacyPoint("Between your devices", "Your devices talk to each other directly, over your own Wi-Fi or Bluetooth. What they send is encrypted with a key that only the devices in your garden hold.")
-            PrivacyPoint("Your health", "If you allow it, heart rate measured by your earbuds is written to Health Connect on this phone. OpenGarden doesn’t send it anywhere, and doesn’t read anything else from Health Connect.")
+            PrivacyPoint("No servers, no accounts", "OpenGarden has no accounts, no analytics, no crash reports and no advertising. Nothing about you or your devices is collected, or sent to a server or anyone else.")
+            PrivacyPoint("Only between your devices", "What one of your devices shows another goes straight to it, over your own Wi-Fi or Bluetooth, end-to-end encrypted with a key that only the devices in your garden hold.")
+            PrivacyPoint("You choose what is shared", "You can switch any of it off at any time under Shared with your garden, on this phone’s page. A device you remove from your garden sees nothing more.")
+            Section("What it can read, and why") {
+                PrivacyRow(Icons.Messages, "Texts", "Read so your other devices can show your conversations, and sent from this phone when you send one from them. Each device asks once before it may send.", first = true)
+                PrivacyRow(Icons.Contact, "Contacts", "Names, numbers, email addresses and photos, so your other devices can look people up and name who texted.")
+                PrivacyRow(Icons.Photos, "Photos and videos", "Shown on your other devices, and copied when you save one there. Originals keep where they were taken, unless you turn that off under Photos.")
+                PrivacyRow(Icons.Folder, "Files", "Browsed and copied by your other devices. Files they send you are saved on this phone.")
+                PrivacyRow(Icons.Bell, "Notifications", "What shows on this phone, and what is playing, so your other devices can show them, dismiss them and reply.")
+                PrivacyRow(Icons.Clipboard, "Clipboard", "What you copy, sent to your other devices so you can paste it there, if you share your clipboard.")
+                PrivacyRow(Icons.PhoneScreen, "Screen", "Shown live on another of your devices, only after you say yes on this phone.")
+                PrivacyRow(Icons.Camera, "Camera", "Reads the code when you add a device. If you share it, another of your devices can use it live, after you say yes on this phone. Nothing is recorded here.")
+                PrivacyRow(Icons.Sound, "Microphone", "OpenGarden doesn’t record. With the background helper, your earbuds’ microphone can stand in for this phone’s, for the apps that record.")
+                PrivacyRow(Icons.Lock, "Earbuds", "The keys your AirPods gave this phone go to your other devices, so they can recognise and connect to them too.")
+                PrivacyRow(Icons.Earbuds, "Heart rate", "If you allow it, heart rate measured by your earbuds is written to Health Connect on this phone. It isn’t sent anywhere, and nothing else is read from Health Connect.")
+            }
+            if (onPolicy != null) LinkButton("Read the full privacy policy", onPolicy)
+        }
+    }
+}
+
+/** One kind of thing OpenGarden can read, and why, in [PrivacyScreen]'s list. */
+@Composable
+private fun PrivacyRow(icon: ImageVector, title: String, text: String, first: Boolean = false) {
+    if (!first) Hairline(inset = 16.dp)
+    Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 14.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Icon(icon, look.colors.quiet, 18.dp, Modifier.padding(top = 2.dp))
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Say(title, look.type.bodyStrong)
+            Say(text, look.type.small, color = look.colors.quiet)
         }
     }
 }

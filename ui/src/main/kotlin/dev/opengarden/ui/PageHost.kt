@@ -79,6 +79,27 @@ interface PageHost {
     fun cameraTurningOn(then: (Boolean) -> Unit) = then(true)
 
     /**
+     * Whether this device asks anything before one of its categories is shared: a phone shows
+     * what it would read and where that goes, then Android's own question. False elsewhere, and
+     * Messages asks with the shared question instead.
+     */
+    val asksBeforeSharing: Boolean get() = false
+
+    /**
+     * Before [category] is shared from here, where [asksBeforeSharing]: [then] hears whether the
+     * person said yes, and it is shared now.
+     */
+    fun sharingTurningOn(category: dev.opengarden.core.pages.Category, then: (Boolean) -> Unit) = then(true)
+
+    /**
+     * Whether the originals of photos sent from here keep where they were taken, where this
+     * device can leave that out (a phone). Null elsewhere, and the switch under Photos hides.
+     */
+    val keepsPhotoPlaces: Boolean? get() = null
+
+    fun keepPhotoPlaces(on: Boolean) {}
+
+    /**
      * Opens this phone's camera window, "Use another camera in an app": an app here with another
      * device's camera as its front camera. Null where there is none (a computer, a phone without
      * its helper), and the row beside the Camera switch hides.

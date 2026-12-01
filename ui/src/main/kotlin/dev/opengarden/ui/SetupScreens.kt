@@ -123,8 +123,8 @@ fun ScanScreen(
                 } else {
                     Column(Modifier.padding(28.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp)) {
                         Say(
-                            if (alsoNetwork) "OpenGarden needs the camera to read the code, and to reach your devices on this Wi-Fi (Android calls it Nearby devices). The camera is used for nothing else."
-                            else "OpenGarden needs the camera to read the code. It is used for nothing else.",
+                            if (alsoNetwork) "OpenGarden needs the camera to read the code, and to reach your devices on this Wi-Fi (Android calls it Nearby devices). Your other devices can use the camera only if you share it with them later."
+                            else "OpenGarden needs the camera to read the code. Your other devices can use it only if you share it with them later.",
                             look.type.note, color = look.colors.onInk, align = TextAlign.Center,
                         )
                         PillButton(if (alsoNetwork) "Allow" else "Allow the camera", onAllowCamera, strong = true)
@@ -168,12 +168,14 @@ private fun Finder() {
     )
 }
 
-/** One thing the app needs allowed, with a sentence on why. */
-data class Allowance(val title: String, val why: String, val allowed: Boolean, val onAllow: () -> Unit)
+/** One thing the app needs allowed, with a sentence on why. [button] is what its button says. */
+data class Allowance(val title: String, val why: String, val allowed: Boolean, val onAllow: () -> Unit, val button: String = "Allow")
 
 /**
  * "Allow what it needs": everything the platform has to be asked for, once, in order. The first
  * one still to do has the strong button. [welcome] is the news from the step before, if any.
+ * [shared] are the optional ones after: what this device could show the others, each asked for
+ * on its own.
  */
 @Composable
 fun AllowScreen(
@@ -184,6 +186,7 @@ fun AllowScreen(
     hint: String,
     onContinue: () -> Unit,
     onBack: (() -> Unit)?,
+    shared: List<Allowance> = emptyList(),
 ) {
     Ground {
         // Nothing to go back to and no steps to count: no bar, just a little air.
@@ -192,6 +195,15 @@ fun AllowScreen(
             if (welcome != null) Banner(welcome.first, welcome.second, Modifier.padding(start = 16.dp, end = 16.dp, top = 20.dp))
             StepHead(step, "Allow what it needs", "${counted(allowances.size)} things, each asked once.")
             Card(Modifier.padding(start = 16.dp, end = 16.dp, top = 18.dp, bottom = 12.dp)) { AllowRows(allowances) }
+            if (shared.isNotEmpty()) {
+                Section("Share with your garden", Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp)) { AllowRows(shared, strong = false) }
+                Say(
+                    "Optional. Your other devices see none of this until you share it, here or later on this phone’s page.",
+                    look.type.small,
+                    Modifier.padding(start = 24.dp, end = 24.dp, top = 8.dp, bottom = 12.dp),
+                    color = look.colors.quiet,
+                )
+            }
         }
         Column(Modifier.padding(start = 20.dp, end = 20.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Say(hint, look.type.small, Modifier.fillMaxWidth(), color = look.colors.quiet, align = TextAlign.Center)
@@ -200,10 +212,10 @@ fun AllowScreen(
     }
 }
 
-/** The rows of [AllowScreen], on their own so a device's page can show them again later. */
+/** The rows of [AllowScreen], on their own so a device's page can show them again later. [strong]: the next to do stands out. */
 @Composable
-fun AllowRows(allowances: List<Allowance>) {
-    val next = allowances.indexOfFirst { !it.allowed }
+fun AllowRows(allowances: List<Allowance>, strong: Boolean = true) {
+    val next = if (strong) allowances.indexOfFirst { !it.allowed } else -1
     allowances.forEachIndexed { index, item ->
         if (index > 0) Hairline(inset = 16.dp)
         Row(
@@ -220,7 +232,7 @@ fun AllowRows(allowances: List<Allowance>) {
                     Icon(Icons.Check, look.colors.accent, 18.dp)
                 }
             } else {
-                PillButton("Allow", item.onAllow, strong = index == next)
+                PillButton(item.button, item.onAllow, strong = index == next)
             }
         }
     }

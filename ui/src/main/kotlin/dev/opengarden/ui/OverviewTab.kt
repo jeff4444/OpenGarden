@@ -212,9 +212,10 @@ internal fun OwnSections(model: DevicePageModel, compact: Boolean) {
 
 /**
  * A switch for each category this device can offer, and the Screen switch where it has live
- * sessions ([LocalLive]). Switching Messages on asks first, plainly, because the other devices
- * can then read and send them. [kind] is this device's: a phone also has the switch that lets
- * its computers open its apps on a screen of their own.
+ * sessions ([LocalLive]). Switching one on asks first where the platform does ([PageHost.asksBeforeSharing]:
+ * a phone says what it would read and where it goes); elsewhere Messages asks, plainly, because
+ * the other devices can then read and send them. [kind] is this device's: a phone also has the
+ * switch that lets its computers open its apps on a screen of their own.
  */
 @Composable
 fun SharedWithGarden(sharing: Sharing, self: String, kind: DeviceKind? = null, names: Map<String, String> = emptyMap()) {
@@ -222,6 +223,7 @@ fun SharedWithGarden(sharing: Sharing, self: String, kind: DeviceKind? = null, n
     var changes by remember { mutableIntStateOf(0) }
     var asking by remember { mutableStateOf(false) }
     val offered = shareable.filter { it in sharing.offerable }
+    val host = LocalPageHost.current
     val live = LocalLive.current?.takeIf { it.hasScreenSwitch() || it.hasCameraSwitch() }
     if (offered.isEmpty() && live == null) return
     Section("Shared with your garden") {
@@ -233,16 +235,21 @@ fun SharedWithGarden(sharing: Sharing, self: String, kind: DeviceKind? = null, n
                 Icon(tabIcon(category), look.colors.quiet, 18.dp)
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Say(PageWords.tab(category), look.type.bodyStrong)
-                    Say(shareLine(category, on, self), look.type.small, color = look.colors.quiet)
+                    Say(shareLine(category, on, self, sharing.waiting(category)), look.type.small, color = look.colors.quiet)
                 }
                 Toggle(on, "Share ${PageWords.tab(category).lowercase()}", { want ->
-                    if (want && category == Category.MESSAGES) asking = true
-                    else {
-                        sharing.setShared(category, want)
-                        changes++
+                    when {
+                        // The platform asks, and switches it on itself if the answer is yes.
+                        want && host?.asksBeforeSharing == true -> host.sharingTurningOn(category) { changes++ }
+                        want && category == Category.MESSAGES -> asking = true
+                        else -> {
+                            sharing.setShared(category, want)
+                            changes++
+                        }
                     }
                 })
             }
+            if (category == Category.PHOTOS && on) PhotoPlaces(host) { changes++ }
         }
         if (live != null && live.hasScreenSwitch()) ScreenSwitches(live, self, phone = kind == DeviceKind.PHONE, first = offered.isEmpty())
         if (live != null && live.hasCameraSwitch()) CameraSwitch(live, self, names, first = offered.isEmpty() && !live.hasScreenSwitch())
@@ -264,7 +271,29 @@ fun SharedWithGarden(sharing: Sharing, self: String, kind: DeviceKind? = null, n
     }
 }
 
-private fun shareLine(category: Category, on: Boolean, self: String): String = if (!on) "Not shared: your other devices don’t see this tab" else when (category) {
+/**
+ * Under Photos, where this device can leave it out: whether the originals sent from here keep
+ * where they were taken.
+ */
+@Composable
+private fun PhotoPlaces(host: PageHost?, changed: () -> Unit) {
+    val keeps = host?.keepsPhotoPlaces ?: return
+    Hairline(inset = 46.dp)
+    Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = 46.dp, end = 14.dp, top = 10.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Say("Keep where photos were taken", look.type.bodyStrong)
+            Say(if (keeps) "Photos sent from here still say where each was taken" else "Left out of the photos sent from here", look.type.small, color = look.colors.quiet)
+        }
+        Toggle(keeps, "Keep where photos were taken", { want ->
+            host.keepPhotoPlaces(want)
+            changed()
+        })
+    }
+}
+
+private fun shareLine(category: Category, on: Boolean, self: String, waiting: Boolean): String = if (!on) {
+    if (waiting) "Not shared yet. Your other devices can ask for it" else "Not shared: your other devices don’t see this tab"
+} else when (category) {
     Category.FILES -> "Your other devices can browse and send files"
     Category.PHOTOS -> "Your other devices can see and save photos"
     Category.CONTACTS -> "Your other devices can look people up"
