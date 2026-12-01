@@ -238,7 +238,7 @@ class PhoneLive(
     /** Why the helper can't send now, in the words a page shows. */
     private fun notReady(): String = if (!HelperLaunch.AVAILABLE) {
         // No helper in this build: the screen is shown from the phone, which asks Android each time.
-        "Start showing $name from the phone: Android asks there each time."
+        "Shown only when started on $name. Android asks there each time."
     } else when (helper.state.value) {
         HelperState.NotSetUp, is HelperState.Failed, HelperState.WaitingForCode, HelperState.Pairing ->
             "Showing $name needs its helper: set up the shared clipboard in OpenGarden on $name first."

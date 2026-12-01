@@ -365,6 +365,13 @@ internal fun ColumnScope.ScreenSwitches(live: Live, self: String, phone: Boolean
             }, small = true)
         }
     }
+    // A phone whose screen is shown only when started on it: the way to start it.
+    val showScreen = LocalPageHost.current?.showScreen
+    if (phone && on && showScreen != null) {
+        Row(Modifier.fillMaxWidth().padding(start = 46.dp, end = 14.dp, bottom = 12.dp)) {
+            SmallButton("Show on a computer…", showScreen, small = true)
+        }
+    }
     if (phone && on) {
         Hairline(inset = 16.dp)
         SwitchRow(Icons.Lock, "Let my computers open apps here", "Apps opened there get past ${PageWords.whose(self)} lock screen", live.separateAllowed, "Let my computers open apps here") { want ->

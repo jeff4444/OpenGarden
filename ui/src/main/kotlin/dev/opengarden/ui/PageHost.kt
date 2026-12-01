@@ -96,6 +96,13 @@ interface PageHost {
     fun controlNeeds(): String? = null
 
     /**
+     * Shows this device's screen on another of the garden's, started here: a phone without its
+     * helper, whose screen Android shares only when asked on the phone itself. Null where the
+     * other device starts it from its own page; the button beside the Screen switch then hides.
+     */
+    val showScreen: (() -> Unit)? get() = null
+
+    /**
      * Opens this phone's camera window, "Use another camera in an app": an app here with another
      * device's camera as its front camera. Null where there is none (a computer, a phone without
      * its helper), and the row beside the Camera switch hides.

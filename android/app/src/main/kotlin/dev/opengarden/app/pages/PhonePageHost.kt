@@ -88,6 +88,11 @@ fun rememberPhonePageHost(): PageHost {
                 return if (service == null && helper !is dev.opengarden.helper.HelperState.Running) "Needs Android’s accessibility setting for OpenGarden" else null
             }
 
+            // Without the helper, the screen is shown only when started here (Android asks each time).
+            override val showScreen: (() -> Unit)? = if (dev.opengarden.helper.HelperLink.of(context).isSetUp()) null else {
+                { context.startActivity(dev.opengarden.app.live.ShowPhoneActivity.intent(context)) }
+            }
+
             // The camera window needs the helper: where it was never set up, there is no row for it.
             override val cameraWindow: (() -> Unit)? = if (dev.opengarden.helper.HelperLink.of(context).isSetUp()) {
                 { context.startActivity(Intent(context, dev.opengarden.app.camera.CameraWindowActivity::class.java)) }

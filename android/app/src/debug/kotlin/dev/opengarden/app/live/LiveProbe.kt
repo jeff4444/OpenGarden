@@ -60,6 +60,11 @@ import kotlin.math.sin
  *     ... --es what offer      what this phone offers now
  *     ... --es what control --es json '{"t":"switch","display":"DISPLAY1"}'
  *         sends that control message on the session this phone is watching, as the viewer would
+ *     ... --es what input --es json '{"t":"touch","a":"down","id":0,"x":0.5,"y":0.5}'
+ *         one input message, as a watcher sends it, done through the accessibility service
+ *         (PhoneControl) on a picture the size of the screen; fingers stay down between commands
+ *     ... --es what show --es to "Jeff's MacBook Pro"
+ *         "Show this phone on" that computer: Android's screen sharing without the helper
  *
  * (two dashes before es, ei and ez). The viewer's input comes back here and is counted by kind.
  */
@@ -127,6 +132,21 @@ class LiveProbe : Activity() {
                     }
                 }
             }
+            "input" -> {
+                val json = intent.getStringExtra("json") ?: "{}"
+                if (!PhoneControl.ready) say("input: the accessibility service is off; it is dropped")
+                val session = probeControl ?: PhoneControl.session(this) { null }.also { probeControl = it }
+                session.input(json.toByteArray())
+                say("input: ${json.length} bytes handed on")
+            }
+            "show" -> {
+                val garden = (application as me.kavishdevar.librepods.LibrePodsApplication).garden
+                val state = garden.member.state
+                val name = intent.getStringExtra("to").orEmpty()
+                val device = state.devices.firstOrNull { it.name.equals(name, ignoreCase = true) || it.id.startsWith(name) }
+                if (device == null) say("no device called '$name'; linked: " + state.devices.filter { it.id in state.linked }.joinToString { it.name })
+                else startActivity(ShowPhoneActivity.intent(this, device.id))
+            }
             "control" -> {
                 val garden = (application as me.kavishdevar.librepods.LibrePodsApplication).garden
                 val message = kotlinx.serialization.json.Json.parseToJsonElement(intent.getStringExtra("json") ?: "{}") as kotlinx.serialization.json.JsonObject
@@ -162,7 +182,7 @@ class LiveProbe : Activity() {
                     }
                 }
             }
-            else -> say("what: viewer, relay, codecs, offer, invite, sessions or stop")
+            else -> say("what: viewer, relay, codecs, offer, invite, show, input, sessions or stop")
         }
         finish()
     }
@@ -248,6 +268,10 @@ class LiveProbe : Activity() {
 
     companion object {
         const val TAG = "LiveProbe"
+
+        /** The input probe's one session, so a finger put down by one command is still down for the next. */
+        private var probeControl: ControlSession? = null
+
         fun say(line: String) {
             Log.i(TAG, line)
         }
