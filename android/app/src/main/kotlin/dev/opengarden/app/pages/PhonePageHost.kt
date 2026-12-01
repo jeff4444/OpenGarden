@@ -27,6 +27,8 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.graphics.ImageBitmap
@@ -89,6 +91,25 @@ fun rememberPhonePageHost(): PageHost {
 
             override fun keepPhotoPlaces(on: Boolean) {
                 (context.applicationContext as LibrePodsApplication).garden.pages.photos.keepPlaces = on
+            }
+
+            // Being used from another device: the helper does it where it runs; else the
+            // accessibility service, explained first in full before Android's settings.
+            override fun controlTurningOn(then: (Boolean) -> Unit) {
+                if (dev.opengarden.app.live.PhoneControl.ready || dev.opengarden.helper.HelperLink.of(context).running) then(true)
+                else dev.opengarden.app.live.ControlDisclosure.ask(context, then)
+            }
+
+            @Composable
+            override fun controlNeeds(): String? {
+                val service by me.kavishdevar.librepods.services.LibrePodsAccessibilityService.instance.collectAsState()
+                val helper by dev.opengarden.helper.HelperLink.of(context).state.collectAsState()
+                return if (service == null && helper !is dev.opengarden.helper.HelperState.Running) "Needs Android’s accessibility setting for OpenGarden" else null
+            }
+
+            // Without the helper, the screen is shown only when started here (Android asks each time).
+            override val showScreen: (() -> Unit)? = if (dev.opengarden.helper.HelperLink.of(context).isSetUp()) null else {
+                { context.startActivity(dev.opengarden.app.live.ShowPhoneActivity.intent(context)) }
             }
 
             // The camera window needs the helper: where it was never set up, there is no row for it.

@@ -61,10 +61,12 @@ import kotlin.concurrent.thread
 
 /**
  * Showing this phone without its helper: Android's own screen sharing (the design's "Without the
- * helper"). The phone asks every time, it only shows (never controls), it stops when the phone
- * locks, and the phone keeps its sound. It starts here, from the phone ("Show this phone on
- * Jeff's MacBook Pro"), never from the Mac: once the person says yes, that Mac is asked to watch,
- * and its request is the one [PhoneLive.send] gives to [claim].
+ * helper"). The phone asks every time, it stops when the phone locks, and the phone keeps its
+ * sound. It starts here, from the phone ("Show this phone on Jeff's MacBook Pro"), never from the
+ * Mac: once the person says yes, that Mac is asked to watch, and its request is the one
+ * [PhoneLive.send] gives to [claim]. It is used as well as watched only where OpenGarden's
+ * accessibility service is on ([PhoneControl]); the input of a session that may only be watched
+ * is let go.
  */
 class PhoneProjection(private val context: Context, private val live: PhoneLive) {
 
@@ -82,11 +84,14 @@ class PhoneProjection(private val context: Context, private val live: PhoneLive)
         return Display(Request.MAIN_DISPLAY, phoneName(context), bounds.width(), bounds.height())
     }
 
-    /** The person said yes for [device]: it is asked to watch this phone's screen. */
+    /**
+     * The person said yes for [device]: it is asked to watch this phone's screen, and to use it
+     * where the accessibility service can, as with the helper (the person chose to show it there).
+     */
     fun allowedFor(device: String, code: Int, data: Intent) {
         allowed = Allowed(device, code, data, SystemClock.elapsedRealtime())
         live.offerChanged()
-        val request = Request(kind = Kind.SCREEN, display = Request.MAIN_DISPLAY, video = VideoWant(), audio = null, control = false)
+        val request = Request(kind = Kind.SCREEN, display = Request.MAIN_DISPLAY, video = VideoWant(), audio = null, control = PhoneControl.ready)
         live.invite(device, request).whenComplete { _, error ->
             if (error != null) {
                 allowed = null
@@ -155,7 +160,8 @@ class PhoneProjection(private val context: Context, private val live: PhoneLive)
     /** The notification's service is in the foreground (called by [LiveNotice]). */
     internal fun inForeground() = foreground.countDown()
 
-    fun sessions(): List<Pair<String, String>> = casts.map { it.key to it.value.watcher }
+    /** The screens shared now: session, watcher, and whether it may be used. */
+    fun sessions(): List<Triple<String, String, Boolean>> = casts.map { Triple(it.key, it.value.watcher, it.value.request.control) }
 
     fun end(session: String, why: String?) {
         casts[session]?.stop(why, here = false)
@@ -171,6 +177,12 @@ class PhoneProjection(private val context: Context, private val live: PhoneLive)
         @Volatile private var paused = false
         private var dropping = true
         private var lastKeyAsk = 0L
+
+        /** The picture's size as the watcher was told it, for where its pointer is on the screen. */
+        @Volatile private var picture: Pair<Int, Int>? = null
+
+        /** Its input, where the person allowed it to be used (core granted control); else none is taken. */
+        private val control: ControlSession? = if (request.control) PhoneControl.session(context) { picture } else null
 
         fun begin(projection: MediaProjection, accept: () -> LiveLine) {
             this.projection = projection
@@ -215,6 +227,7 @@ class PhoneProjection(private val context: Context, private val live: PhoneLive)
             val surface = made.createInputSurface()
             made.start()
             encoder = made
+            picture = width to height
             to.sendJson(Tracks.CONTROL, LiveJson.message("format").put("width", width).put("height", height).put("rotation", 0)
                 .put("mirrored", false).put("codec", LiveJson.name(codec)).put("fps", fps).toString())
             display = projection!!.createVirtualDisplay(
@@ -274,7 +287,12 @@ class PhoneProjection(private val context: Context, private val live: PhoneLive)
             try {
                 while (!over.get()) {
                     val frame = from.receive()
-                    if (frame.track != Tracks.CONTROL) continue // view only: input is let go
+                    if (frame.track == Tracks.INPUT) {
+                        // Only a session that may be used has a [control]: the rest only watch.
+                        control?.input(frame.payload)
+                        continue
+                    }
+                    if (frame.track != Tracks.CONTROL) continue
                     val message = JSONObject(String(frame.payload, Charsets.UTF_8))
                     when (message.optString("t")) {
                         "keyframe" -> {
@@ -302,6 +320,7 @@ class PhoneProjection(private val context: Context, private val live: PhoneLive)
                 runCatching { to.sendJson(Tracks.CONTROL, LiveJson.message("ended").apply { if (why != null) put("why", why) }.toString()) }
                 to.close()
             }
+            runCatching { control?.close() }
             runCatching { display?.release() }
             runCatching { encoder?.stop() }
             runCatching { encoder?.release() }

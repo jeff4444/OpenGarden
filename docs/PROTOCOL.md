@@ -415,6 +415,14 @@ Apple's own clipboard sharing doesn't pass it on to other Apple devices a second
 clipboard that Apple's sharing brought from another Mac (`com.apple.is-remote-clipboard`) is
 not treated as a copy made here: the Mac it was copied on shares it with the garden itself.
 
+On a phone, the helper reads and writes the clipboard in the background. Without it (the Play
+build, or a helper that isn't running) the phone still shares: what arrives is put on the
+clipboard by the app itself (Android lets an app write it from the background, though not read
+it), files as content URIs of the app's own FileProvider; and what is copied there is sent when
+the person says so ("Send clipboard" in the notification, a Quick Settings tile or the app),
+read in a moment's window of its own, since Android lets only the app in front read it. Its
+HOLD says `awake` by the screen, as the helper's does.
+
 ## Hand-off (channel 3)
 
 `{"e": earbuds, "s": state}`: what the sender is doing with those earbuds (their Bluetooth
@@ -643,11 +651,16 @@ REFUSE `NOT_OFFERED`, "Pixel 10 Pro didn't allow it.", and that device isn't ask
 s (a second REQUEST meanwhile is `BUSY`). Each device chooses, under "Shared with your garden",
 to be asked every time, or once for each device (at first): then a yes is remembered for that
 device until the person asks them all again. A request with `control` (to use the device, not
-only watch it) is granted with control only where the device's "Let my devices use it" switch
-is on (off at first), and asked about as such ("see and use"); otherwise it is granted without,
-and GRANT says `control: false`. The source's platform then drops whatever the watcher sends on
-the input track, and a window the person picked can't be switched to a whole display. What the
-source invited the asker to (INVITE, a minute before) isn't asked about, and keeps its `control`.
+only watch it) is granted with control only where the device can be used now (its offer's
+`control`: a phone's helper or its accessibility service, a Mac's Accessibility) and its "Let my
+devices use it" switch is on (off at first), and asked about as such ("see and use"); otherwise
+it is granted without, and GRANT says `control: false`. The source's platform then drops whatever
+the watcher sends on the input track, and a window the person picked can't be switched to a
+whole display. The watcher goes by GRANT's `control`, not its own ask: its window sends no input
+and doesn't offer it. Where the device can't be used, its offer's `controlNeeds` says what to do
+there, in words for the watcher ("To use it from here, turn on “Let my devices use it” on Pixel
+10 Pro."), which its pages show under Show its screen. What the source invited the asker to
+(INVITE, a minute before) isn't asked about, and keeps its `control` where the device can be used.
 Then it makes the session id
 (16 random bytes) and key (32 random bytes), has its platform listen (`LiveHost.send`, which may
 refuse with its own code and words, `BUSY` say), and answers GRANT with `session` and `key`
@@ -754,6 +767,15 @@ by `format`, top left 0,0:
   `ArrowLeft`), `mods` any of `shift`, `ctrl`, `alt`, `meta`
 - `text {s}`: typed text, as one piece
 - `nav {k: back|home|recents|notifications|power|volume_up|volume_down}`: a phone's own keys
+
+A phone without its helper takes input through its accessibility service, where the person
+turned it on, for the screen it shares through Android's own screen sharing: a finger is a
+gesture that stays down between messages (each part lasting as long as the watcher took between
+them), `scroll` a drag from the pointer that rests before it lifts, `nav` and Escape Android's
+own actions (`power` locks the phone), and `key` and `text` go into the field that has the focus
+as text, at its cursor, by a US keyboard's layout (Enter is the keyboard's own action there,
+Ctrl-A, C, X and V select all, copy, cut and paste). A point on the bars beside a phone turned
+since the sharing began is no point on its screen.
 
 ## The system's share menus
 

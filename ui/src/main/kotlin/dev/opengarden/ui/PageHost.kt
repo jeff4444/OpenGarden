@@ -100,6 +100,30 @@ interface PageHost {
     fun keepPhotoPlaces(on: Boolean) {}
 
     /**
+     * Before this device's "Let my devices use it" switch goes on, and from its "Turn on…":
+     * whatever the system needs first. A phone without its helper explains its accessibility
+     * service and opens Android's settings for it; [then] hears whether to switch it on (false:
+     * the person said not now). Elsewhere nothing is needed.
+     */
+    fun controlTurningOn(then: (Boolean) -> Unit) = then(true)
+
+    /**
+     * What this device's system still needs before another device can use it, in words for the
+     * switch's line ("Needs Android’s accessibility setting"); null when nothing does, or where a
+     * switch of its own says so (a computer's Screen switch). Read while drawing: it changes when
+     * the setting does.
+     */
+    @Composable
+    fun controlNeeds(): String? = null
+
+    /**
+     * Shows this device's screen on another of the garden's, started here: a phone without its
+     * helper, whose screen Android shares only when asked on the phone itself. Null where the
+     * other device starts it from its own page; the button beside the Screen switch then hides.
+     */
+    val showScreen: (() -> Unit)? get() = null
+
+    /**
      * Opens this phone's camera window, "Use another camera in an app": an app here with another
      * device's camera as its front camera. Null where there is none (a computer, a phone without
      * its helper), and the row beside the Camera switch hides.
