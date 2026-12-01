@@ -2,7 +2,14 @@
 <!-- The full build (published on GitHub): the helper, which runs as the shell user once it is set
      up through the phone's own Wireless debugging, and what only it makes possible. The Play
      build has none of this (src/play stands in for it). -->
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <!-- Device pages, Files: shared storage (Download, DCIM, Documents and the rest), under All
+         files access. The Play build shares only folders the person picks instead. -->
+    <uses-permission
+        android:name="android.permission.MANAGE_EXTERNAL_STORAGE"
+        tools:ignore="ScopedStorage" />
 
     <application>
         <!-- The helper: one-time setup through the phone's own Wireless debugging. The code is
