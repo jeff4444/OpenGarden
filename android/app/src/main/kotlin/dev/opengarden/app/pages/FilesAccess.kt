@@ -63,12 +63,6 @@ internal interface FilesAccess {
     /** Somewhere to write a file sent into the folder at [folder]. */
     fun intoFolder(folder: String, name: String, size: Long, mime: String?): Incoming
 
-    /**
-     * Asks the person on this phone for what is [missing], when another device's page presses
-     * "Ask". False where the usual asking notification ([PhoneAsker]) does it.
-     */
-    fun ask(): Boolean = false
-
     /** The folders the person chose, for the list on the phone's own page; null where there is no choosing. */
     val folders: SharedFolders? get() = null
 }

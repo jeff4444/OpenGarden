@@ -62,6 +62,10 @@ class LibrePodsApplication: Application() {
         // isConnected and battery level. Only android.bluetooth is opened, nothing else.
         HiddenApiBypass.addHiddenApiExemptions("Landroid/bluetooth/")
 
+        // A new install shares nothing private until the person chooses; written before anything
+        // opens the garden, and never over an earlier install's choices.
+        dev.opengarden.app.consent.FirstShares.apply(noBackupFilesDir)
+
         database = Room.databaseBuilder(
             applicationContext,
             LibrePodsDatabase::class.java,

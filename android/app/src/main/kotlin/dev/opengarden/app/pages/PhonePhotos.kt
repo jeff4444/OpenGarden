@@ -47,12 +47,22 @@ import java.io.InputStream
  * so it counts as not allowed. All files access also lets it read them.
  *
  * An id is "i" or "v" (image or video) and the item's MediaStore number.
+ *
+ * An original sent to another device keeps where it was taken, unless the person turns off Keep
+ * where photos were taken ([keepPlaces]): then Android is asked for the copy without it, and a
+ * JPEG's location is left out here as well ([PhotoPlaces]).
  */
 class PhonePhotos(private val phone: PhoneSources) : PhotosSource {
 
     private val context = phone.context
     private val resolver = context.contentResolver
     private val receiving = Receiving(phone)
+    private val settings = context.getSharedPreferences("pages_photos", android.content.Context.MODE_PRIVATE)
+
+    /** Whether originals sent from here keep where they were taken. On unless the person turns it off. */
+    var keepPlaces: Boolean
+        get() = settings.getBoolean(KEEP_PLACES, true)
+        set(value) = settings.edit().putBoolean(KEEP_PLACES, value).apply()
 
     private fun allowed() =
         phone.granted(Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VIDEO) || Environment.isExternalStorageManager()
@@ -184,14 +194,31 @@ class PhonePhotos(private val phone: PhoneSources) : PhotosSource {
     override fun read(id: String, offset: Long): InputStream {
         phone.need(this)
         var uri = uri(id)
-        // With this allowed, the original keeps where it was taken; without it, Android takes that out.
-        if (phone.granted(Manifest.permission.ACCESS_MEDIA_LOCATION)) uri = MediaStore.setRequireOriginal(uri)
+        val keep = keepPlaces
+        // Asked for as the original, with this allowed, it keeps where it was taken; otherwise Android takes that out.
+        if (keep && phone.granted(Manifest.permission.ACCESS_MEDIA_LOCATION)) uri = MediaStore.setRequireOriginal(uri)
+        // Left out: a JPEG's own record of it is found first, to send as zeros.
+        val hidden = if (keep || !id.startsWith("i")) emptyList() else PhotoPlaces.ranges(head(uri))
         val file = runCatching { resolver.openFileDescriptor(uri, "r") }.getOrNull()
             ?: throw ServiceError(ServiceError.Code.NOT_FOUND, "That photo isn’t on ${phone.name()} any more.")
         val stream = ParcelFileDescriptor.AutoCloseInputStream(file)
         if (offset > 0) stream.channel.position(offset)
-        return phone.locks.holding(stream)
+        return phone.locks.holding(PhotoPlaces.leftOut(stream, offset, hidden))
     }
+
+    /** The first bytes of [uri], where a photo says where it was taken. */
+    private fun head(uri: Uri): ByteArray = runCatching {
+        resolver.openInputStream(uri)?.use { input ->
+            val bytes = ByteArray(PhotoPlaces.HEAD)
+            var got = 0
+            while (got < bytes.size) {
+                val n = input.read(bytes, got, bytes.size - got)
+                if (n < 0) break
+                got += n
+            }
+            bytes.copyOf(got)
+        }
+    }.getOrNull() ?: ByteArray(0)
 
     override fun generation(): String? = runCatching {
         "${MediaStore.getVersion(context, MediaStore.VOLUME_EXTERNAL_PRIMARY)}/${MediaStore.getGeneration(context, MediaStore.VOLUME_EXTERNAL_PRIMARY)}"
@@ -238,6 +265,7 @@ class PhonePhotos(private val phone: PhoneSources) : PhotosSource {
     }
 
     private companion object {
+        const val KEEP_PLACES = "keep_places"
         val PROJECTION = arrayOf(
             MediaStore.MediaColumns._ID,
             MediaStore.Files.FileColumns.MEDIA_TYPE,

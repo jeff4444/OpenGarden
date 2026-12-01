@@ -191,8 +191,9 @@
         </provider>
 
         <!-- Device pages: the notification listener (Notifications, and what is playing), the
-             ringing notification's Stop, whether a text sent from another device went, the
-             permission step a notification opens, and OpenGarden in the share sheet. -->
+             ringing notification's Stop, whether a text sent from another device went, what is
+             said before anything private is asked for (PermissionActivity: the disclosure, then
+             the permission step), and OpenGarden in the share sheet. -->
         <service
             android:name="dev.opengarden.app.pages.PagesListener"
             android:exported="true"
@@ -213,6 +214,12 @@
 
         <receiver
             android:name="dev.opengarden.app.pages.TextSentReceiver"
+            android:exported="false" />
+
+        <!-- Allow or Don't allow, the first time another device sends a text through this phone
+             (TextSenderQuestions). Only the app's own notifications reach it. -->
+        <receiver
+            android:name="dev.opengarden.app.pages.TextSenderAnswers"
             android:exported="false" />
 
         <activity

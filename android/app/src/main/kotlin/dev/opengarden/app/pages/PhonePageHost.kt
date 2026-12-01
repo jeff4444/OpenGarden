@@ -33,6 +33,10 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.FileProvider
+import dev.opengarden.app.consent.Disclosure
+import dev.opengarden.app.consent.Disclosures
+import dev.opengarden.app.consent.componentActivity
+import dev.opengarden.core.pages.Category
 import dev.opengarden.ui.PageHost
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -45,6 +49,9 @@ import java.io.File
  * copy with the app that opens it here, and the picker behind "Send to this Mac". What the
  * picker gives is copied into the app's own folder first, as from the share sheet: its
  * permission to read it ends with the screen, and the copy may wait for a device that's away.
+ *
+ * Before anything private is shared from here (a category, the camera), the person is told what
+ * it reads and where it goes ([dev.opengarden.app.consent.Disclosure]), and only then is Android asked.
  */
 @Composable
 fun rememberPhonePageHost(): PageHost {
@@ -67,9 +74,21 @@ fun rememberPhonePageHost(): PageHost {
             override val here = "this phone"
 
             override fun cameraTurningOn(then: (Boolean) -> Unit) {
-                val activity = generateSequence(context) { (it as? android.content.ContextWrapper)?.baseContext }
-                    .firstNotNullOfOrNull { it as? androidx.activity.ComponentActivity }
-                if (activity == null) then(true) else dev.opengarden.app.camera.AppCamera.ensurePermission(activity, then)
+                val activity = context.componentActivity() ?: return then(false)
+                Disclosures.show(activity, Disclosure.CAMERA) { agreed ->
+                    if (agreed) dev.opengarden.app.camera.AppCamera.ensurePermission(activity, then) else then(false)
+                }
+            }
+
+            override val asksBeforeSharing = true
+
+            override fun sharingTurningOn(category: Category, then: (Boolean) -> Unit) = Disclosures.share(context, category, then)
+
+            override val keepsPhotoPlaces: Boolean
+                get() = (context.applicationContext as LibrePodsApplication).garden.pages.photos.keepPlaces
+
+            override fun keepPhotoPlaces(on: Boolean) {
+                (context.applicationContext as LibrePodsApplication).garden.pages.photos.keepPlaces = on
             }
 
             // The camera window needs the helper: where it was never set up, there is no row for it.

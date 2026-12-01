@@ -133,7 +133,6 @@ internal class PickedFolders(private val phone: PhoneSources) : FilesAccess, Sha
             picked = list
             save(list)
         }
-        context.getSystemService(NotificationManager::class.java).cancel(ASKED)
         changed()
     }
 
@@ -158,37 +157,6 @@ internal class PickedFolders(private val phone: PhoneSources) : FilesAccess, Sha
     // ---- Asking ---------------------------------------------------------------------------------
 
     override fun missing(): String? = if (folders().isEmpty()) "Choose folders on ${phone.name()} to see them here" else null
-
-    /** "Ask on Pixel 6a": a notification that opens the folder picker. */
-    override fun ask(): Boolean {
-        if (folders().isNotEmpty()) return true
-        val notifications = context.getSystemService(NotificationManager::class.java)
-        if (!phone.granted(Manifest.permission.POST_NOTIFICATIONS) || !notifications.areNotificationsEnabled()) {
-            throw ServiceError(ServiceError.Code.FAILED, "OpenGarden can’t show notifications on ${phone.name()}. Open OpenGarden there to choose folders.")
-        }
-        // The same channel as every other "Ask on…" (PhoneAsker's), so the person's choice for it holds here too.
-        if (notifications.getNotificationChannel(CHANNEL) == null) {
-            notifications.createNotificationChannel(NotificationChannel(CHANNEL, "Asked for by your other devices", NotificationManager.IMPORTANCE_HIGH))
-        }
-        val open = PendingIntent.getActivity(
-            context,
-            ASKED,
-            Intent(context, FolderPickActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-        )
-        val text = "Tap, choose a folder, then Use this folder. Your other devices see only the folders you choose."
-        val notification = Notification.Builder(context, CHANNEL)
-            .setSmallIcon(R.drawable.ic_opengarden)
-            .setContentTitle("Choose folders your devices can see")
-            .setContentText(text)
-            .setStyle(Notification.BigTextStyle().bigText(text))
-            .setContentIntent(open)
-            .setAutoCancel(true)
-            .build()
-        notifications.notify(ASKED, notification)
-        Log.i(PhoneSources.TAG, "asked for folders")
-        return true
-    }
 
     override val folders: SharedFolders get() = this
 
@@ -520,8 +488,6 @@ internal class PickedFolders(private val phone: PhoneSources) : FilesAccess, Sha
         const val STORE = "files"
         const val KEY = "picked"
         const val OCTET = "application/octet-stream"
-        const val CHANNEL = "asks"
-        const val ASKED = 0x6f67_0180
 
         val COLUMNS = arrayOf(
             Document.COLUMN_DOCUMENT_ID,

@@ -119,7 +119,6 @@ class PhoneFiles(private val phone: PhoneSources) : FilesSource {
     }
 
     /** "Ask on Pixel 6a" for Files, where this build asks its own way; false where [PhoneAsker] does. */
-    internal fun ask(): Boolean = access.ask()
 
     /** The folders the person chose, for the phone's own page; null in a build that shares all of storage. */
     val folders: SharedFolders? get() = access.folders

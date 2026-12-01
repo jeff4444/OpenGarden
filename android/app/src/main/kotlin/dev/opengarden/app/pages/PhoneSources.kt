@@ -109,8 +109,9 @@ class PhoneSources(internal val context: Context) {
         contacts = contacts,
         notifications = notifications,
         messages = messages,
-        // Files asks its own way where it has one (the Play build's folder picker).
-        asker = PermissionAsker { category -> if (category != Category.FILES || !files.ask()) asker.ask(category) },
+        // Every category asks the same way, Files too: the disclosure first, then what it needs
+        // (All files access, or in the Play build the folder picker: PermissionActivity).
+        asker = asker,
     )
 
     /** This phone's name, for the words a page shows ("Files need All files access on Pixel 6a"). */
@@ -120,14 +121,16 @@ class PhoneSources(internal val context: Context) {
         permissions.all { context.checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }
 
     /**
-     * Whether this app was installed from a file (downloaded, or opened in Files), as OpenGarden
-     * is outside a store. Android then holds back "restricted settings" (texts, Notification
-     * access) until the person taps Allow restricted settings in its App info. Whether they have
-     * can't be read by the app itself; an app installed over adb, or by a store, isn't held back.
+     * Whether this app was installed from a file (downloaded, or opened in Files), as OpenGarden's
+     * GitHub build is. Android then holds back "restricted settings" (texts, Notification access)
+     * until the person taps Allow restricted settings in its App info, and only then is that
+     * hint shown. Whether they have can't be read by the app itself; an app installed over adb,
+     * or from Google Play, isn't held back.
      */
     fun installedFromFile(): Boolean {
-        val source = runCatching { context.packageManager.getInstallSourceInfo(context.packageName).packageSource }.getOrNull()
-        return source == PackageInstaller.PACKAGE_SOURCE_LOCAL_FILE || source == PackageInstaller.PACKAGE_SOURCE_DOWNLOADED_FILE
+        val info = runCatching { context.packageManager.getInstallSourceInfo(context.packageName) }.getOrNull() ?: return false
+        if (info.installingPackageName == PLAY_STORE) return false
+        return info.packageSource == PackageInstaller.PACKAGE_SOURCE_LOCAL_FILE || info.packageSource == PackageInstaller.PACKAGE_SOURCE_DOWNLOADED_FILE
     }
 
     /** Throws the source's own words when it can't answer for want of a permission. */
@@ -151,7 +154,7 @@ class PhoneSources(internal val context: Context) {
                 lastReadiness = now
                 before != null && before != now
             }
-            // Whatever has just become allowed can start listening.
+            // Whatever has just become allowed can start listening (the texts only while a page watches them).
             photos.listen()
             messages.listen()
             if (changed) {
@@ -188,6 +191,9 @@ class PhoneSources(internal val context: Context) {
 
     companion object {
         internal const val TAG = "OpenGarden"
+
+        /** Google Play, as the installer of an app it installed. */
+        private const val PLAY_STORE = "com.android.vending"
 
         /** The app ops behind the sources' permissions. */
         private val WATCHED_OPS = listOf(

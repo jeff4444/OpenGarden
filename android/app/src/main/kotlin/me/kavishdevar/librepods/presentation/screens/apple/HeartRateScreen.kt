@@ -158,6 +158,7 @@ fun HeartRateScreen(
             Spacer(modifier = Modifier.height(topPadding))
 
             val healthPermissions = rememberPermissionState(HealthPermission.getWritePermission(HeartRateRecord::class))
+            val context = androidx.compose.ui.platform.LocalContext.current
 
             val defaultSpatialSpecFloat = MaterialTheme.motionScheme.defaultSpatialSpec<Float>()
 
@@ -272,7 +273,12 @@ fun HeartRateScreen(
             AnimatedVisibility(visible = !healthPermissions.status.isGranted) {
                 StyledListItem(
                     contentText = stringResource(R.string.permission_healthconnect),
-                    onClick = { healthPermissions.launchPermissionRequest() },
+                    // What is written, and that it stays on this phone, is said first; then Health Connect asks.
+                    onClick = {
+                        dev.opengarden.app.consent.Disclosures.show(context, dev.opengarden.app.consent.Disclosure.HEART_RATE) { agreed ->
+                            if (agreed) healthPermissions.launchPermissionRequest()
+                        }
+                    },
                     supportingText = stringResource(R.string.permission_description_healthconnect),
                     leadingContent = {
                         Box(

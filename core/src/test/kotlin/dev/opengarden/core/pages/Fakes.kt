@@ -161,6 +161,15 @@ class FakeNotifications : NotificationsSource {
 
 class FakeMessages : MessagesSource {
     val sent = CopyOnWriteArrayList<Pair<String?, List<ByteArray>>>()
+    /** Who each text was sent for: the asking device's id and name. */
+    val senders = CopyOnWriteArrayList<Pair<String, String>>()
+    /** Each time it was told whether a page watches it. */
+    val watched = CopyOnWriteArrayList<Boolean>()
+    override fun watched(watched: Boolean) { this.watched += watched }
+    override fun sendFor(device: String, name: String, conversation: String?, to: List<String>, text: String?, attachments: List<File>): Message {
+        senders += device to name
+        return super.sendFor(device, name, conversation, to, text, attachments)
+    }
     override fun conversations(cursor: String?, limit: Int) = Page(listOf(Conversation("t1", "Mum", snippet = "Made your favourite", last = 5)))
     override fun thread(conversation: String, before: String?, limit: Int) = Page(listOf(Message("m1", conversation, text = "Made your favourite")))
     override fun send(conversation: String?, to: List<String>, text: String?, attachments: List<File>): Message {

@@ -65,12 +65,24 @@ import java.util.concurrent.ConcurrentHashMap
  * A conversation's id is the store's thread number. A message's is "s" (SMS) or "m" (MMS) and its
  * number; an attachment's is "p" and the MMS part's number. A message just sent is "pending:…"
  * until Android has filed it, and then is sent again under its own id.
+ *
+ * The text store is listened to only while another device has its Messages open ([watched]):
+ * nobody else would hear what changed. And each device is asked about once before it may send
+ * texts from here ([senders]).
  */
 class PhoneTexts(private val phone: PhoneSources) : MessagesSource {
 
     private val context = phone.context
     private val resolver = context.contentResolver
     private val marks = context.getSharedPreferences("pages_texts", Context.MODE_PRIVATE)
+    private val questions = TextSenderQuestions(context)
+
+    /** Which devices may send texts from here: asked once each, kept, changed on their pages. */
+    internal val senders = TextSenders(
+        TextSenderQuestions.Kept(context.getSharedPreferences("pages_text_senders", Context.MODE_PRIVATE)),
+        ask = questions::ask,
+        unask = questions::cancel,
+    )
 
     fun allowed() = phone.granted(Manifest.permission.READ_SMS, Manifest.permission.SEND_SMS)
 
@@ -335,6 +347,13 @@ class PhoneTexts(private val phone: PhoneSources) : MessagesSource {
 
     private val pending = ConcurrentHashMap<String, Pending>()
 
+    /** As [send], once [device] may: the first time, the person here is asked, and the text waits for the answer. */
+    override fun sendFor(device: String, name: String, conversation: String?, to: List<String>, text: String?, attachments: List<File>): Message {
+        phone.need(this)
+        senders.check(device, name, phone.name())
+        return send(conversation, to, text, attachments)
+    }
+
     override fun send(conversation: String?, to: List<String>, text: String?, attachments: List<File>): Message {
         phone.need(this)
         if (!context.packageManager.hasSystemFeature(PackageManager.FEATURE_TELEPHONY_MESSAGING)) {
@@ -406,9 +425,32 @@ class PhoneTexts(private val phone: PhoneSources) : MessagesSource {
 
     private val look = Runnable { news() }
 
+    /** Another device has this phone's Messages open now: only then is the store listened to. */
+    @Volatile private var watched = false
+
+    override fun watched(watched: Boolean) {
+        this.watched = watched
+        listen()
+    }
+
+    /**
+     * Listens to the text store while texts are allowed and a device watches them, and stops
+     * otherwise: every new text is read only for a page that shows it.
+     */
     internal fun listen() {
         phone.worker.post {
-            if (observer != null || !allowed()) return@post
+            val want = watched && allowed()
+            val now = observer
+            if (!want) {
+                if (now != null) {
+                    resolver.unregisterContentObserver(now)
+                    observer = null
+                    phone.worker.removeCallbacks(look)
+                    Log.i(PhoneSources.TAG, "texts: stopped listening")
+                }
+                return@post
+            }
+            if (now != null) return@post
             lastSms = maxId(Telephony.Sms.CONTENT_URI)
             lastMms = maxId(Telephony.Mms.CONTENT_URI)
             observer = object : ContentObserver(phone.worker) {
@@ -421,6 +463,7 @@ class PhoneTexts(private val phone: PhoneSources) : MessagesSource {
                 resolver.registerContentObserver(Telephony.Mms.CONTENT_URI, true, it)
                 resolver.registerContentObserver(Telephony.MmsSms.CONTENT_URI, true, it)
             }
+            Log.i(PhoneSources.TAG, "texts: listening, a device watches")
         }
     }
 

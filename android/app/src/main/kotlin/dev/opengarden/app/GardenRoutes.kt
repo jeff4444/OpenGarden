@@ -36,6 +36,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -78,7 +79,10 @@ import dev.opengarden.ui.GardenLook
 import dev.opengarden.ui.GardenScreen
 import dev.opengarden.ui.GardenView
 import dev.opengarden.ui.Lines
+import dev.opengarden.app.consent.Disclosures
+import dev.opengarden.app.pages.TextsFromHere
 import dev.opengarden.app.pages.rememberPhonePageHost
+import dev.opengarden.core.pages.Category
 import dev.opengarden.ui.LocalDevicePages
 import dev.opengarden.ui.LocalLive
 import dev.opengarden.ui.LocalPageHost
@@ -345,13 +349,15 @@ private fun Forgetting(scanning: Scanning, clear: () -> Unit) {
 
 /**
  * "Allow what it needs", after starting or joining a garden. [joined] says which, for the news at
- * the top.
+ * the top. Under it, what the phone could share with the garden, each shared only if the person
+ * chooses, after being told what it reads.
  */
 @Composable
 fun AllowRoute(joined: Boolean, onDone: () -> Unit) {
     val host = LocalContext.current.app.garden
     val state by host.state.collectAsState()
     val (allowances, nearby) = rememberAllowances()
+    val shares = rememberShares()
     LaunchedEffect(nearby) { if (nearby) host.allowed() }
 
     val others = state.devices.filter { it.id != state.selfId }
@@ -373,6 +379,7 @@ fun AllowRoute(joined: Boolean, onDone: () -> Unit) {
             hint = if (nearby) "You can change any of these later on this phone’s page." else "Nearby devices is needed to go on.",
             onContinue = onDone,
             onBack = null,
+            shared = shares,
         )
     }
 }
@@ -546,6 +553,39 @@ private fun rememberAllowances(): Pair<List<Allowance>, Boolean> {
     return list to nearby.granted
 }
 
+/** What setup offers to share, in the order the phone's page lists them, with what each lets the others do. */
+private val SHARES = listOf(
+    Category.FILES to ("Files" to "Browse and copy this phone’s files from your other devices"),
+    Category.PHOTOS to ("Photos" to "See and save your photos from your other devices"),
+    Category.CONTACTS to ("Contacts" to "Look people up from your other devices"),
+    Category.NOTIFICATIONS to ("Notifications" to "See and answer this phone’s notifications elsewhere"),
+    Category.MESSAGES to ("Messages" to "Read and send your texts from your other devices"),
+)
+
+/**
+ * What this phone could share with the garden, as setup lists it: each one's Share shows what it
+ * reads and where it goes, then Android's question. Done once it is shared and allowed.
+ */
+@Composable
+private fun rememberShares(): List<Allowance> {
+    val context = LocalContext.current
+    val garden = context.app.garden
+    // Shared and allowed on screens of their own: looked at again on the way back.
+    var looked by remember { mutableIntStateOf(0) }
+    LifecycleResumeEffect(Unit) {
+        looked++
+        onPauseOrDispose {}
+    }
+    @Suppress("UNUSED_EXPRESSION") looked
+    val sharing = garden.services.sharing
+    return SHARES.filter { (category, _) -> category in sharing.offerable }.map { (category, words) ->
+        val shared = sharing.shared(category)
+        Allowance(words.first, words.second, shared && garden.pages.asker.ready(category), if (shared) "Allow" else "Share") {
+            Disclosures.share(context, category) { looked++ }
+        }
+    }
+}
+
 /** Earbuds paired with this phone, as the garden screen needs them: what they are and what they're doing. */
 private class LocalEarbuds(val info: Member.Earbuds, val connection: ConnectionState, val live: String?, val detail: String?)
 
@@ -715,6 +755,8 @@ fun DevicePageRoute(
                 val (allowances, nearby) = rememberAllowances()
                 LaunchedEffect(nearby) { if (nearby) host.allowed() }
                 Section("What this phone allows") { AllowRows(allowances) }
+            } else if (!isEarbuds && record != null) {
+                TextsFromHere(id, record.name)
             }
         }
         if (confirming && record != null) {
