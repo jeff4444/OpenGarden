@@ -124,6 +124,12 @@ interface PageHost {
     val showScreen: (() -> Unit)? get() = null
 
     /**
+     * Whether another device can open this device's apps on a screen of its own: a phone that can
+     * have its helper. False (a phone's Play build) hides "Let my computers open apps here".
+     */
+    val opensAppsApart: Boolean get() = true
+
+    /**
      * Opens this phone's camera window, "Use another camera in an app": an app here with another
      * device's camera as its front camera. Null where there is none (a computer, a phone without
      * its helper), and the row beside the Camera switch hides.

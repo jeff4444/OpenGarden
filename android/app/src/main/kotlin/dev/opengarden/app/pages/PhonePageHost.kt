@@ -108,6 +108,9 @@ fun rememberPhonePageHost(): PageHost {
             }
 
             // Without the helper, the screen is shown only when started here (Android asks each time).
+            // Apps on a computer's own screen take the helper (the full build only).
+            override val opensAppsApart: Boolean get() = dev.opengarden.helper.HelperLaunch.AVAILABLE
+
             override val showScreen: (() -> Unit)? = if (dev.opengarden.helper.HelperLink.of(context).isSetUp()) null else {
                 { context.startActivity(dev.opengarden.app.live.ShowPhoneActivity.intent(context)) }
             }

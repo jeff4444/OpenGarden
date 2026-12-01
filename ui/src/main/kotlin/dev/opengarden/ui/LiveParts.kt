@@ -372,7 +372,7 @@ internal fun ColumnScope.ScreenSwitches(live: Live, self: String, phone: Boolean
             SmallButton("Show on a computer…", showScreen, small = true)
         }
     }
-    if (phone && on) {
+    if (phone && on && LocalPageHost.current?.opensAppsApart != false) {
         Hairline(inset = 16.dp)
         SwitchRow(Icons.Lock, "Let my computers open apps here", "Apps opened there get past ${PageWords.whose(self)} lock screen", live.separateAllowed, "Let my computers open apps here") { want ->
             live.separateAllowed = want
