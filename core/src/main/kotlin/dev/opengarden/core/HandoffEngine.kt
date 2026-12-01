@@ -25,6 +25,14 @@ package dev.opengarden.core
  * meanwhile, tells the others before interrupting them, gives way when another device says it is
  * taking, and backs off after being overruled.
  *
+ * Beside the rules it checks itself, every look: that "connected" means connected (link, sound,
+ * output, control channel), that the device the earbuds' broadcast names is the one that counts
+ * them as its own, that worn earbuds nobody has get connected, that a device that took them while
+ * idle gives them back to the one that was playing, that every take really landed, and that
+ * nothing (a TAKING, silent speakers, a held song, a wait) stays stuck. Each gap is acted on only
+ * once it has lasted a few seconds, with growing waits and a few tries at most ([HealthCheck]),
+ * and what can't be fixed is told to the person ([Hands.trouble]).
+ *
  * It sees and does nothing itself. The platform tells it what it sees ([tick], [heard]) about
  * ten times a second, and carries out what it asks through [Hands]. The phone and the Mac run
  * this same class, so they can no longer disagree about the rules.
@@ -52,19 +60,38 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
         /**
          * Tell the rest of the garden what this device is doing with the earbuds: [Beacon.State.BUSY],
          * IDLE or AWAY while it holds them, TAKING when it is about to take them from a device
-         * that is playing, null when it has nothing to say. Called only when it changes.
+         * that is playing, null when it has nothing to say. Called only when it changes (or
+         * [chosen] does).
          */
         fun say(state: Beacon.State?)
 
         /** Something worth a line in the log; never anything private. */
         fun note(text: String) {}
+
+        /**
+         * Put right one missing piece of the connection ([Repair]). Returns at once; the next looks
+         * show whether it worked, and it is asked for again, later, if not. Nothing by default.
+         */
+        fun repair(what: Repair) {}
+
+        /** Carry on what this device paused when the earbuds left it: they're back. Nothing by default. */
+        fun resume() {}
+
+        /**
+         * Tell the person something hand-off couldn't put right by itself, with a way to try again
+         * ([tryAgain]); null: nothing to tell any more. Nothing by default.
+         */
+        fun trouble(trouble: Trouble?) {}
     }
 
-    /** What the platform sees right now. */
+    /**
+     * What the platform sees right now. Everything after [holder] is for the health checks; a
+     * platform that can't tell leaves it null, and the checks that need it don't run.
+     */
     data class Seen(
         /** The earbuds are connected to this device. */
         val here: Boolean,
-        /** How long ago the earbuds' own broadcast was last heard; null if never. */
+        /** How long ago the earbuds' own broadcast was last heard; null if never, or if they're to be left alone. */
         val heardEarbudsAgo: Long?,
         /** At least one of them is in an ear. */
         val worn: Boolean,
@@ -87,10 +114,25 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
          * this device can't read it (no status key) or they say no device has them.
          */
         val holder: String? = null,
+        /** The system's Bluetooth link to them is up (Android's ACL, IOBluetooth's connection, Windows' link). */
+        val linkUp: Boolean? = null,
+        /** Their sound is connected here: the media profile (A2DP), or in a call the hands-free one. */
+        val audioUp: Boolean? = null,
+        /** They are this device's sound output now (Android's active device, the default output on a Mac or PC). */
+        val outputHere: Boolean? = null,
+        /** The AirPods' own control channel (AACP) is open: only a phone has one. */
+        val controlUp: Boolean? = null,
+        /** This device's speakers are silenced by hand-off right now ([Hands.quiet]). */
+        val quieted: Boolean? = null,
+        /** [holder] is this device: for a platform that knows its own Bluetooth address (a Mac, a PC). */
+        val holderIsMe: Boolean? = null,
     )
 
-    /** What a member says; [tag] is how the earbuds name it when it has them ([Seen.holder]), if it told us. */
-    private class Said(val kind: DeviceKind, val state: Beacon.State, var at: Long, val since: Long, var tag: String? = null)
+    /**
+     * What a member says; [tag] is how the earbuds name it when it has them ([Seen.holder]), if it
+     * told us; [chosen]: the person chose it for them by hand.
+     */
+    private class Said(val kind: DeviceKind, val state: Beacon.State, var at: Long, val since: Long, var tag: String? = null, var chosen: Boolean = false)
 
     /**
      * How the earbuds name this device when it has them ([Seen.holder] while they're here), learnt
@@ -102,7 +144,36 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
     private var ownTagSeen: String? = null
     private var ownTagSince = 0L
 
+    /** This device's id in the garden: breaks the tie between devices that would connect free earbuds at the same moment. */
+    @Volatile var me: String = ""
+
+    /**
+     * The person chose this device for the earbuds by hand ("Bring them here"), and they're here.
+     * Said with every word ([HandoffChannel]), so no other device takes them back.
+     */
+    @Volatile var chosen: Boolean = false
+        private set
+
+    /** What the person is being told it couldn't fix ([Hands.trouble]), if anything. */
+    @Volatile var trouble: Trouble? = null
+        private set
+
+    /**
+     * The earbuds' broadcast says another device has their sound (or names a device this one doesn't
+     * know while another member says it has them): whatever link this device has to them, their
+     * sound isn't its to switch on. A platform asks before turning their sound on by itself, so that
+     * it agrees with the health checks.
+     */
+    @Volatile var namedElsewhere: Boolean = false
+        private set
+
+    /** A check is counting down or a take is being checked: worth looking often. */
+    @Volatile var watching: Boolean = false
+        private set
+
     private val said = HashMap<String, Said>()
+    /** When each member was last heard saying it has them, for "the device that had them last". */
+    private val heldAt = HashMap<String, Long>()
     private val overrule = Handoff.Overrule()
 
     private var was: Seen? = null
@@ -117,6 +188,8 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
     private var takeStarted = 0L
     private var releasingUntil = 0L
     private var quietWhileWaiting = false
+    private var quietWaitSince = 0L
+    private var noQuietUntil = 0L
     private var quietAfterLoss = false
     private var lostAt = 0L
     private var leftAt = 0L
@@ -127,13 +200,51 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
     /** The member this device is giving way to, until it has them, and how long it waits for that. */
     private var givingTo: String? = null
     private var givingWait = TAKE_TIMEOUT
+    /** What was playing here was paused to give way: carried on if the other device never takes them. */
+    private var pausedForGiving = false
     private var takeForSound = false
     private var takeInterrupting = false
+    /** This take says TAKING (from a playing device, by hand, rung 5, a take-back). */
+    private var takeAnnounced = false
+    /** This take's failure is worth telling the person about. */
+    private var takeTells = false
+    private var takeWhy = ""
     private var settlingUntil = 0L
     // When a take last ended without the earbuds coming.
-    private var failedAt = Long.MIN_VALUE / 2
+    private var failedAt = LONG_AGO
     /** When bringing the earbuds over ahead of time (nothing playing) last failed: only that waits after it. */
-    private var followFailedAt = Long.MIN_VALUE / 2
+    private var followFailedAt = LONG_AGO
+
+    // For the health checks.
+    private var lastHereAt = LONG_AGO
+    private var arrivedAt = LONG_AGO
+    private var forgotAt = LONG_AGO
+    /** When the earbuds were taken from this device, unasked, while its media played. */
+    private var lostPlayingAt = LONG_AGO
+    private var releasedByHandAt = LONG_AGO
+    private var chosenHere = false
+    private var resumeAfterTake = false
+    /** Since when a take that said it worked is being checked; [NONE] when none is. */
+    private var verifyingSince = NONE
+    private var landRetries = 0
+    private var otherNamedSince = NONE
+    private var meNamedSince = NONE
+    private var onlyLinked = false
+    private var namedHere = false
+    private var troubleAt = 0L
+    private val staleTaking = HashMap<String, Long>()
+    private var outOfCaseAt = LONG_AGO
+    /** Rung 5 is counting down here: what was last said about it, so it is said once. */
+    private var freeSaid = ""
+
+    private val stale = HealthCheck(listOf(10_000L, 30_000L))
+    private val audio = HealthCheck(listOf(10_000L, 30_000L, 60_000L))
+    private val route = HealthCheck(listOf(8_000L, 20_000L))
+    private val control = HealthCheck(listOf(15_000L, 60_000L))
+    private val nobody = HealthCheck(listOf(20_000L, 60_000L))
+    private val takeBack = HealthCheck(listOf(60_000L))
+    private val quietStuck = HealthCheck(listOf(10_000L, 30_000L))
+    private val checks = listOf(stale, audio, route, control, nobody, takeBack, quietStuck)
 
     /** A short account of what the engine last decided, for a screen or a log. */
     @Volatile var last: String = ""
@@ -143,18 +254,31 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
      * Another member said what it is doing with the earbuds (over the garden link or by beacon), or
      * with null that it has stopped saying anything. Whoever holds them keeps saying so, about
      * once a second; a member not heard from for [HEARD_FOR] is taken to have nothing to say.
+     * [chosen]: it says the person chose it for them by hand; null when the word doesn't say.
      */
     @Synchronized
-    fun heard(member: String, kind: DeviceKind, state: Beacon.State?, now: Long, tag: String? = null) {
+    fun heard(member: String, kind: DeviceKind, state: Beacon.State?, now: Long, tag: String? = null, chosen: Boolean? = null) {
         if (state == null) {
             said.remove(member)
             return
+        }
+        if (state != Beacon.State.TAKING) heldAt[member] = now
+        // Another member names itself with this device's tag: one of them learnt it while it only had
+        // a link (seen in the 6a's log, "host 0c (this device)" while the 10 Pro said BUSY). Unless the
+        // earbuds' sound is here and the output now, it is this device's that is wrong: forget it.
+        if (tag != null && tag == ownTag && member != me) {
+            val surely = was?.let { it.here && it.audioUp != false && it.outputHere != false && it.holderIsMe != false } == true
+            if (!surely) {
+                ownTag = null
+                hands.note("check: ${member.take(6)} says the earbuds call it $tag, the name this device had learnt for itself; forgetting it")
+            }
         }
         val before = said[member]
         if (before != null && before.state == state && now - before.at <= GAP) {
             before.at = now
             if (tag != null) before.tag = tag
-        } else said[member] = Said(kind, state, now, now, tag ?: before?.tag)
+            if (chosen != null) before.chosen = chosen
+        } else said[member] = Said(kind, state, now, now, tag ?: before?.tag, chosen ?: (before?.chosen == true && state != Beacon.State.TAKING))
     }
 
     /** The member that says it holds the earbuds right now, and what it says; null if nobody does. */
@@ -166,14 +290,48 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
     /** The person asked for the earbuds here, now. */
     @Synchronized
     fun takeNow(now: Long) {
-        if (!taking) startTake(now, interrupting = false, why = "asked for")
+        if (taking) return
+        chosenHere = true
+        releasedByHandAt = LONG_AGO
+        untroubled("the person asked for them here")
+        // Said, so the device that has them gives way (and doesn't take them back as if they'd been stolen).
+        startTake(now, interrupting = false, why = "asked for", announce = true, tells = true)
+    }
+
+    /**
+     * A bud just came out of the case (or the earbuds were just found nearby, out of it), as this
+     * device's own Bluetooth saw. For the next [OUT_OF_CASE_FOR] that counts as worn for rung 5,
+     * so connecting them goes by the same turns on every device: this used to connect at once on
+     * every phone that saw it, and the AirPods went to whichever won.
+     */
+    @Synchronized
+    fun outOfCase(now: Long) {
+        outOfCaseAt = now
     }
 
     /** The person sent the earbuds away from this device. */
     @Synchronized
     fun releaseNow(now: Long) {
         releasingUntil = now + RELEASING_FOR
+        releasedByHandAt = now
+        chosenHere = false
         hands.release()
+    }
+
+    /**
+     * The person asked to try again, from what they were told ([Hands.trouble]): every check starts
+     * afresh and acts at once, and if the earbuds aren't here, they're asked for.
+     */
+    @Synchronized
+    fun tryAgain(now: Long) {
+        hands.note("trying again, as the person asked; ${situation(now)}")
+        checks.forEach { it.reset(now) }
+        failedAt = LONG_AGO
+        followFailedAt = LONG_AGO
+        landRetries = 0
+        releasedByHandAt = LONG_AGO
+        untroubled("the person asked to try again")
+        if (was?.here != true) takeNow(now)
     }
 
     /** The take the engine asked for has ended. */
@@ -191,20 +349,38 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
         if (!success) if (takeForSound) failedAt = ticked else followFailedAt = ticked
         if (success && takeForSound) settlingUntil = ticked + SETTLE_FOR
         hands.note("take ended: $last${detail?.let { " ($it)" } ?: ""}")
+        if (success) {
+            // Believed only once it's seen to have landed (see verify).
+            verifyingSince = ticked
+            if (resumeAfterTake) {
+                resumeAfterTake = false
+                hands.note("they're back: carrying on what was paused when they were taken")
+                hands.resume()
+            }
+        } else {
+            verifyingSince = NONE
+            chosenHere = false
+            resumeAfterTake = false
+            if (takeTells) troubled(Trouble.Kind.NOT_CONNECTED, detail ?: "they didn't come", ticked)
+        }
     }
 
     @Synchronized
-    fun tick(seen: Seen, now: Long) {
+    fun tick(raw: Seen, now: Long) {
+        if (ticked != 0L && now < ticked - CLOCK_BACK) clockWentBack(ticked - now, now)
         val before = was
+        learnOwnTag(raw, now)
+        // What the platform says, with "here" put right by what the earbuds' broadcast says.
+        val seen = raw.copy(here = hereReally(raw, now))
         was = seen
-        learnOwnTag(seen, now)
         ticked = now
         said.values.removeAll { now - it.at > HEARD_FOR }
 
         // What changed since last time.
         if (before == null || seen.here != before.here) {
-            if (seen.here) silentSince = now else if (before != null) lost(seen, now)
+            if (seen.here) arrived(now) else if (before != null) lost(seen, now)
         }
+        if (seen.here) lastHereAt = now
         if (seen.playing && before?.playing != true) {
             playingSince = now
             // Just after the earbuds left, a sound here is their aftermath, not the person: Chrome
@@ -227,7 +403,8 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
         }
 
         val holder = holder(now)
-        val someoneTaking = said.values.any { it.state == Beacon.State.TAKING }
+        val takers = takers(now)
+        val someoneTaking = takers.isNotEmpty()
 
         // Give way to a device that says it is taking them: nothing plays on here meanwhile, and
         // once it has them, this lets go of its own connection. Not before: let go first, and the
@@ -237,14 +414,15 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
         // Pro, dropped within a second of the PC's link). Between two Macs macOS does all this itself. Not in the middle of a take of
         // its own: two devices each giving way to the other leaves the earbuds with neither.
         if (seen.here && someoneTaking && !taking && givingTo == null && now >= releasingUntil && now - yieldedAt > YIELD_EVERY &&
-            !(self == DeviceKind.MAC && said.values.any { it.state == Beacon.State.TAKING && it.kind == DeviceKind.MAC })
+            !(self == DeviceKind.MAC && takers.any { it.value.kind == DeviceKind.MAC })
         ) {
             yieldedAt = now
             // The song here was the reason this device took them; it isn't a reason to take them
             // back (a pause takes a moment to land, and it would look like it is still playing).
             armed = false
+            pausedForGiving = seen.playing
             if (seen.playing) hands.pause()
-            val taker = said.entries.firstOrNull { it.value.state == Beacon.State.TAKING }
+            val taker = takers.firstOrNull()
             givingTo = taker?.key
             givingWait = takeTimeout(taker?.value?.kind)
             // Leaving while giving way is letting go, not being taken from.
@@ -254,32 +432,37 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
         givingTo?.let { taker ->
             val says = said[taker]?.state
             when {
-                // They went over by themselves.
-                !seen.here -> {
+                // They went over by themselves (the system's link is gone: the broadcast naming the
+                // taker isn't enough, this device's own link is still to let go of).
+                !raw.here -> {
                     givingTo = null
+                    pausedForGiving = false
                     releasingUntil = now + RELEASING_FOR
                 }
                 // It has them: let go of this device's connection now.
                 says != null && says != Beacon.State.TAKING -> {
                     givingTo = null
+                    pausedForGiving = false
                     releasingUntil = now + RELEASING_FOR
                     hands.note("the device taking them has them; letting go")
                     hands.release()
                 }
-                // It never got them: they stay here.
+                // It never got them: they stay here, and what was paused for it carries on.
                 now - yieldedAt > givingWait -> {
                     givingTo = null
                     releasingUntil = 0L
-                    hands.note("the device taking them didn't get them; keeping them; ${situation(now)}")
+                    hands.note("the device taking them didn't get them; keeping them${if (pausedForGiving) ", and carrying on what was paused for it" else ""}; ${situation(now)}")
+                    if (pausedForGiving) hands.resume()
+                    pausedForGiving = false
                 }
             }
         }
 
         say(
             when {
-                // For the whole of a take from a playing device: until it ends they are on their
-                // way here, not free. (A take from an idle device isn't announced.)
-                taking && takeInterrupting -> Beacon.State.TAKING
+                // For the whole of a take from a playing device (or by hand, or of free earbuds):
+                // until it ends they are on their way here, not free.
+                taking && takeAnnounced -> Beacon.State.TAKING
                 // Taken for a sound, which is held until they arrive: busy while it starts again.
                 seen.here && now < settlingUntil -> Beacon.State.BUSY
                 seen.here -> Handoff.beacon(seen.playing || seen.callHere, seen.sinceTouched, now - silentSince)
@@ -287,6 +470,8 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
                 else -> null
             },
         )
+
+        health(raw, seen, holder, someoneTaking, now)
 
         if (taking) {
             if (now - takeStarted > takeTimeout(self)) takeEnded(false, "no answer in ${takeTimeout(self) / 1000} s")
@@ -310,8 +495,9 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
 
         when (decision) {
             is Handoff.Decision.Wait -> {
-                if (!quietWhileWaiting) {
+                if (!quietWhileWaiting && now >= noQuietUntil) {
                     quietWhileWaiting = true
+                    quietWaitSince = now
                     hands.quiet(true)
                 }
             }
@@ -347,7 +533,7 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
         // tell the earbuds it's playing. So never treat them as free, and a sound here must win
         // as over a playing device. Seen: a phone that couldn't hear the PC took the AirPods
         // from it mid-song, because the only member it heard (a Mac with a link) said "away".
-        val named = seen.holder?.takeIf { earbudsSay != Handoff.Host.NONE && it != ownTag }
+        val named = seen.holder?.takeIf { earbudsSay != Handoff.Host.NONE && it != ownTag && seen.holderIsMe != true }
         val realHolder = named?.let { tag -> said.values.filter { it.tag == tag && it.state != Beacon.State.TAKING }.maxByOrNull { it.at } }
         val unknownHolder = named != null && realHolder == null
         val situation = Handoff.Situation(
@@ -399,6 +585,21 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
     private fun holder(now: Long): Said? =
         said.values.filter { it.state != Beacon.State.TAKING }.maxWithOrNull(compareBy<Said>({ rank(it.state) }, { it.at }))
 
+    /**
+     * The members saying they're taking the earbuds. One that has said so for longer than any take
+     * lasts is stuck (its app died mid-take, or the word is stale): it's noted once and no longer
+     * waited on, or given way to.
+     */
+    private fun takers(now: Long): List<Map.Entry<String, Said>> = said.entries.filter { (id, s) ->
+        if (s.state != Beacon.State.TAKING) return@filter false
+        val stuck = now - s.since > takeTimeout(s.kind) + TAKING_GRACE
+        if (stuck && staleTaking[id] != s.since) {
+            staleTaking[id] = s.since
+            hands.note("check: ${id.take(6)} has said it is taking them for ${(now - s.since) / 1000} s, longer than any take; not waiting on it")
+        }
+        !stuck
+    }
+
     private fun rank(state: Beacon.State): Int = when (state) {
         Beacon.State.BUSY -> 3
         Beacon.State.IDLE -> 2
@@ -406,27 +607,51 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
         Beacon.State.TAKING -> 0
     }
 
-    private fun startTake(now: Long, interrupting: Boolean, why: String) {
+    private fun startTake(
+        now: Long,
+        interrupting: Boolean,
+        why: String,
+        announce: Boolean = interrupting,
+        tells: Boolean = why != Handoff.Why.IN_USE_HERE.name,
+        again: Boolean = false,
+    ) {
         armed = false
         taking = true
-        takeForSound = why != Handoff.Why.IN_USE_HERE.name
+        takeWhy = why
+        takeForSound = why != Handoff.Why.IN_USE_HERE.name && why != Handoff.Why.NOBODY_HAS_THEM.name
         takeInterrupting = interrupting
+        takeAnnounced = announce
+        takeTells = tells
+        if (!again) landRetries = 0
+        verifyingSince = NONE
         takeStarted = now
-        if (interrupting) {
-            overrule.tookFromBusy(now)
+        if (interrupting) overrule.tookFromBusy(now)
+        if (announce) {
             takingSaidUntil = now + SAY_TAKING_FOR
             say(Beacon.State.TAKING)
         }
         last = "Connecting"
-        hands.note("taking them: $why${if (interrupting) ", interrupting" else ""}; ${situation(now)}")
+        hands.note("taking them: $why${if (interrupting) ", interrupting" else ""}${if (again) ", once more" else ""}; ${situation(now)}")
         hands.take()
     }
 
-    /** What the engine sees right now, in one line, for its notes. Member ids are cut short. */
-    /** While the earbuds are here, the tag they broadcast is this device's: learnt once it holds for [OWN_TAG_AFTER]. */
+    /**
+     * While the earbuds are here (connected, their sound connected, and the output), the tag they
+     * broadcast is this device's: learnt once it holds for [OWN_TAG_AFTER], or at once from a
+     * platform that knows its own address. A device with only a link to them (their sound with
+     * another device) never learns that device's tag as its own.
+     */
     private fun learnOwnTag(seen: Seen, now: Long) {
-        val tag = seen.holder?.takeIf { seen.here && Handoff.hostFromAirPods(seen.hostState) != Handoff.Host.NONE } ?: run {
+        val tag = seen.holder?.takeIf {
+            seen.here && Handoff.hostFromAirPods(seen.hostState) != Handoff.Host.NONE &&
+                seen.holderIsMe != false && seen.outputHere != false && seen.audioUp != false
+        } ?: run {
             ownTagSeen = null
+            return
+        }
+        if (seen.holderIsMe == true && ownTag != tag) {
+            ownTag = tag
+            hands.note("the earbuds call this device $tag")
             return
         }
         if (tag != ownTagSeen) {
@@ -439,16 +664,366 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
         }
     }
 
+    /** The device the earbuds' broadcast (heard lately) says has them, as its tag; null when it names none or can't be read. */
+    private fun namedHolder(seen: Seen): String? = seen.holder?.takeIf {
+        seen.heardEarbudsAgo != null && seen.heardEarbudsAgo <= EARBUDS_HEARD_FOR && Handoff.hostFromAirPods(seen.hostState) != Handoff.Host.NONE
+    }
+
+    /** Whether the broadcast names this device: true, false (another device), or null (no device, or which one isn't known). */
+    private fun namesMe(seen: Seen, named: String?): Boolean? {
+        if (named == null) return null
+        seen.holderIsMe?.let { return it }
+        ownTag?.let { return it == named }
+        return if (said.values.any { it.tag == named }) false else null
+    }
+
+    /**
+     * Whether the earbuds are really here: what the platform says, put right by their broadcast
+     * once it has said otherwise for [HOLDER_STABLE]. Connected while the broadcast names another
+     * device: this device only has a link (the sound is with that device), so it doesn't count them
+     * as its own, say it has them, or decline to take them for a sound. Not connected while the
+     * broadcast names this device, with the link not known to be down: they're here. Between two
+     * Macs, macOS's business, a Mac's link is left as it was.
+     */
+    private fun hereReally(raw: Seen, now: Long): Boolean {
+        val named = namedHolder(raw)
+        val me = namesMe(raw, named)
+        val macsOwn = self == DeviceKind.MAC && named != null && said.values.any { it.tag == named && it.kind == DeviceKind.MAC }
+        otherNamedSince = if (raw.here && me == false && !macsOwn) (if (otherNamedSince == NONE) now else otherNamedSince) else NONE
+        meNamedSince = if (!raw.here && me == true && raw.linkUp != false) (if (meNamedSince == NONE) now else meNamedSince) else NONE
+        val linkOnly = otherNamedSince != NONE && now - otherNamedSince >= HOLDER_STABLE
+        val namedNow = meNamedSince != NONE && now - meNamedSince >= HOLDER_STABLE
+        if (linkOnly != onlyLinked) {
+            onlyLinked = linkOnly
+            hands.note(
+                if (linkOnly) "check: connected here, but their broadcast says another device ($named) has their sound; not counting them as here"
+                else "check: their broadcast no longer says another device has them"
+            )
+        }
+        if (namedNow != namedHere) {
+            namedHere = namedNow
+            if (namedNow) hands.note("check: their broadcast says this device has them, though it doesn't look connected; counting them as here")
+        }
+        return when {
+            linkOnly -> false
+            namedNow -> true
+            else -> raw.here
+        }
+    }
+
+    // ---- Health: the checks that run beside the rules ----
+
+    private fun health(raw: Seen, seen: Seen, holder: Said?, someoneTaking: Boolean, now: Long) {
+        val fresh = raw.heardEarbudsAgo != null && raw.heardEarbudsAgo <= EARBUDS_HEARD_FOR
+        // Left alone (the person disconnected them, or both are in their case): nothing to put right.
+        val minded = raw.heardEarbudsAgo != null
+        val earbudsSay = Handoff.hostFromAirPods(raw.hostState)
+        val named = namedHolder(raw)
+        val namesMe = namesMe(raw, named)
+        val namedWord = named?.let { tag -> said.values.filter { it.tag == tag && it.state != Beacon.State.TAKING }.maxByOrNull { it.at } }
+        val othersClaim = said.values.any { it.state == Beacon.State.BUSY || it.state == Beacon.State.IDLE }
+        // This device's to put right: the broadcast names it, or doesn't say and no other member says it has them.
+        val mine = namesMe == true || (namesMe == null && !othersClaim)
+        namedElsewhere = namesMe == false || (namesMe == null && named != null && othersClaim)
+        // Not in the middle of a take, a give-way or a letting go.
+        val calm = now >= releasingUntil && !taking && givingTo == null
+
+        // 1. Counted as connected, with the system's link down: a stale connection. Drop it; if
+        // they're worn and nobody has them, rung 5 connects them again, this device first.
+        when (stale.step(if (calm) raw.here && raw.linkUp == false && raw.audioUp != true else null, now, STALE_AFTER)) {
+            HealthCheck.Step.ACT -> {
+                forgotAt = now
+                hands.note("check: counted as connected, but the Bluetooth link to them is down; dropping that (try ${stale.tries}); ${situation(now)}")
+                hands.repair(Repair.FORGET)
+            }
+            HealthCheck.Step.GIVE_UP -> hands.note("check: still counted as connected with the link down; leaving it")
+            HealthCheck.Step.FIXED -> hands.note("check: no longer counted as connected without a link")
+            HealthCheck.Step.NONE -> {}
+        }
+
+        // 2. Here and worn, but their sound isn't connected (seen: the phone took their sound down
+        // with both buds in the case, and nothing brought it back when they went in).
+        val audioApplies = calm && seen.here && seen.worn && minded && mine && raw.linkUp != false && raw.audioUp != null
+        when (audio.step(if (audioApplies) raw.audioUp == false else null, now, AUDIO_AFTER)) {
+            HealthCheck.Step.ACT -> {
+                hands.note("check: they're here and worn, but their sound isn't connected; connecting it (try ${audio.tries}); ${situation(now)}")
+                hands.repair(Repair.AUDIO)
+            }
+            HealthCheck.Step.GIVE_UP -> troubled(Trouble.Kind.NOT_PLAYING_HERE, "their sound wouldn't connect", now)
+            HealthCheck.Step.FIXED -> {
+                hands.note("check: their sound is connected now")
+                untroubled("their sound is connected", Trouble.Kind.NOT_PLAYING_HERE)
+            }
+            HealthCheck.Step.NONE -> {}
+        }
+
+        // 3. Their sound is connected but isn't the output, in the minute after they came (later
+        // the person may have chosen another output on purpose).
+        val routeApplies = calm && seen.here && seen.worn && minded && mine && raw.audioUp == true && raw.outputHere != null && now - arrivedAt <= ROUTE_WINDOW
+        when (route.step(if (routeApplies) raw.outputHere == false else null, now, ROUTE_AFTER)) {
+            HealthCheck.Step.ACT -> {
+                hands.note("check: their sound is connected but isn't this device's output; making it the output (try ${route.tries})")
+                hands.repair(Repair.ROUTE)
+            }
+            HealthCheck.Step.GIVE_UP -> troubled(Trouble.Kind.NOT_PLAYING_HERE, "they wouldn't become the sound output", now)
+            HealthCheck.Step.FIXED -> {
+                hands.note("check: they're the sound output now")
+                untroubled("they're the output", Trouble.Kind.NOT_PLAYING_HERE)
+            }
+            HealthCheck.Step.NONE -> {}
+        }
+
+        // 4. The link is up but the AirPods' own channel isn't (a phone's).
+        val controlApplies = calm && raw.linkUp == true && raw.controlUp != null && minded
+        when (control.step(if (controlApplies) raw.controlUp == false else null, now, CONTROL_AFTER)) {
+            HealthCheck.Step.ACT -> {
+                hands.note("check: the link is up but their control channel isn't; opening it (try ${control.tries})")
+                hands.repair(Repair.CONTROL)
+            }
+            HealthCheck.Step.GIVE_UP -> hands.note("check: their control channel wouldn't open; leaving it")
+            HealthCheck.Step.FIXED -> hands.note("check: their control channel is open")
+            HealthCheck.Step.NONE -> {}
+        }
+
+        // 5. Worn, and no device has them: one device connects them (rung 5). Each waits its turn,
+        // and the first says TAKING, which stops the rest.
+        val outOfCase = seen.worn || now - outOfCaseAt <= OUT_OF_CASE_FOR
+        val nobodyHasThem = !seen.here && fresh && outOfCase && earbudsSay == Handoff.Host.NONE && raw.holder == null
+        val nobodyApplies = settings.connectWhenFree && !taking && !someoneTaking && givingTo == null && now - releasedByHandAt >= MANUAL_FOR
+        val turn = freeTurn(seen, now)
+        val wait = FREE_AFTER + turn * FREE_STAGGER + kindOrder() * KIND_STAGGER + tieBreak()
+        freeCourse(seen, nobodyHasThem, nobodyApplies, named, namedWord, turn, wait, now)
+        when (nobody.step(if (seen.here) false else if (nobodyHasThem && nobodyApplies) true else null, now, wait)) {
+            HealthCheck.Step.ACT -> {
+                val claims = said.entries.filter { it.value.state != Beacon.State.TAKING }
+                if (claims.isNotEmpty()) hands.note("check: ${claims.joinToString { it.key.take(6) }} say${if (claims.size == 1) "s" else ""} it has them, but their broadcast says no device does")
+                hands.note("check: worn, and no device has them; connecting them here (${FREE_TURNS[turn]}, try ${nobody.tries})")
+                startTake(now, interrupting = false, why = Handoff.Why.NOBODY_HAS_THEM.name, announce = true, tells = false) // told only once its tries are used up (another device may take its turn)
+            }
+            HealthCheck.Step.GIVE_UP ->
+                if (turn <= 1) troubled(Trouble.Kind.NOT_CONNECTED, "they're worn and nothing would connect them", now)
+                else hands.note("check: worn, nobody has them, and they wouldn't connect here; leaving them")
+            HealthCheck.Step.FIXED -> hands.note("check: they're connected here now")
+            HealthCheck.Step.NONE -> {}
+        }
+
+        // 6. Taken from this device mid-song, unasked, by a device that then does nothing with
+        // them (it said nothing first: an auto-connect, the system grabbing them on waking): the
+        // device that was playing takes them back, and plays on. Not when the person chose that
+        // device by hand, nor once it took them straight back from this one (the overrule).
+        val lostLately = now - lostPlayingAt <= TAKE_BACK_WITHIN
+        val holderWord = namedWord ?: holder?.takeIf { named == null }
+        val takeBackApplies = lostLately && !seen.here && fresh && seen.worn && settings.switchOnPlay && !taking && !someoneTaking &&
+            now - releasedByHandAt >= MANUAL_FOR
+        val idleThief = holderWord != null && (holderWord.state == Beacon.State.IDLE || holderWord.state == Beacon.State.AWAY) &&
+            !holderWord.chosen && earbudsSay != Handoff.Host.PLAYING && earbudsSay != Handoff.Host.ON_CALL && !overrule.active(now) &&
+            !(self == DeviceKind.MAC && holderWord.kind == DeviceKind.MAC)
+        when (takeBack.step(if (takeBackApplies) idleThief else null, now, TAKE_BACK_AFTER)) {
+            HealthCheck.Step.ACT -> {
+                lostPlayingAt = LONG_AGO
+                resumeAfterTake = true
+                hands.note("check: taken from this device mid-song by one that's doing nothing with them; taking them back")
+                // As a take from a playing device: taken straight back, it was the person's doing.
+                overrule.tookFromBusy(now)
+                startTake(now, interrupting = false, why = Handoff.Why.TAKE_BACK.name, announce = true, tells = false)
+            }
+            HealthCheck.Step.GIVE_UP -> hands.note("check: not taking them back again")
+            else -> {}
+        }
+
+        // 7. Every take is checked.
+        verify(raw, seen, named, namesMe, namedWord, now)
+
+        // 8. Nothing stays stuck. Speakers silent with nothing to wait for:
+        val wantQuiet = quietWhileWaiting || quietAfterLoss
+        when (quietStuck.step(raw.quieted?.let { it && !wantQuiet && !taking }, now, QUIET_STUCK_AFTER)) {
+            HealthCheck.Step.ACT -> {
+                hands.note("check: this device's speakers are still silent with nothing to wait for; letting them sound")
+                hands.quiet(false)
+            }
+            HealthCheck.Step.GIVE_UP -> hands.note("check: the speakers stay silent; leaving them")
+            else -> {}
+        }
+        // ...silent since the earbuds left, while something kept playing (the pause didn't take):
+        if (quietAfterLoss && now - lostAt > QUIET_AFTER_LOSS_MOST) {
+            quietAfterLoss = false
+            hands.note("check: something kept playing for ${QUIET_AFTER_LOSS_MOST / 1000} s after they left; letting the speakers sound")
+            hands.quiet(false)
+        }
+        // ...a wait for a sound to last that went on far longer than any does (a sound that keeps
+        // stopping and starting): let the speakers sound, and don't silence them again at once.
+        if (quietWhileWaiting && !taking && now - quietWaitSince > QUIET_WAIT_MOST) {
+            quietWhileWaiting = false
+            noQuietUntil = now + QUIET_WAIT_MOST * 2
+            hands.note("check: silent for ${QUIET_WAIT_MOST / 1000} s waiting for a sound to last; letting the speakers sound")
+            hands.quiet(false)
+        }
+
+        // What the person was told, once it no longer holds.
+        trouble?.let { t ->
+            when (t.kind) {
+                Trouble.Kind.NOT_PLAYING_HERE -> if (!seen.here) untroubled("they left this device")
+                Trouble.Kind.NOT_CONNECTED -> when {
+                    seen.here && verifyingSince == NONE && raw.outputHere != false -> untroubled("they're here now")
+                    now - troubleAt > TROUBLE_FOR -> untroubled("it was a while ago")
+                }
+            }
+        }
+
+        watching = taking || verifyingSince != NONE || nobodyHasThem || (takeBackApplies && idleThief)
+    }
+
+    /**
+     * A take that said it worked is believed only once it's seen to have landed: here, the sound
+     * connected and the output, and the broadcast not naming another device. Not within
+     * [VERIFY_WITHIN]: tried once more, then given up with the reason. Not tried again when another
+     * member that says it has them won a race to them.
+     */
+    private fun verify(raw: Seen, seen: Seen, named: String?, namesMe: Boolean?, namedWord: Said?, now: Long) {
+        if (verifyingSince == NONE || taking) return
+        val landed = seen.here && raw.outputHere != false && raw.audioUp != false && namesMe != false
+        if (landed) {
+            verifyingSince = NONE
+            landRetries = 0
+            return
+        }
+        if (now - verifyingSince < VERIFY_WITHIN) return
+        verifyingSince = NONE
+        val why = when {
+            !raw.here -> "they aren't connected here"
+            namesMe == false -> "their broadcast says another device ($named) has them"
+            raw.audioUp == false -> "their sound didn't connect"
+            raw.outputHere == false -> "they aren't this device's sound output"
+            else -> "they didn't stay"
+        }
+        val lostRace = namesMe == false && namedWord != null
+        if (landRetries < 1 && !lostRace) {
+            landRetries++
+            hands.note("check: the take said it worked, but $why; trying once more")
+            startTake(now, takeInterrupting, takeWhy, takeAnnounced, takeTells, again = true)
+            return
+        }
+        landRetries = 0
+        chosenHere = false
+        resumeAfterTake = false
+        last = "Couldn't connect"
+        hands.note("check: the take said it worked, but $why; giving up${if (lostRace) " (that device has them)" else ""}")
+        if (takeForSound) failedAt = now else followFailedAt = now
+        if (takeTells && !lostRace) troubled(Trouble.Kind.NOT_CONNECTED, why, now)
+    }
+
+    /**
+     * Says, once each, how rung 5 goes on this device: that it's waiting its turn (and which), that
+     * it stands down because another device is connecting them, and where they went.
+     */
+    private fun freeCourse(seen: Seen, nobodyHasThem: Boolean, applies: Boolean, named: String?, namedWord: Said?, turn: Int, wait: Long, now: Long) {
+        val taker = takers(now).firstOrNull()?.key
+        val next = when {
+            freeSaid.isEmpty() && !nobodyHasThem -> ""
+            seen.here || taking -> ""
+            nobodyHasThem && applies -> "waiting"
+            nobodyHasThem && taker != null -> "standing down for $taker"
+            named != null -> "went to $named"
+            else -> freeSaid
+        }
+        if (next == freeSaid) return
+        freeSaid = next
+        when {
+            next == "waiting" -> hands.note("check: ${if (seen.worn) "worn" else "out of the case"}, and no device has them; this device's turn: ${FREE_TURNS[turn]}, after ${wait / 100 / 10.0} s; ${situation(now)}")
+            next.startsWith("standing") -> hands.note("check: ${taker?.take(6)} is connecting them; standing down")
+            next.startsWith("went") -> {
+                hands.note("check: they went to ${namedWord?.let { w -> said.entries.firstOrNull { it.value === w }?.key?.take(6) } ?: "the device called $named"}")
+                freeSaid = ""
+            }
+        }
+    }
+
+    /** Whose turn it is to connect free earbuds: 0 playing or on a call, 1 in use, 2 had them last, 3 anyone. */
+    private fun freeTurn(seen: Seen, now: Long): Int = when {
+        seen.callHere || (seen.playing && seen.media) -> 0
+        seen.sinceTouched < Handoff.IN_USE_FOR -> 1
+        now - forgotAt < LAST_HOLDER_FOR || (lastHereAt != LONG_AGO && heldAt.values.all { it <= lastHereAt }) -> 2
+        else -> 3
+    }
+
+    private fun kindOrder(): Int = when (self) {
+        DeviceKind.PHONE -> 0
+        DeviceKind.MAC -> 1
+        else -> 2
+    }
+
+    private fun tieBreak(): Long = ((me.hashCode() and 0x7fffffff) % 500).toLong()
+
+    private fun troubled(kind: Trouble.Kind, detail: String, now: Long) {
+        if (trouble?.kind == kind) return
+        val told = Trouble(kind, detail)
+        trouble = told
+        troubleAt = now
+        hands.note("telling the person \"${told.title(self)}\" ($detail)")
+        hands.trouble(told)
+    }
+
+    private fun untroubled(why: String, kind: Trouble.Kind? = null) {
+        val told = trouble ?: return
+        if (kind != null && told.kind != kind) return
+        trouble = null
+        hands.note("no longer telling the person \"${told.title(self)}\": $why")
+        hands.trouble(null)
+    }
+
+    /**
+     * The clock went back (set by hand, or by the network): every "until" and "since" may now be far
+     * ahead, and would hold things off for as long. Everything waiting is cleared.
+     */
+    private fun clockWentBack(by: Long, now: Long) {
+        hands.note("check: the clock went back ${by / 1000} s; clearing every wait")
+        failedAt = LONG_AGO
+        followFailedAt = LONG_AGO
+        settlingUntil = LONG_AGO
+        releasingUntil = LONG_AGO
+        takingSaidUntil = LONG_AGO
+        followedAt = LONG_AGO
+        leftAt = LONG_AGO
+        lostAt = now
+        noQuietUntil = LONG_AGO
+        yieldedAt = if (givingTo != null) now else LONG_AGO
+        lostPlayingAt = LONG_AGO
+        releasedByHandAt = LONG_AGO
+        forgotAt = LONG_AGO
+        arrivedAt = LONG_AGO
+        outOfCaseAt = LONG_AGO
+        lastHereAt = if (was?.here == true) now else LONG_AGO
+        playingSince = now
+        wornSince = now
+        silentSince = now
+        quietWaitSince = now
+        troubleAt = now
+        if (taking) takeStarted = now
+        if (verifyingSince != NONE) verifyingSince = now
+        otherNamedSince = NONE
+        meNamedSince = NONE
+        overrule.reset()
+        said.clear()
+        heldAt.clear()
+        staleTaking.clear()
+        checks.forEach { it.forget() }
+    }
+
+    /** What the engine sees right now, in one line, for its notes. Member ids are cut short. */
     private fun situation(now: Long): String {
         val seen = was ?: return "nothing seen yet"
-        val others = said.entries.joinToString(", ") { (id, s) -> "${id.take(6)} (${s.kind}) says ${s.state} since ${(now - s.since) / 1000} s" }.ifEmpty { "no member says anything" }
+        val others = said.entries.joinToString(", ") { (id, s) -> "${id.take(6)} (${s.kind}) says ${s.state}${if (s.chosen) " (chosen)" else ""} since ${(now - s.since) / 1000} s" }.ifEmpty { "no member says anything" }
         return listOf(
             if (seen.here) "here" else "not here",
+            seen.linkUp?.let { "link ${if (it) "up" else "down"}" },
+            seen.audioUp?.let { "sound ${if (it) "connected" else "not connected"}" },
+            seen.outputHere?.let { if (it) "the output" else "not the output" },
+            seen.controlUp?.let { "control ${if (it) "up" else "down"}" },
             seen.heardEarbudsAgo?.let { "earbuds heard ${it / 1000} s ago" } ?: "earbuds not heard",
             if (seen.worn) "worn" else "not worn",
             "earbuds say host %02x".format(seen.hostState) + (seen.holder?.let { tag ->
                 when {
-                    tag == ownTag -> " (this device)"
+                    tag == ownTag || seen.holderIsMe == true -> " (this device)"
                     else -> said.entries.firstOrNull { it.value.tag == tag }?.let { " (with ${it.key.take(6)})" } ?: " (with $tag, not heard)"
                 }
             } ?: ""),
@@ -459,15 +1034,24 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
         ).filterNotNull().joinToString(", ")
     }
 
+    /** The earbuds came to this device. */
+    private fun arrived(now: Long) {
+        silentSince = now
+        arrivedAt = now
+    }
+
     /** The earbuds left this device. If it wasn't this device's doing, don't let its sound burst out of the speakers. */
     private fun lost(seen: Seen, now: Long) {
         leftAt = now
+        chosenHere = false
         hands.note("they left this device${if (now < releasingUntil) " (let go)" else ""}; ${situation(now)}")
         if (overrule.lost(now, seen.playing)) hands.note("taken straight back: not taking from a playing device for a while")
         armed = false
         if (now < releasingUntil) return
         if (seen.playing) {
             lostAt = now
+            // Taken mid-song, unasked: if the device that took them does nothing with them, they come back (check 6).
+            if (seen.media) lostPlayingAt = now
             hands.pause()
             quietAfterLoss = true
             hands.quiet(true)
@@ -475,8 +1059,10 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
     }
 
     private fun say(state: Beacon.State?) {
-        if (state == saying) return
+        val choosing = chosenHere && state != null && state != Beacon.State.TAKING
+        if (state == saying && choosing == chosen) return
         saying = state
+        chosen = choosing
         hands.say(state)
     }
 
@@ -490,6 +1076,9 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
     }
 
     companion object {
+        private const val NONE = Long.MIN_VALUE
+        private const val LONG_AGO = Long.MIN_VALUE / 4
+
         /** The earbuds' broadcast counts as current for this long. */
         const val EARBUDS_HEARD_FOR = 10_000L
         /** A member's word about the earbuds counts for this long after it was last heard. */
@@ -526,5 +1115,50 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
         const val AFTERMATH = 5_000L
         /** After a take for a sound, the device says it is busy for this long while the sound starts again. */
         private const val SETTLE_FOR = 3_000L
+
+        // The health checks' timings. Each gap must last its time before anything is done.
+        /** The broadcast must say another device (or this one) has them this long before "here" is put right. */
+        const val HOLDER_STABLE = 3_000L
+        /** Counted as connected with the link down. */
+        const val STALE_AFTER = 3_000L
+        /** Here and worn without their sound. */
+        const val AUDIO_AFTER = 4_000L
+        /** Their sound here but not the output. */
+        const val ROUTE_AFTER = 3_000L
+        /** ...looked at only this long after they came. */
+        const val ROUTE_WINDOW = 60_000L
+        /** The link up without the control channel. */
+        const val CONTROL_AFTER = 5_000L
+        /** Worn and free, before the first turn (playing here) to connect them... */
+        const val FREE_AFTER = 3_000L
+        /** ...each later turn this much after ([FREE_TURNS])... */
+        const val FREE_STAGGER = 1_500L
+        /** ...a Mac this much after a phone, a PC twice it, and the same kinds apart by up to half a second by their ids. */
+        const val KIND_STAGGER = 700L
+        private val FREE_TURNS = listOf("playing here", "in use here", "this device had them last", "nobody else did")
+        /** A bud seen leaving the case counts as worn, for rung 5, for this long. */
+        const val OUT_OF_CASE_FOR = 60_000L
+        /** A device that dropped a stale connection to them counts as having had them last for this long. */
+        private const val LAST_HOLDER_FOR = 60_000L
+        /** Taken from this device mid-song: taken back only within this... */
+        const val TAKE_BACK_WITHIN = 30_000L
+        /** ...once the device that took them has done nothing with them for this long. */
+        const val TAKE_BACK_AFTER = 3_000L
+        /** After the person sent them away from this device by hand, it doesn't connect them by itself for this long. */
+        const val MANUAL_FOR = 5 * 60_000L
+        /** A take that said it worked must have landed within this. */
+        const val VERIFY_WITHIN = 6_000L
+        /** A member saying TAKING longer than its kind's take timeout plus this is stuck. */
+        const val TAKING_GRACE = 5_000L
+        /** Speakers silenced by hand-off with nothing to wait for, this long. */
+        const val QUIET_STUCK_AFTER = 4_000L
+        /** Silent after they left, while something keeps playing, at most this long. */
+        const val QUIET_AFTER_LOSS_MOST = 20_000L
+        /** Silent waiting for a sound to last, at most this long. */
+        const val QUIET_WAIT_MOST = 5_000L
+        /** What the person was told about a take that failed is taken back after this. */
+        const val TROUBLE_FOR = 10 * 60_000L
+        /** The clock going back by more than this clears every wait. */
+        const val CLOCK_BACK = 2_000L
     }
 }

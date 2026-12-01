@@ -213,6 +213,8 @@ fun desktopApp(host: Host, args: Array<String>) {
                 name = record?.name ?: seen.name,
                 picture = record?.let { PictureOf(it) } ?: PictureOf(DeviceKind.EARBUDS),
                 line = when {
+                    // What hand-off couldn't put right by itself; "Bring them here" tries again.
+                    seen.trouble != null -> seen.trouble
                     seen.here -> "On ${desktop.self}" + if (seen.playing) " · Playing" else ""
                     seen.holder != null -> "On ${name(seen.holder) ?: "another device"}" + if (seen.holderPlaying) " · Playing" else ""
                     seen.nearby -> "Nearby"

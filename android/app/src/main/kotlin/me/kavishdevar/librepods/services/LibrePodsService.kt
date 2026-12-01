@@ -1075,6 +1075,52 @@ class LibrePodsService: Service() {
             device.disconnectAudio()
             device.disconnect()
         }
+
+        override fun linkUp(device: AppleDevice): Boolean? = audioLinks.linkUp(device.bluetoothDevice)
+
+        override fun audioUp(device: AppleDevice): Boolean? = audioLinks.soundUp(device.bluetoothDevice, onCall())
+
+        override fun outputHere(device: AppleDevice): Boolean? = audioLinks.outputHere(device.bluetoothDevice, onCall())
+
+        override fun controlUp(device: AppleDevice): Boolean = device.connectionState.value == ConnectionState.CONNECTED
+
+        override fun repair(device: AppleDevice, what: dev.opengarden.core.Repair) = this@LibrePodsService.repair(device, what)
+    }
+
+    /** What Android says of each pair's link, sound and output, for hand-off's health checks. */
+    private val audioLinks by lazy { dev.opengarden.app.AudioLinks(this) }
+
+    /**
+     * Puts right one missing piece of the connection to [device], as hand-off's health check asks
+     * (it has seen the gap for a few seconds, and asks again, later, if this didn't do it).
+     */
+    private fun repair(device: AppleDevice, what: dev.opengarden.core.Repair) {
+        if (device.heldDisconnected) return
+        when (what) {
+            dev.opengarden.core.Repair.AUDIO -> {
+                // Their sound was off here: whatever switched it off, it's on again now.
+                audioOffForEars.remove(device.macAddress)
+                device.enableAudio()
+                device.connectA2dp()
+                device.connectHeadset()
+            }
+            dev.opengarden.core.Repair.ROUTE -> {
+                if (!audioLinks.makeActive(device.bluetoothDevice)) {
+                    // Android keeps choosing the active device to itself; the newest music link is the active one.
+                    phoneHandoff?.log("Android won't make them the output directly; connecting their music again")
+                    device.reconnectA2dp()
+                }
+            }
+            dev.opengarden.core.Repair.CONTROL -> serviceCoroutineScope.launch(Dispatchers.IO) {
+                val opened = device.connect()
+                phoneHandoff?.log("their control channel ${if (opened) "is open" else "didn't open"}")
+            }
+            dev.opengarden.core.Repair.FORGET -> {
+                audioOffForEars.remove(device.macAddress)
+                device.disconnect()
+                updateDeviceNotification(device = device)
+            }
+        }
     }
 
     /**
@@ -1257,6 +1303,9 @@ class LibrePodsService: Service() {
                     val device = devices.value[macAddress]
                     device?.connectByUser()
                 }
+                // "Try again" on a notice about AirPods hand-off couldn't bring here.
+                LibrePodsIntents.ACTION_HANDOFF_TRY_AGAIN ->
+                    intent.getStringExtra(LibrePodsIntents.Extras.MAC_ADDRESS)?.let { phoneHandoff?.tryAgain(it) }
                 LibrePodsIntents.ACTION_SET_ANC_MODE -> {
                     val appWidgetId = intent.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, -1)
                     val macAddress = intent.getStringExtra(LibrePodsIntents.Extras.MAC_ADDRESS)?.let { MacAddress(it) }
@@ -1296,6 +1345,7 @@ class LibrePodsService: Service() {
         runCatching { pixelBudsLidWatcher.setActive(false) }
         runCatching { me.kavishdevar.librepods.spatial.system.SystemHeadTracker.shutdown() }
         runCatching { phoneHandoff?.close() }
+        runCatching { audioLinks.close() }
         runCatching { unregisterReceiver(screenStateReceiver) }
         if (BuildConfig.DEBUG) runCatching { unregisterReceiver(debugReceiver) }
         unregisterBluetoothReceivers()
@@ -1513,6 +1563,7 @@ class LibrePodsService: Service() {
     /** Disconnects a device the user disconnected in LibrePods that came back some other way. */
     private fun turnAway(device: Device<*, *, *>, why: String) {
         Log.i(TAG, "turning away ${device.macAddress.toRedactedString()} ($why): the user disconnected it")
+        if (device is AppleDevice) phoneHandoff?.log("turning the AirPods away ($why): they're held disconnected from this phone until it's asked to connect them")
         device.disconnectAudio()
         device.disconnect()
         updateDeviceNotification(device = device)
@@ -1551,6 +1602,7 @@ class LibrePodsService: Service() {
                 return@launch
             }
             Log.i(TAG, "Android disconnected $profile from ${mac.toRedactedString()} while the connection stayed up: treating it as the user disconnecting")
+            if (device is AppleDevice) phoneHandoff?.log("Android took the AirPods' $profile down while the link stayed up: holding them disconnected, as if disconnected by hand")
             device.disconnectByUser()
             updateDeviceNotification(device = device)
         }
@@ -1569,6 +1621,24 @@ class LibrePodsService: Service() {
         if (state.accessoryStateByte < 0 || state.state == AccessoryState.Disconnected) return null
         if (isAclConnected(device.bluetoothDevice)) return null
         return if (state.state == AccessoryState.Unknown) "state 0x${"%02x".format(state.accessoryStateByte)}" else state.state.name
+    }
+
+    /**
+     * The AirPods are free (out of the case, with no device): rather than connecting at once (every
+     * phone that saw it did, and they went to whichever won, the other keeping a link without
+     * sound: the 6a's log, 25 and 26 Nov), hand-off connects them by its turns, the same on every
+     * device: the one playing, else in use, else the last to have them, else a phone. Without
+     * hand-off running, as before.
+     */
+    private fun connectFree(device: AppleDevice, why: String) {
+        val handoff = phoneHandoff
+        if (handoff == null) {
+            Log.i(TAG, "$why: connecting")
+            device.connect()
+            return
+        }
+        handoff.log("$why: hand-off's turns decide which device connects them")
+        handoff.outOfCase(device)
     }
 
     private fun isAclConnected(bluetoothDevice: BluetoothDevice): Boolean = runCatching {
@@ -1851,6 +1921,11 @@ class LibrePodsService: Service() {
                             device.settings.value.disconnectWhenNotWearing
                         ) {
                             Log.i(TAG, "connected with no bud in an ear, keeping audio off")
+                            // This phone switched it off itself: marked so, a bud going in turns it on
+                            // again. Unmarked, the bud went in, the island showed, and the sound never came
+                            // ("a bud is in, but the sound is with another device"), 1 Dec 2026.
+                            audioOffForEars.add(device.macAddress)
+                            phoneHandoff?.log("ears: connected with both buds out of the ears; their sound is off here until one goes in")
                             device.disconnectAudio()
                         }
                     }
@@ -1877,8 +1952,8 @@ class LibrePodsService: Service() {
                                     if (busy != null) {
                                         Log.i(TAG, "device ${device.macAddress.toRedactedString()} is nearby, not connecting: connected to another device ($busy)")
                                     } else {
-                                        Log.i(TAG, "device ${device.macAddress.toRedactedString()} is nearby, connecting")
-                                        device.connect()
+                                        Log.i(TAG, "device ${device.macAddress.toRedactedString()} is nearby with no other device")
+                                        connectFree(device, "found nearby out of the case, with no other device")
                                     }
                                 }
                             }
@@ -2012,8 +2087,7 @@ class LibrePodsService: Service() {
                         if (busy != null) {
                             Log.i(TAG, "a bud left the case of ${device.macAddress.toRedactedString()}, not connecting: connected to another device ($busy)")
                         } else {
-                            phoneHandoff?.log("a bud left the case, and they aren't with another device: connecting")
-                            device.connect()
+                            connectFree(device, "a bud left the case, and they aren't with another device")
                         }
                     }
 
@@ -2765,9 +2839,16 @@ class LibrePodsService: Service() {
         // or when this phone switched it off itself because the buds came out. Otherwise the
         // AirPods are another device's (this phone may only have a link to them), and a bud going
         // in, or a report after reconnecting that looks like one, moved them away from it.
-        val switchedOffHere = old == EarPresence.NONE && audioOffForEars.remove(device.macAddress)
+        // The AirPods' broadcast says another device has their sound: whatever this phone did with it
+        // before, it isn't this phone's to switch on now (hand-off takes it when something plays here).
+        val elsewhere = device is AppleDevice && phoneHandoff?.soundElsewhere(device) == true
+        val switchedOffHere = old == EarPresence.NONE && audioOffForEars.remove(device.macAddress) && !elsewhere
         if (!switchedOffHere && !soundHere(device)) {
-            if (old == EarPresence.NONE) phoneHandoff?.log("ears: a bud is in, but the sound is with another device; leaving it there")
+            if (old == EarPresence.NONE) phoneHandoff?.log(
+                if (elsewhere) "ears: a bud is in, but their broadcast says another device has the sound; leaving it there"
+                // Not known to be anyone's: hand-off's check connects it here if it's this phone's.
+                else "ears: a bud is in, and their sound isn't on this phone; leaving it to hand-off's checks"
+            )
             return
         }
 

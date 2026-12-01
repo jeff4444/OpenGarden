@@ -37,6 +37,8 @@ import dev.opengarden.core.DeviceKind
 import dev.opengarden.core.Handoff
 import dev.opengarden.core.HandoffChannel
 import dev.opengarden.core.HandoffEngine
+import dev.opengarden.core.Repair
+import dev.opengarden.core.Trouble
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -97,6 +99,23 @@ class PhoneHandoff(private val context: Context, private val garden: GardenHost,
 
         /** Disconnects [device] from this phone, without holding it disconnected. */
         fun letGo(device: AppleDevice)
+
+        // For hand-off's health checks (see HandoffEngine.Seen): null when Android won't say.
+
+        /** The Bluetooth link (ACL) to [device] is up. */
+        fun linkUp(device: AppleDevice): Boolean? = null
+
+        /** Their sound is connected here: A2DP, or in a call hands-free. */
+        fun audioUp(device: AppleDevice): Boolean? = null
+
+        /** They are this phone's sound output now. */
+        fun outputHere(device: AppleDevice): Boolean? = null
+
+        /** The AirPods' own control channel is open. */
+        fun controlUp(device: AppleDevice): Boolean? = null
+
+        /** Puts right one missing piece of the connection to [device] ([Repair]); returns at once. */
+        fun repair(device: AppleDevice, what: Repair) {}
     }
 
     private val audio = context.getSystemService(AudioManager::class.java)
@@ -137,19 +156,35 @@ class PhoneHandoff(private val context: Context, private val garden: GardenHost,
 
             override fun say(state: Beacon.State?) {
                 said = state
-                channel.say(address, state, engine.ownTag)
+                channel.say(address, state, engine.ownTag, engine.chosen)
                 // "Away" can go on for hours with the phone in a pocket, and nothing waits on it.
                 beacon(state?.let { garden.member.beacon(address, it) }, slow = state == Beacon.State.AWAY)
             }
 
             override fun note(text: String) = log(text)
+
+            override fun repair(what: Repair) {
+                scope.launch(Dispatchers.IO) { phone.repair(device, what) }
+            }
+
+            override fun resume() {
+                scope.launch(Dispatchers.Main) { MediaController.sendPlay(force = true) }
+            }
+
+            override fun trouble(trouble: Trouble?) = troubleNotice.show(address, trouble)
         }
 
         val engine: HandoffEngine = HandoffEngine(DeviceKind.PHONE, hands, wanted())
 
         fun wanted(): Handoff.Settings {
             val chosen = device.settings.value
-            return Handoff.Settings(switchOnPlay = chosen.connectOnMediaWhenAccessoryIdle, takeFromBusy = chosen.takeWhenOtherPlaying, follow = chosen.followDeviceInUse)
+            return Handoff.Settings(
+                switchOnPlay = chosen.connectOnMediaWhenAccessoryIdle,
+                takeFromBusy = chosen.takeWhenOtherPlaying,
+                follow = chosen.followDeviceInUse,
+                // "Connect when no other device is connected": worn, with no device holding them.
+                connectWhenFree = chosen.alwaysConnectWhenAccessoryDisconnected,
+            )
         }
 
         /** Broadcasts [uuid], which is one thing this phone says about these AirPods; null stops. */
@@ -193,8 +228,8 @@ class PhoneHandoff(private val context: Context, private val garden: GardenHost,
         file.write(text)
     }
 
-    private val channel: HandoffChannel = HandoffChannel(garden.member) { from, kind, about, state, tag ->
-        synchronized(pairs) { pairs[about] }?.engine?.heard(from, kind, state, System.currentTimeMillis(), tag)
+    private val channel: HandoffChannel = HandoffChannel(garden.member) { from, kind, about, state, tag, chosen ->
+        synchronized(pairs) { pairs[about] }?.engine?.heard(from, kind, state, System.currentTimeMillis(), tag, chosen)
     }
 
     // Since when the phone has been out of the person's hands.
@@ -202,6 +237,9 @@ class PhoneHandoff(private val context: Context, private val garden: GardenHost,
 
     // Says how to let this phone recognise the AirPods, when that's why they can't come.
     private val connectOnce = ConnectOnceNotice(context)
+
+    // Says what hand-off couldn't put right by itself, with a tap to try again.
+    private val troubleNotice = HandoffTroubleNotice(context)
 
     // The garden key, and the five minutes, this phone's beacons were last made for.
     private var sayingWith = ""
@@ -216,6 +254,27 @@ class PhoneHandoff(private val context: Context, private val garden: GardenHost,
             }
         }
     }
+
+    /**
+     * A bud of [device] just came out of the case, or they were just found nearby out of it, with no
+     * other device: hand-off's turns (the same on every device) decide which one connects them.
+     */
+    fun outOfCase(device: AppleDevice) {
+        val pair = synchronized(pairs) { pairs.getOrPut(device.macAddress.value.uppercase()) { Pair(device) } }
+        pair.engine.outOfCase(System.currentTimeMillis())
+    }
+
+    /** The person asked to try again, from a notice about the AirPods at [address]. */
+    fun tryAgain(address: String) {
+        synchronized(pairs) { pairs[address.uppercase()] }?.engine?.tryAgain(System.currentTimeMillis())
+    }
+
+    /**
+     * The AirPods' broadcast says another device has [device]'s sound: this phone may have a link
+     * to them, but their sound isn't its to switch on by itself.
+     */
+    fun soundElsewhere(device: AppleDevice): Boolean =
+        synchronized(pairs) { pairs[device.macAddress.value.uppercase()] }?.engine?.namedElsewhere == true
 
     /** Stops saying anything and listening; the service is going away. */
     fun close() {
@@ -246,6 +305,7 @@ class PhoneHandoff(private val context: Context, private val garden: GardenHost,
         for (pair in current) {
             val device = pair.device
             pair.engine.settings = pair.wanted()
+            pair.engine.me = garden.member.state.selfId
             val state = device.state.value
             val seen = HandoffEngine.Seen(
                 here = phone.here(device),
@@ -261,6 +321,12 @@ class PhoneHandoff(private val context: Context, private val garden: GardenHost,
                 media = playing,
                 // Who the AirPods' broadcast says has them, when this phone can read it.
                 holder = state.holderTag.takeIf { it.length == 6 },
+                // For the health checks: whether "here" is really here.
+                linkUp = phone.linkUp(device),
+                audioUp = phone.audioUp(device),
+                outputHere = phone.outputHere(device),
+                controlUp = phone.controlUp(device),
+                quieted = quieted,
             )
             pair.seen = seen
             pair.engine.tick(seen, now)
@@ -279,7 +345,8 @@ class PhoneHandoff(private val context: Context, private val garden: GardenHost,
         }
 
         // Members this phone has no link to are heard by their beacons, while there is a reason to listen.
-        val lively = phone.screenOn() || playing || onCall
+        // A health check counting down (worn AirPods nobody has, a take being checked) looks often too.
+        val lively = phone.screenOn() || playing || onCall || current.any { it.engine.watching }
         val wanted = HashMap<UUID, Heard>()
         if (lively) for (pair in current) for ((uuid, said) in garden.member.beacons(pair.address)) wanted[uuid] = Heard(pair, said.first, said.second)
         listen(wanted)
@@ -368,9 +435,14 @@ class PhoneHandoff(private val context: Context, private val garden: GardenHost,
             "host 0x%02x".format(seen.hostState),
             if (seen.playing) "playing here" else "silent here",
             "touched ${seen.sinceTouched / 1000} s ago",
-        ).joinToString(", ")
+            seen.linkUp?.let { "link ${if (it) "up" else "down"}" },
+            seen.audioUp?.let { "sound ${if (it) "connected" else "not connected"}" },
+            seen.outputHere?.let { if (it) "the output" else "not the output" },
+            seen.controlUp?.let { "control ${if (it) "up" else "down"}" },
+        ).filterNotNull().joinToString(", ")
         "AirPods: $sees; this phone says ${pair.said ?: "nothing"}; " +
-            (holder?.let { "a member says ${it.second}" } ?: "no member says it holds them") + "; last: ${pair.engine.last.ifEmpty { "nothing yet" }}"
+            (holder?.let { "a member says ${it.second}" } ?: "no member says it holds them") + "; last: ${pair.engine.last.ifEmpty { "nothing yet" }}" +
+            (pair.engine.trouble?.let { "; telling the person: ${it.title(DeviceKind.PHONE)}" } ?: "")
     }
 
     private companion object {

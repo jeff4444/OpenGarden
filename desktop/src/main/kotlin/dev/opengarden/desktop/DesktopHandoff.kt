@@ -25,9 +25,12 @@ import dev.opengarden.core.HandoffChannel
 import dev.opengarden.core.HandoffEngine
 import dev.opengarden.core.HandoffLog
 import dev.opengarden.core.Member
+import dev.opengarden.core.Repair
+import dev.opengarden.core.Trouble
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.boolean
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.doubleOrNull
@@ -54,8 +57,12 @@ class DesktopHandoff(
     private val log: HandoffLog? = null,
 ) {
 
-    /** What the garden window shows about the AirPods this computer knows. */
-    data class Status(val name: String, val address: String, val here: Boolean, val playing: Boolean, val nearby: Boolean, val holder: String?, val holderPlaying: Boolean, val note: String)
+    /**
+     * What the garden window shows about the AirPods this computer knows. [trouble]: what hand-off
+     * couldn't put right by itself ("Couldn't connect your AirPods to this Mac"), shown until it's
+     * fixed; "Bring them here" tries again.
+     */
+    data class Status(val name: String, val address: String, val here: Boolean, val playing: Boolean, val nearby: Boolean, val holder: String?, val holderPlaying: Boolean, val note: String, val trouble: String? = null)
 
     @Volatile var status: Status? = null
         private set
@@ -67,6 +74,7 @@ class DesktopHandoff(
     private var listeningFor: Map<UUID, Pair<String, Beacon.State>> = emptyMap()
     private var knownMembers: Set<String> = emptySet()
     private var knownKey = ""
+    private val kind = kind
 
     private val hands: HandoffEngine.Hands = object : HandoffEngine.Hands {
         override fun take() { native.tell("earbuds.take") }
@@ -75,12 +83,24 @@ class DesktopHandoff(
         override fun quiet(on: Boolean) { native.tell("speakers.quiet") { put("on", on) } }
         override fun say(state: Beacon.State?) {
             val earbuds = earbuds ?: return
-            channel.say(earbuds, state, engine.ownTag)
+            channel.say(earbuds, state, engine.ownTag, engine.chosen)
             native.tell("beacon.say") { state?.let { member.beacon(earbuds, it) }?.let { put("uuid", it.toString()) } }
         }
         override fun note(text: String) {
             println("hand-off: $text")
             log?.write(text)
+        }
+
+        // A native layer that doesn't know these commands ignores them (the PC's, until it does).
+        override fun repair(what: Repair) {
+            native.tell("earbuds.repair") { put("what", what.name.lowercase()) }
+        }
+
+        override fun resume() { native.tell("media.play") }
+
+        override fun trouble(trouble: Trouble?) {
+            status?.let { now -> status = now.copy(trouble = trouble?.title(this@DesktopHandoff.kind)) }
+            onChange()
         }
     }
 
@@ -89,8 +109,8 @@ class DesktopHandoff(
     /** What the native layer was last told of the garden's AirPods. */
     private var described: List<Triple<String, String?, String?>>? = null
 
-    private val channel: HandoffChannel = HandoffChannel(member) { from, kind, about, state, tag ->
-        if (about == earbuds) engine.heard(from, kind, state, System.currentTimeMillis(), tag)
+    private val channel: HandoffChannel = HandoffChannel(member) { from, kind, about, state, tag, chosen ->
+        if (about == earbuds) engine.heard(from, kind, state, System.currentTimeMillis(), tag, chosen)
     }
 
     init {
@@ -137,7 +157,8 @@ class DesktopHandoff(
         engine.settings = wanted()
     }
 
-    fun bringHere() = engine.takeNow(System.currentTimeMillis())
+    /** "Bring them here": also how the person tries again after hand-off said it couldn't. */
+    fun bringHere() = if (engine.trouble != null) engine.tryAgain(System.currentTimeMillis()) else engine.takeNow(System.currentTimeMillis())
     fun letGo() = engine.releaseNow(System.currentTimeMillis())
 
     private fun wanted() = Handoff.Settings(switchOnPlay = settings.handoff, takeFromBusy = settings.takeFromBusy, follow = settings.follow)
@@ -145,6 +166,8 @@ class DesktopHandoff(
     /** Ten times a second: what the native layer sees of the AirPods and of this computer. */
     private fun seen(message: JsonObject) {
         fun flag(name: String) = message[name]?.jsonPrimitive?.boolean == true
+        // Said only by a native layer that can tell; null otherwise, and the checks that need it don't run.
+        fun maybe(name: String) = message[name]?.jsonPrimitive?.booleanOrNull
         val garden = member.state
         // The garden learnt of AirPods, or of their key: the native layer should know them too.
         if (describe && gardenAirPods() != described) native.tell("earbuds.watch") { airPods(this) }
@@ -172,6 +195,7 @@ class DesktopHandoff(
             native.tell("beacon.listen") { putJsonArray("uuids") { listeningFor.keys.forEach { add(it.toString()) } } }
         }
         val now = System.currentTimeMillis()
+        engine.me = garden.selfId
         val heardAgo = message["heardAgo"]?.jsonPrimitive?.int?.takeIf { it >= 0 }?.toLong()
         val here = flag("here")
         val playing = flag("playing")
@@ -187,6 +211,12 @@ class DesktopHandoff(
                 media = flag("media"),
                 // Who the AirPods say has them (the end of that device's Bluetooth address).
                 holder = message["holder"]?.jsonPrimitive?.content?.lowercase()?.takeIf { it.length == 6 },
+                // For the health checks.
+                linkUp = maybe("link"),
+                audioUp = maybe("audio"),
+                outputHere = maybe("output"),
+                quieted = maybe("quieted"),
+                holderIsMe = maybe("holderIsMe"),
             ),
             now,
         )
@@ -200,6 +230,7 @@ class DesktopHandoff(
             holder = holder?.first,
             holderPlaying = holder?.second == Beacon.State.BUSY,
             note = engine.last,
+            trouble = engine.trouble?.title(kind),
         )
         if (next != status) {
             status = next
