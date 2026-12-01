@@ -78,7 +78,7 @@ enum class BudsPart(val shape: Size) {
     PAIR(Size(400f, 300f)),
     LEFT(Size(400f, 300f)),
     RIGHT(Size(400f, 300f)),
-    CASE(Size(360f, 310f)),
+    CASE(Size(360f, 360f)),
 }
 
 /** Pixel Buds in their colour, drawn to fit inside [modifier]'s bounds (the pair, unless [part] says). */
@@ -138,9 +138,9 @@ fun DrawScope.oneBud(colour: BudsColour, colors: Palette, left: Boolean) {
 /** The case, shut, as it stands on a table. */
 fun DrawScope.budsCase(colour: BudsColour, colors: Palette) {
     val box = fitted(BudsPart.CASE.shape.width / BudsPart.CASE.shape.height)
-    // The case is 0.78 of its width tall, its shadow a little more.
-    val w = min(box.width * 0.92f, box.height / 0.88f)
-    closedCase(colour, colors.isDark, box.center.x, box.center.y + 0.39f * w, w)
+    // The case is CASE_HEIGHT of its width tall, its shadow a little more.
+    val w = min(box.width * 0.92f, box.height / (CASE_HEIGHT + 0.1f))
+    closedCase(colour, colors.isDark, box.center.x, box.center.y + CASE_HEIGHT / 2 * w, w)
 }
 
 /** Draws [content] as one layer at [alpha], so overlapping parts fade together rather than showing through each other. */
@@ -298,21 +298,25 @@ internal fun DrawScope.bud(colour: BudsColour, dark: Boolean, c: Offset, r: Floa
     }
 }
 
-/** The case's outline, shut, [w] across with its foot at [foot]: a pebble, a little flatter below than above. */
+/**
+ * The case's outline, shut, [w] across with its foot at [foot]: a rounded pebble with fairly
+ * straight sides, a domed lid and a flatter base it stands on. (An ellipse of the same size read
+ * as squashed.)
+ */
 private fun pebble(cx: Float, foot: Float, w: Float): RoundRect {
     val h = CASE_HEIGHT * w
     val half = w / 2
     return RoundRect(
         Rect(cx - half, foot - h, cx + half, foot),
-        topLeft = CornerRadius(half, 0.46f * h),
-        topRight = CornerRadius(half, 0.46f * h),
-        bottomRight = CornerRadius(half, 0.4f * h),
-        bottomLeft = CornerRadius(half, 0.4f * h),
+        topLeft = CornerRadius(0.42f * w, 0.42f * h),
+        topRight = CornerRadius(0.42f * w, 0.42f * h),
+        bottomRight = CornerRadius(0.4f * w, 0.36f * h),
+        bottomLeft = CornerRadius(0.4f * w, 0.36f * h),
     )
 }
 
 /** How tall the case is for its width, and how far down its seam is. */
-private const val CASE_HEIGHT = 0.78f
+private const val CASE_HEIGHT = 0.9f
 private const val SEAM = 0.4f
 
 /** Shades [shape] as the case's shell: lit from the upper left, turning into shade below, with light bounced up from the table. */
