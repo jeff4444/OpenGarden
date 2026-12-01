@@ -47,6 +47,19 @@ import java.security.MessageDigest
  *     … --es what remotelist --es a <device> [--es b <path there> | --es b photos]   another device's pages
  *     … --es what remoteopen --es a <device> --es b <path there>   fetch by path alone (size and SHA-256 only)
  *
+ * What is shared and asked first (the disclosures, a new install's defaults, texts from other devices):
+ *
+ *     … --es what sharing                       each category: shared, waiting or off; the live switches
+ *     … --es what ask --es a photos [--es b "Jeff’s MacBook Pro"]   the asking notification, as if that device asked
+ *     … --es what disclose --es a TEXTS         one disclosure alone (OpenGarden must be on screen)
+ *     … --es what startoff                      this phone's switches as a new install's, then the app restarts
+ *     … --es what senders                       each device's answer about sending texts from here
+ *     … --es what textask [--es a <device id>] [--es b <name>]   the question before a device's first text, and what
+ *                                               a text would hear; nothing is ever sent
+ *     … --es what sender --es a <device id> --es b allow|deny|forget
+ *     … --es what places [--es a on|off]        Keep where photos were taken
+ *     … --es what photogps [--es a <photo id>]  whether an original sent now says where it was taken (newest photo by default)
+ *
  * (two dashes before "es"). On a real phone it logs only counts and shapes, never what is in
  * them: the phone holds someone's own messages, contacts and photos. On the emulator, which holds
  * made-up ones, it logs them in full. Sending a text works only on the emulator.
@@ -298,7 +311,93 @@ class PagesProbe : BroadcastReceiver() {
                 state(session, true)
             }
             "fakestop" -> { fake?.release(); fake = null }
-            "ask" -> pages.asker.ask(Category.valueOf(a!!.uppercase()))
+            "ask" -> {
+                val category = Category.valueOf(a!!.uppercase())
+                val sharing = (context.applicationContext as LibrePodsApplication).garden.services.sharing
+                if (b != null) pages.asker.ask(category, b, sharing.waiting(category)) else pages.asker.ask(category)
+            }
+            "sharing" -> {
+                val garden = (context.applicationContext as LibrePodsApplication).garden
+                val sharing = garden.services.sharing
+                for (category in Category.entries) {
+                    val state = when {
+                        category !in sharing.offerable -> "not offered"
+                        sharing.waiting(category) -> "waiting"
+                        sharing.shared(category) -> "shared"
+                        else -> "off"
+                    }
+                    say("sharing: ${category.name.lowercase()} $state ready=${pages.asker.ready(category)}")
+                }
+                for (kind in dev.opengarden.core.live.Kind.entries) say("sharing: live ${kind.name.lowercase()} ${if (garden.live.sharing(kind)) "on" else "off"}")
+                say("sharing: keep where photos were taken=${pages.photos.keepPlaces}")
+            }
+            "disclose" -> context.startActivity(
+                Intent(context, PermissionActivity::class.java)
+                    .putExtra(PermissionActivity.DISCLOSURE, (a ?: "TEXTS").uppercase())
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            )
+            "startoff" -> {
+                // As a new install starts, without leaving the garden: the switches go, the new
+                // install's are written, and the app starts again to read them.
+                val folder = context.noBackupFilesDir
+                java.io.File(folder, "pages/sharing.json").delete()
+                java.io.File(folder, "live/switches.json").delete()
+                dev.opengarden.core.pages.DeviceServices.startOff(java.io.File(folder, "pages"), dev.opengarden.app.consent.FirstShares.CATEGORIES)
+                dev.opengarden.core.live.LiveService.startOff(java.io.File(folder, "live"), dev.opengarden.app.consent.FirstShares.KINDS)
+                say("startoff: written; restarting")
+                android.os.Process.killProcess(android.os.Process.myPid())
+            }
+            "senders" -> {
+                val app = context.applicationContext as LibrePodsApplication
+                for (device in app.garden.state.value.devices) {
+                    say("senders: ${device.id.take(8)} ${device.kind} ${shown(device.name)} ${when (pages.messages.senders.allowed(device.id)) { true -> "allowed"; false -> "refused"; null -> "not asked" }}")
+                }
+            }
+            "textask" -> {
+                // Only the asking: the check a text from that device would make, and how it ends. Nothing is sent.
+                // It waits for the answer, so on a thread of its own: the outcome is logged when it comes.
+                val device = a ?: "probe0000000000000000000000000000"
+                Thread {
+                    try {
+                        pages.messages.senders.check(device, b ?: "Jeff’s MacBook Pro", pages.name())
+                        say("textask: may send")
+                    } catch (e: ServiceError) {
+                        say("textask: refused: ${e.words}")
+                    }
+                }.start()
+            }
+            "sender" -> {
+                val allowed = when (b) { "allow" -> true; "deny" -> false; else -> null }
+                pages.messages.senders.set(a!!, allowed)
+                say("sender: ${a.take(8)} ${b ?: "forget"}")
+            }
+            "places" -> {
+                if (a != null) pages.photos.keepPlaces = a == "on"
+                say("places: keep where photos were taken=${pages.photos.keepPlaces}")
+            }
+            "photogps" -> {
+                // What an original sent now says: read as the device pages read it, then its Exif looked at.
+                val id = a ?: pages.photos.list(null, null, 50).items.firstOrNull { !it.video }?.id ?: return say("photogps: no photo")
+                val head = pages.photos.read(id, 0).use { input ->
+                    val bytes = ByteArray(PhotoPlaces.HEAD)
+                    var got = 0
+                    while (got < bytes.size) {
+                        val n = input.read(bytes, got, bytes.size - got)
+                        if (n < 0) break
+                        got += n
+                    }
+                    bytes.copyOf(got)
+                }
+                val ranges = PhotoPlaces.ranges(head)
+                val block = ranges.lastOrNull()
+                say(
+                    "photogps: $id keep=${pages.photos.keepPlaces} " + when {
+                        block == null -> "no GPS block (not a JPEG, or it never said)"
+                        (block.first until block.first + 2).all { head[it.toInt()] == 0.toByte() } -> "GPS block empty: where it was taken is left out"
+                        else -> "GPS block with entries: it says where it was taken"
+                    },
+                )
+            }
             "rawdownload" -> {
                 // As the core's transfer engine would: a hidden partial file in Download, renamed into place.
                 val folder = android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS)
@@ -343,7 +442,10 @@ class PagesProbe : BroadcastReceiver() {
                     file.delete()
                 }
             }
-            "restricted" -> say("restricted: installed from a file=${pages.installedFromFile()} source=${context.packageManager.getInstallSourceInfo(context.packageName).packageSource}")
+            "restricted" -> {
+                val info = context.packageManager.getInstallSourceInfo(context.packageName)
+                say("restricted: installed from a file=${pages.installedFromFile()} source=${info.packageSource} installer=${info.installingPackageName}")
+            }
             else -> say("unknown: $what")
         }
     }
