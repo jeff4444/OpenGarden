@@ -55,7 +55,6 @@ data class AppleUiState(
     val appState: AppStateEntity = AppStateEntity(),
     val appSettings: AppSettingsEntity = AppSettingsEntity(),
 
-    val isPremium: Boolean = false,
     val vendorIdHook: Boolean = false,
     val recordings: List<Recording> = emptyList(),
 
@@ -71,7 +70,6 @@ class AppleViewModel(
     private val heartRateRepository: HeartRateRepository
 ) : ViewModel(), DeviceViewModel {
     // Everything is unlocked in OpenGarden; a field until the screens that read it are redrawn.
-    private val everythingUnlocked = MutableStateFlow(true)
 
     val events = device.events
 
@@ -109,15 +107,13 @@ class AppleViewModel(
     val uiState = combine(
         deviceDetails,
         appData,
-        everythingUnlocked,
         _heartRateRange,
         heartRateSamples
-    ) { (state, settings, metadata), (appState, appSettings), isPremium, heartRateRange, heartRateSamples ->
+    ) { (state, settings, metadata), (appState, appSettings), heartRateRange, heartRateSamples ->
         AppleUiState(
             state = state,
             settings = settings,
             metadata = metadata,
-            isPremium = isPremium,
             vendorIdHook = false,
             heartRateRange = heartRateRange,
             heartRateSamples = heartRateSamples,
@@ -131,7 +127,6 @@ class AppleViewModel(
             state = device.state.value,
             settings = device.settings.value,
             metadata = device.metadata.value,
-            isPremium = true,
             vendorIdHook = false
         )
     )

@@ -1,5 +1,4 @@
 <resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
-    <string name="app_description">AirPods\'unuzu Apple\'ın ekosisteminden kurtarın</string>
     <string name="app_widget_description">Ana ekranınızdan doğrudan AirPods pil durumunuzu görün!</string>
     <string name="accessibility">Erişilebilirlik</string>
     <string name="tone_volume">Ton Seviyesi</string>
@@ -130,7 +129,6 @@
     <string name="ambient_noise_reduction">Ortam Gürültüsü Azaltma</string>
     <string name="conversation_boost">Konuşma Güçlendirme</string>
     <string name="conversation_boost_description">Konuşma Güçlendirme, AirPods Pro\'nuzu önünüzde konuşan kişiye odaklar, yüz yüze konuşmada duymayı kolaylaştırır.</string>
-    <string name="hearing_aid_description">AirPods, etrafınızdaki seslerin ve konuşmaların netliğini artıran ayarlamalar yapmak için bir işitme testinin sonuçlarını kullanabilir.\n\nİşitme Cihazı yalnızca hafif ila orta derecede işitme kaybı olan kişiler için tasarlanmıştır.</string>
     <string name="media_assist">Medya Yardımı</string>
     <string name="media_assist_description">AirPods Pro, müzik, video ve aramaların netliğini artıran ayarlamalar yapmak için bir işitme testinin sonuçlarını kullanabilir.</string>
     <string name="adjust_media">Müzik ve Videoyu Ayarla</string>
@@ -181,8 +179,6 @@
     <string name="app_listener_service_label">Kamera dinleyicisi</string>
     <string name="app_listener_service_description">Kamera aktif olduğunda algılamak ve AirPods\'ta kamera kontrolünü etkinleştirmek için OpenGarden dinleyici servisi.</string>
     <string name="open_source_licenses">Açık Kaynak Lisansları</string>
-    <string name="hearing_test">İşitme Testini Güncelle</string>
-    <string name="update_hearing_test">İşitme Testi Sonucunu Güncelle</string>
     <string name="att_manager_is_null_try_reconnecting">ATT Yöneticisi null, yeniden bağlanmayı deneyin.</string>
     <string name="permissions_required">Uygulamayı kullanmak için aşağıdaki izinler gereklidir. Devam etmek için lütfen bunları verin.</string>
     <string name="shake_your_head_or_nod">Başınızı sallayın veya başınızı sallayın!</string>
@@ -190,7 +186,6 @@
     <string name="this_app_needs_root_access_to_hook_onto_the_bluetooth_library">Bu uygulama Bluetooth kütüphanesine bağlanmak için root erişimine ihtiyaç duyar</string>
     <string name="root_access_denied">Root erişimi reddedildi. Lütfen root izinlerini verin.</string>
     <string name="troubleshooting_steps">Sorun Giderme Adımları</string>
-    <string name="hearing_test_value_instruction">Lütfen kayıp değerlerini dbHL cinsinden girin</string>
     <string name="about">Hakkında</string>
     <string name="model_name">Model Adı</string>
     <string name="model_number">Model Numarası</string>
@@ -198,9 +193,6 @@
     <string name="version">Sürüm</string>
     <string name="hearing_health">İşitme Sağlığı</string>
     <string name="hearing_protection">İşitme Koruması</string>
-    <string name="workspace_use">İş Yeri Kullanımı</string>
-    <string name="ppe">EN 352 Koruması</string>
-    <string name="workspace_use_description">EN 352 Koruması, medyanın maksimum seviyesini 82 dBA ile sınırlar ve kişisel işitme koruması için geçerli EN 352 Standart gereksinimlerini karşılar.</string>
     <string name="environmental_noise">Çevresel Gürültü</string>
     <string name="reconnect_to_last_device">Son bağlanan cihaza yeniden bağlan</string>
     <string name="disconnect">Bağlantıyı Kes</string>

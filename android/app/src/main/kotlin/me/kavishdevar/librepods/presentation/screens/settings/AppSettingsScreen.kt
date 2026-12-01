@@ -86,7 +86,6 @@ import kotlin.system.exitProcess
 fun AppSettingsScreen(
     viewModel: AppSettingsViewModel = viewModel(),
     navigateBack: (() -> Unit)?,
-    navigateToPurchase: () -> Unit,
     navigateToOpenSourceLicenses: () -> Unit,
     navigateToReleaseNotesScreen: () -> Unit,
     navigateToBleSettingsScreen: () -> Unit,

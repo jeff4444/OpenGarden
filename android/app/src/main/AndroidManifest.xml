@@ -10,27 +10,9 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"
         tools:ignore="ForegroundServicesPolicy" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
-    <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
-    <uses-permission
-        android:name="android.permission.BLUETOOTH_PRIVILEGED"
-        tools:ignore="ProtectedPermissions" />
-    <uses-permission
-        android:name="android.permission.MODIFY_PHONE_STATE"
-        tools:ignore="ProtectedPermissions" />
-    <uses-permission
-        android:name="android.permission.LOCAL_MAC_ADDRESS"
-        tools:ignore="ProtectedPermissions" />
-    <uses-permission
-        android:name="android.permission.INTERACT_ACROSS_USERS"
-        tools:ignore="ProtectedPermissions" />
-    <uses-permission
-        android:name="android.permission.MODIFY_AUDIO_ROUTING"
-        tools:ignore="ProtectedPermissions" />
-
-    <uses-permission android:name="android.permission.BLUETOOTH" />
 
     <uses-permission
         android:name="android.permission.BLUETOOTH_SCAN"
@@ -47,10 +29,8 @@
          the person is also asked (ACCESS_LOCAL_NETWORK, under "Nearby devices"). -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
-    <!-- The helper (the shared clipboard's hands, run as the shell user) is started through the
-         phone's own Wireless debugging: finding its pairing and connect services takes mDNS, and
-         the one-time pairing runs in a foreground service whose notification takes the code. -->
-    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
+    <!-- Sending what the share sheet handed over keeps going in the background (ShareService);
+         in the full build, the helper's one-time pairing does too (PairingService). -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <!-- The adb library's manifest names no target Android version, which makes the build add
          these two on its behalf. They mean nothing on the Androids OpenGarden runs on: take them out. -->

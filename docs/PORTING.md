@@ -128,4 +128,5 @@ ClipBridge (`~/Documents/projects/clipbridge`) and the hand-off work in the Libr
   Conscrypt replaced that list with Conscrypt alone. Once the helper had been started from the
   app (after every update, for one), the phone couldn't open the AirPods' channel until the app
   restarted: "Couldn't reach them", and takes that couldn't connect. The launcher now exempts
-  everything too.
+  everything too. (Since the Play build, the app exempts only `android.bluetooth`, in plain text,
+  and the launcher keeps that beside Conscrypt.)

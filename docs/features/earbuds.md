@@ -20,7 +20,9 @@ AirPods 4, AirPods Pro 1, 2 and 3, and AirPods Max.
 - **Noise Cancellation with one AirPod.**
 
 **Hearing health**
-- **Hearing Protection** (EN 352, AirPods Pro 3): limits media to 82 dBA, for loud workplaces.
+- **Media limit for loud workplaces** (AirPods Pro 3): turns on the AirPods' own 82 dBA limit for
+  media. OpenGarden only switches the AirPods' hearing features on and off; it isn't a medical
+  device.
 
 **Stem presses and controls**
 - **Single, double and triple press, set separately for each bud**: play/pause, next, previous,

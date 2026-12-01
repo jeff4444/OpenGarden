@@ -25,7 +25,7 @@ working with each other as before.
 ## A phone
 
 1. Install OpenGarden: download the APK from a release and open it, or from source
-   (`./gradlew :android:app:assembleDebug`, then `adb install -r` the APK).
+   (`./gradlew :android:app:assembleFullDebug`, then `adb install -r` the APK).
 2. Open it. Join the garden by scanning the code another phone shows (Add a device), or start one.
 3. Allow what it asks for.
 4. **Share what you copy**: follow the three steps on that screen (Wireless debugging on, Pair

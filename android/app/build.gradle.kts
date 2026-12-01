@@ -114,6 +114,7 @@ android {
         create("play") {
             dimension = "distribution"
             buildConfigField("Boolean", "PLAY", "true")
+            proguardFile("proguard-play.pro")
         }
     }
     buildTypes {

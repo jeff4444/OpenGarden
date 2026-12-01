@@ -201,7 +201,12 @@ format; its separate setup screens; the USB developer mode.
 - **Identifiers:** `dev.opengarden` (phone), `dev.opengarden.mac` (Mac). Code brought from
   LibrePods keeps its `me.kavishdevar.librepods` package names at first, so upstream fixes still
   apply cleanly.
-- **Not for the Play Store:** the helper relies on things Play doesn't allow. Direct downloads.
+- **Two phone builds** (Jeff, 1 Dec 2026, once he had a Play developer account): the helper
+  relies on things Google Play doesn't allow, so the **full** build, with the helper, stays a
+  direct download from GitHub, and a **Play** build without it goes on Google Play. Same app ID,
+  version and key, so a phone moves between them and keeps its garden. On Play each feature
+  takes Android's own way, and what only the helper can do (the camera window, the AirPods as
+  the phone's microphone and as Android's head tracker) is in the full build only.
 
 ## Open questions
 

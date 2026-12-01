@@ -1,5 +1,4 @@
 <resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
-    <string name="app_description">让你的 AirPods 摆脱苹果的生态系统。</string>
     <string name="app_widget_description">在主屏幕上即可查看 AirPods 的电池状态！</string>
     <string name="accessibility">辅助功能</string>
     <string name="tone_volume">提示声音量</string>
@@ -130,9 +129,6 @@
     <string name="ambient_noise_reduction">环境降噪</string>
     <string name="conversation_boost">对话增强</string>
     <string name="conversation_boost_description">对话增强功能可将你的 AirPods Pro 聚焦于正前方的讲话者，让你在面对面交谈时听得更清楚。</string>
-    <string name="hearing_aid_description">AirPods 可以使用听力测试的结果进行调整，以提高你周围语音和声音的清晰度。
-
-助听功能仅适用于有轻度至中度听力损失感知的人群。</string>
     <string name="media_assist">媒体辅助</string>
     <string name="media_assist_description">AirPods Pro 可以使用听力测试的结果进行调整，以提高音乐、视频和通话的清晰度。</string>
     <string name="adjust_media">调整音乐和视频</string>
@@ -188,8 +184,6 @@
     <string name="app_listener_service_label">相机监听器</string>
     <string name="app_listener_service_description">OpenGarden 的监听服务，用于检测相机何时处于活动状态，以激活 AirPods 上的相机控制。</string>
     <string name="open_source_licenses">开源许可证</string>
-    <string name="hearing_test">更新听力测试</string>
-    <string name="update_hearing_test">更新听力测试结果</string>
     <string name="att_manager_is_null_try_reconnecting">ATT 管理器为空，请尝试重新连接。</string>
     <string name="permissions_required">使用此应用需要以下权限。请授予它们以继续。</string>
     <string name="shake_your_head_or_nod">摇摇头或点点头！</string>
@@ -197,7 +191,6 @@
     <string name="this_app_needs_root_access_to_hook_onto_the_bluetooth_library">此应用需要 Root 权限才能挂钩到蓝牙库</string>
     <string name="root_access_denied">Root 权限被拒绝。请授予 Root 权限。</string>
     <string name="troubleshooting_steps">故障排查步骤</string>
-    <string name="hearing_test_value_instruction">请输入以 dbHL 为单位的听力损失值</string>
     <string name="about">关于</string>
     <string name="model_name">型号名称</string>
     <string name="model_number">型号</string>
@@ -205,9 +198,6 @@
     <string name="version">版本</string>
     <string name="hearing_health">听力健康</string>
     <string name="hearing_protection">听力保护</string>
-    <string name="workspace_use">工作场所使用</string>
-    <string name="ppe">EN 352 保护</string>
-    <string name="workspace_use_description">EN 352 保护将媒体的最大音量限制为 82 dBA，并符合适用的 EN 352 个人听力保护标准要求。</string>
     <string name="environmental_noise">环境噪声</string>
     <string name="reconnect_to_last_device">重新连接到上次连接的设备</string>
     <string name="disconnect">断开连接</string>
@@ -215,7 +205,6 @@
     <string name="listening_mode_transparency_description">允许外部声音</string>
     <string name="listening_mode_adaptive_description">动态调整外部噪声</string>
     <string name="listening_mode_noise_cancellation_description">阻隔外部声音</string>
-    <string name="unlock_advanced_features">解锁高级功能</string>
     <string name="buy_price">购买 %s</string>
     <string name="restore_purchases">恢复购买</string>
     <string name="ear_detection_description">摘下 AirPods 时自动暂停播放，重新戴上时继续播放。</string>

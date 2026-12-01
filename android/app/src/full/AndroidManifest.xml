@@ -4,6 +4,10 @@
      build has none of this (src/play stands in for it). -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
+    <!-- Finding the phone's own Wireless debugging (its pairing and connect services) takes
+         mDNS. -->
+    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
+
     <application>
         <!-- The helper: one-time setup through the phone's own Wireless debugging. The code is
              typed into this service's notification (see PairingService). -->

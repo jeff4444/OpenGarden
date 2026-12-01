@@ -43,10 +43,11 @@ data class MagicKeyResponsePacket(
                 try {
                     keys[MagicKeyType.fromByte(keyType)] = key
                 } catch (e: Exception) {
-                    Log.e(TAG, "incorrect key type received: $keyType, ${key.toHexString()}", e)
+                    Log.e(TAG, "incorrect key type received: $keyType (${key.size} bytes)", e)
                 }
                 offset += keyLength
-                Log.d(TAG, "Parsed Proximity Key: Type: ${keyType}, Length: $keyLength, Key: ${key.toHexString()}")
+                // The key itself is never logged: it is what lets a device recognise and read these AirPods.
+                Log.d(TAG, "Parsed Proximity Key: Type: ${keyType}, Length: $keyLength")
             }
 
             return MagicKeyResponsePacket(keys, payload)

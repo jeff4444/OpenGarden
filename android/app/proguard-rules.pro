@@ -33,3 +33,10 @@
 # classes by name.
 -keep class io.github.muntashirakon.** { *; }
 -keep class android.sun.security.** { *; }
+
+# Release builds leave out verbose and debug logging: packet dumps and the like stay in debug
+# builds, where they are needed. (The Play build also leaves out info logging: proguard-play.pro.)
+-assumenosideeffects class android.util.Log {
+    public static int v(...);
+    public static int d(...);
+}
