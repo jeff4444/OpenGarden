@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The Play build's own words for its accessibility service: its earbuds' pop-up is an ordinary
+     overlay there, so the service does only what these say. -->
+<resources>
+    <string name="accessibility_service_description">Lets your other devices in your garden use this phone, while you allow it: their taps, swipes, Back, Home and typing come in here. It reads only the text field you are typing in, to type into it. The AirPods head mouse taps through it too. Nothing it sees is kept or sent anywhere else.</string>
+</resources>

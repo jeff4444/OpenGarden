@@ -356,6 +356,16 @@
             </intent-filter>
         </activity>
 
+        <!-- What the accessibility service does, said before Android's settings (being used from
+             another device, the head mouse), and Send clipboard: the copy read in a moment's
+             window of its own, from the notification, the tile or the app. -->
+        <activity
+            android:name="dev.opengarden.app.live.ControlDisclosure"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:theme="@style/Theme.LibrePods" />
+
         <activity
             android:name="dev.opengarden.app.live.ShowPhoneActivity"
             android:exported="false"

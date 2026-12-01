@@ -385,7 +385,8 @@
     <string name="text_scale">Font scale</string>
     <string name="font_scale">Font scale</string>
     <string name="island_settings">Island settings</string>
-    <string name="accessibility_service_description">Camera control, the interactive island popup, and the head mouse, which draws its cursor and taps where it points</string>
+    <string name="accessibility_service_description">Lets your other devices in your garden use this phone, while you allow it: their taps, swipes, Back, Home and typing come in here. It reads only the text field you are typing in, to type into it. The AirPods head mouse taps through it too, and the earbuds pop-up shows over the status bar. Nothing it sees is kept or sent anywhere else.</string>
+    <string name="accessibility_service_summary">Your other devices can use this phone while you allow it</string>
     <string name="size_and_position">Size and Position</string>
     <string name="press_and_hold">Press and Hold</string>
     <string name="customize">Customize</string>

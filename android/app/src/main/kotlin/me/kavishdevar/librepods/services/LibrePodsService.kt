@@ -243,9 +243,8 @@ class LibrePodsService: Service() {
                     }
                     accessibility == null -> {
                         notifyHeadMouse(R.string.head_mouse_needs_accessibility)
-                        startActivity(
-                            Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        )
+                        // What the service does is said first, then Android's settings (Google Play's rule).
+                        startActivity(dev.opengarden.app.live.ControlDisclosure.intent(this@LibrePodsService))
                         HeadMouse.requested.value = false
                     }
                     else -> headMouseController.start(device, accessibility)
@@ -885,19 +884,6 @@ class LibrePodsService: Service() {
 
     private val proximityCardWindow: ProximityCardWindow by lazy {
         (application as LibrePodsApplication).proximityCardWindow
-    }
-
-    @Suppress("unused")
-    private fun observeCameraState() {
-        CoroutineScope(Dispatchers.IO).launch {
-            LibrePodsAccessibilityService.isCameraOpen.collect { isCamera ->
-                if (isCamera) {
-                    Log.d(TAG, "Camera is open")
-                } else {
-                    Log.d(TAG, "Camera is closed")
-                }
-            }
-        }
     }
 
     private var isCallRinging = false

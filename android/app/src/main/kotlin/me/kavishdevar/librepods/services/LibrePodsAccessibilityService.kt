@@ -23,25 +23,20 @@ import android.graphics.Path
 import android.accessibilityservice.GestureDescription
 import android.annotation.SuppressLint
 import android.content.Intent
-import android.util.Log
 import android.view.accessibility.AccessibilityEvent
 import kotlinx.coroutines.flow.MutableStateFlow
 
+/**
+ * OpenGarden's accessibility service, which the person turns on in Android's settings after the
+ * app has said what it does (ControlDisclosure). It listens to no events. It does what it is
+ * asked: another of the person's devices using this phone while they allow it (gestures, Back
+ * and Home, typing into the field that has the focus: dev.opengarden.app.live.PhoneControl), the
+ * head mouse's taps, and, in the full build, the earbuds pop-up over the status bar.
+ */
 @SuppressLint("AccessibilityPolicy")
 class LibrePodsAccessibilityService: AccessibilityService() {
     companion object {
         val instance = MutableStateFlow(null as LibrePodsAccessibilityService?)
-
-        val isCameraOpen = MutableStateFlow(false)
-
-        val cameraPackages = mutableSetOf(
-            "com.google.android.GoogleCamera",
-            "com.sec.android.app.camera",
-            "com.android.camera",
-            "com.oppo.camera",
-            "com.motorola.camera2",
-            "org.codeaurora.snapcam"
-        )
     }
 
     override fun onServiceConnected() {
@@ -49,17 +44,7 @@ class LibrePodsAccessibilityService: AccessibilityService() {
         instance.value = this
     }
 
-    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        try {
-            if (event?.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
-                val packageName = event.packageName?.toString() ?: return
-                val isCamera = cameraPackages.contains(packageName) || packageName.contains("camera", ignoreCase = true)
-                isCameraOpen.value = isCamera
-            }
-        } catch (e: Exception) {
-            Log.e("OptionalAccessibility", "Error handling accessibility event", e)
-        }
-    }
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
 
     /** Taps the screen at (x, y), for the head mouse. */
     fun tap(x: Float, y: Float): Boolean {
@@ -91,7 +76,6 @@ class LibrePodsAccessibilityService: AccessibilityService() {
 
     override fun onUnbind(intent: Intent?): Boolean {
         instance.value = null
-        isCameraOpen.value = false
         return super.onUnbind(intent)
     }
 }
