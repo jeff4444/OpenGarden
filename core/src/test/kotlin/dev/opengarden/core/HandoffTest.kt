@@ -74,14 +74,16 @@ class HandoffTest {
     @Test
     fun withNothingPlayingTheyFollowTheDeviceInUse() {
         val usingThis = elsewhere(Host.IDLE).copy(inUse = true, hostAway = true)
-        assertEquals(Decision.Take(Why.IN_USE_HERE), Handoff.decide(usingThis))
+        val on = Handoff.Settings(follow = true)
+        assertEquals(Decision.Take(Why.IN_USE_HERE), Handoff.decide(usingThis, on))
         // Not while the other device is being used too, or is playing, or this one isn't in use.
-        assertEquals(Decision.Leave(Why.NOTHING_PLAYING), Handoff.decide(usingThis.copy(hostAway = false)))
-        assertEquals(Decision.Leave(Why.NOTHING_PLAYING), Handoff.decide(usingThis.copy(host = Host.PLAYING)))
-        assertEquals(Decision.Leave(Why.NOTHING_PLAYING), Handoff.decide(usingThis.copy(inUse = false)))
-        // Not twice in quick succession, and not when switched off.
-        assertEquals(Decision.Leave(Why.NOTHING_PLAYING), Handoff.decide(usingThis.copy(sinceFollowed = 5_000)))
+        assertEquals(Decision.Leave(Why.NOTHING_PLAYING), Handoff.decide(usingThis.copy(hostAway = false), on))
+        assertEquals(Decision.Leave(Why.NOTHING_PLAYING), Handoff.decide(usingThis.copy(host = Host.PLAYING), on))
+        assertEquals(Decision.Leave(Why.NOTHING_PLAYING), Handoff.decide(usingThis.copy(inUse = false), on))
+        // Not twice in quick succession, and not when switched off, which it is unless turned on.
+        assertEquals(Decision.Leave(Why.NOTHING_PLAYING), Handoff.decide(usingThis.copy(sinceFollowed = 5_000), on))
         assertEquals(Decision.Leave(Why.NOTHING_PLAYING), Handoff.decide(usingThis, Handoff.Settings(follow = false)))
+        assertEquals(Decision.Leave(Why.NOTHING_PLAYING), Handoff.decide(usingThis))
     }
 
     @Test

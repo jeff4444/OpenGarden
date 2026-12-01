@@ -129,8 +129,10 @@ Your AirPods go where you are, by one ladder of rules that runs on every device,
    a device that's playing too, the newest wins if you're using this device and it keeps going
    1.5 seconds; if you take them straight back, it leaves them for two minutes.
 3. **Notifications and other short sounds never move them.** A chime plays where it is.
-4. **With nothing playing**, they follow the device you're using, but only when the device that
-   has them says nobody's using it.
+4. **With nothing playing, they stay where they are.** On any of your devices the AirPods stay put
+   until another device needs them: a call, or music or a video you start there. Using another
+   device isn't a reason to move them. (If you want them to follow the device you're using, turn
+   on "Follow the device I'm using"; it's off unless you do.)
 5. **In your ears (or just out of the case) with no device connected**, exactly one device
    connects them, taking turns so two never race: the one playing, then the one you're using, then
    the one that had them last, then a phone. The rest stand down; if the first fails, the next tries.

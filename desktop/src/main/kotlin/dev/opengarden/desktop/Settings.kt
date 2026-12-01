@@ -43,7 +43,8 @@ class Settings(folder: File) {
 
     /** Whether, with nothing playing, they follow the device in use. */
     var follow: Boolean
-        get() = values.getProperty("follow", "true") == "true"
+        // Off unless turned on: the earbuds stay on a device of the garden until another needs them.
+        get() = values.getProperty("follow", "false") == "true"
         set(value) = set("follow", value.toString())
 
     @Synchronized

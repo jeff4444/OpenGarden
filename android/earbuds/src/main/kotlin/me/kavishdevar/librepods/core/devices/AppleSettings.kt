@@ -49,9 +49,10 @@ data class AppleSettings(
     val connectOnMediaWhenAccessoryDisconnected: Boolean = true,
     val connectOnMediaWhenAccessoryIdle: Boolean = true,
     val connectOnMediaWhenAccessoryMusic: Boolean = false,
-    // Take the AirPods from a Mac running the helper as soon as this phone is in use and the Mac
-    // isn't, before anything plays (roadmap #14).
-    val followDeviceInUse: Boolean = true,
+    // Take the AirPods from a device that isn't being used as soon as this phone is, before
+    // anything plays (roadmap #14). Off unless turned on: the AirPods stay on a device of the
+    // garden until another needs them (a call, media started there).
+    val followDeviceInUse: Boolean = false,
     // Newest play wins: take the AirPods even while the other device is playing, when media
     // clearly started here on purpose (screen on, lasting more than a moment).
     val takeWhenOtherPlaying: Boolean = true,

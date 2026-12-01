@@ -228,7 +228,21 @@ class HandoffEngineTest {
     }
 
     @Test
-    fun `with nothing playing they follow the device in use, but not back and forth`() = with(Device()) {
+    fun `by default they stay on the device that has them while nothing needs them`() = with(Device(DeviceKind.PHONE)) {
+        // Jeff, 1 Dec: on a device of the garden they stay put until another needs them (a call,
+        // media started there); this phone merely being used is no reason to move them.
+        pass(500, during = { holderSays(Beacon.State.AWAY, DeviceKind.MAC) })
+        touch()
+        pass(5_000, during = { holderSays(Beacon.State.AWAY, DeviceKind.MAC); touch() })
+        assertFalse(took())
+        // Music started here still takes them.
+        touch(); play()
+        pass(500, during = { holderSays(Beacon.State.AWAY, DeviceKind.MAC) })
+        assertTrue(took())
+    }
+
+    @Test
+    fun `with nothing playing they follow the device in use, but not back and forth`() = with(Device(settings = Handoff.Settings(follow = true))) {
         pass(500, during = { holderSays(Beacon.State.AWAY) })
         touch()
         pass(300, during = { holderSays(Beacon.State.AWAY); touch() })
@@ -244,7 +258,7 @@ class HandoffEngineTest {
     }
 
     @Test
-    fun `they never follow away from a device this one can't hear`() = with(Device(DeviceKind.PHONE)) {
+    fun `they never follow away from a device this one can't hear`() = with(Device(DeviceKind.PHONE, settings = Handoff.Settings(follow = true))) {
         // 17 Nov: the PC (which this phone couldn't hear) played the AirPods; the AirPods' own
         // "playing" flag stayed off (Windows doesn't set it); the only member heard was a Mac with
         // a link, saying "away". The phone took them mid-song to follow its own use.
@@ -336,7 +350,7 @@ class HandoffEngineTest {
     }
 
     @Test
-    fun `a failed bring-over ahead of time doesn't make the person's own play wait`() = with(Device(DeviceKind.PC)) {
+    fun `a failed bring-over ahead of time doesn't make the person's own play wait`() = with(Device(DeviceKind.PC, settings = Handoff.Settings(follow = true))) {
         // A PC, 17 Nov: it tried to bring the AirPods over while Jeff used it (nothing playing),
         // that failed, and his press of play a moment later was told "didn't come" for a minute.
         engine.heard("phone", DeviceKind.PHONE, Beacon.State.AWAY, now)
@@ -377,7 +391,7 @@ class HandoffEngineTest {
     }
 
     @Test
-    fun `when everyone that has them says nobody is using them, they follow the device in use`() = with(Device(DeviceKind.PHONE)) {
+    fun `when everyone that has them says nobody is using them, they follow the device in use`() = with(Device(DeviceKind.PHONE, settings = Handoff.Settings(follow = true))) {
         host = IDLE
         pass(3_000, during = { engine.heard("mac a", DeviceKind.MAC, Beacon.State.AWAY, now); engine.heard("mac b", DeviceKind.MAC, Beacon.State.AWAY, now) })
         touch()

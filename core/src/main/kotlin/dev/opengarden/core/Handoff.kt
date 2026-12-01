@@ -35,8 +35,11 @@ package dev.opengarden.core
  *    device didn't just take them straight back (then not for two minutes: the person meant it).
  * 3. **Notifications and other short sounds never move them**: a chime plays where it is. A sound
  *    the device can't tell is media must keep going 1.5 s first, which chimes don't.
- * 4. **Idle.** With nothing playing anywhere, they follow the device the person is using, so
- *    pressing play is instant, but only when the device that has them says nobody is using it.
+ * 4. **Idle: they stay where they are.** On any device of the garden the earbuds stay put until
+ *    another device needs them (a call, media the person starts there); a device merely being
+ *    used is no reason to move them. (Following the device in use is a switch, off unless the
+ *    person turns it on; then it applies only when the device that has them says nobody is using
+ *    it.)
  * 5. **Worn, and no device has them** (in the ears, or a bud just out of the case as a phone saw,
  *    their broadcast naming no device, for a few seconds): exactly one device connects them. Each
  *    device waits its turn, so two never try at once, and says TAKING when it starts, which stops
@@ -79,8 +82,12 @@ object Handoff {
         val switchOnPlay: Boolean = true,
         /** ...even while the other device is playing. */
         val takeFromBusy: Boolean = true,
-        /** Bring them to the device in use while nothing plays. */
-        val follow: Boolean = true,
+        /**
+         * Bring them to the device in use while nothing plays. Off unless the person turns it on:
+         * on a device of their garden the earbuds stay put until another one needs them (a call,
+         * media they start), so a device merely being used is no reason to move them.
+         */
+        val follow: Boolean = false,
         /** Connect them when they're worn and no device has them (rung 5). */
         val connectWhenFree: Boolean = true,
     )

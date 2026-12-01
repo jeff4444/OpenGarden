@@ -80,7 +80,7 @@ fun ProxConnectSettingsScreen(
     onComeWhenPlayingChanged: (Boolean) -> Unit = {},
     takeWhenOtherPlaying: Boolean = true,
     onTakeWhenOtherPlayingChanged: (Boolean) -> Unit = {},
-    followDeviceInUse: Boolean = true,
+    followDeviceInUse: Boolean = false,
     onFollowDeviceInUseChanged: (Boolean) -> Unit = {},
     onShareHandoffLog: () -> Unit = {},
 ) {
