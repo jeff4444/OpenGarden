@@ -531,6 +531,7 @@ private fun SendClipboardRow() {
     val share by host.shareClipboard.collectAsState()
     if (!share || helper is HelperState.Running) return
     val look = LocalLook.current
+    var tile by remember { mutableStateOf(SendClipboardTile.isAdded(context)) }
     Hairline(inset = 16.dp)
     Row(
         Modifier.fillMaxWidth().padding(start = 16.dp, end = 14.dp, top = 12.dp, bottom = 14.dp),
@@ -539,9 +540,15 @@ private fun SendClipboardRow() {
     ) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Say("Send what you copied", look.type.bodyStrong)
-            Say("Android lets apps read it only when you ask. Also in Quick Settings and the notification.", look.type.small, color = look.colors.quiet)
+            Say("Android lets an app read what you copy only when you ask. Or select text and choose Copy to your devices.", look.type.small, color = look.colors.quiet)
         }
         PillButton("Send clipboard", { context.startActivity(SendClipboard.intent(context)) }, strong = true)
+    }
+    if (!tile) {
+        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 14.dp, bottom = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Say("Keep Send clipboard a swipe away, in Quick Settings.", look.type.small, color = look.colors.quiet, modifier = Modifier.weight(1f))
+            PillButton("Add to Quick Settings", { SendClipboardTile.ask(context) { tile = it } }, strong = false)
+        }
     }
 }
 

@@ -118,6 +118,36 @@ class SendClipboard : Activity() {
 /** The Quick Settings tile "Send clipboard": what is copied on this phone, to the garden. */
 class SendClipboardTile : TileService() {
 
+    // Remembered, so the app offers to add the tile only while it isn't there.
+    override fun onTileAdded() = added(this, true)
+
+    override fun onTileRemoved() = added(this, false)
+
+    companion object {
+        private const val STORE = "clipboard-tile"
+
+        private fun added(context: Context, on: Boolean) =
+            context.getSharedPreferences(STORE, Context.MODE_PRIVATE).edit().putBoolean("added", on).apply()
+
+        fun isAdded(context: Context): Boolean = context.getSharedPreferences(STORE, Context.MODE_PRIVATE).getBoolean("added", false)
+
+        /** Android's own question, "Add Send clipboard to Quick Settings?"; [done] hears whether it was added. */
+        fun ask(context: Context, done: (Boolean) -> Unit) {
+            val bar = context.getSystemService(android.app.StatusBarManager::class.java)
+            bar.requestAddTileService(
+                android.content.ComponentName(context, SendClipboardTile::class.java),
+                "Send clipboard",
+                android.graphics.drawable.Icon.createWithResource(context, me.kavishdevar.librepods.R.drawable.ic_send_clipboard),
+                context.mainExecutor,
+            ) { result ->
+                val yes = result == android.app.StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ADDED ||
+                    result == android.app.StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ALREADY_ADDED
+                if (yes) added(context, true)
+                done(yes)
+            }
+        }
+    }
+
     override fun onStartListening() {
         val tile = qsTile ?: return
         tile.label = "Send clipboard"

@@ -101,7 +101,8 @@ class HelperLink(context: Context) {
     /** A folder of this object's own for copies on their way to the garden; what it hands to [onCopied] is in here. */
     val clips: File = File(this.context.cacheDir, "clipboard")
 
-    private val _state = MutableStateFlow<HelperState>(if (HelperStore.isSetUp(this.context)) HelperState.Starting else HelperState.NotSetUp)
+    // A phone that moved to the Play build from the full one still has its helper's key: no helper here all the same.
+    private val _state = MutableStateFlow<HelperState>(if (isSetUp()) HelperState.Starting else HelperState.NotSetUp)
     val state: StateFlow<HelperState> = _state.asStateFlow()
 
     /**
