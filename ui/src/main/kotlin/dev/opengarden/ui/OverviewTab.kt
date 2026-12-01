@@ -249,7 +249,11 @@ fun SharedWithGarden(sharing: Sharing, self: String, kind: DeviceKind? = null, n
                     }
                 })
             }
-            if (category == Category.PHOTOS && on) PhotoPlaces(host) { changes++ }
+            val keeps = host?.keepsPhotoPlaces
+            if (category == Category.PHOTOS && on && keeps != null) PhotoPlaces(keeps) { want ->
+                host.keepPhotoPlaces(want)
+                changes++
+            }
         }
         if (live != null && live.hasScreenSwitch()) ScreenSwitches(live, self, phone = kind == DeviceKind.PHONE, first = offered.isEmpty())
         if (live != null && live.hasCameraSwitch()) CameraSwitch(live, self, names, first = offered.isEmpty() && !live.hasScreenSwitch())
@@ -272,22 +276,18 @@ fun SharedWithGarden(sharing: Sharing, self: String, kind: DeviceKind? = null, n
 }
 
 /**
- * Under Photos, where this device can leave it out: whether the originals sent from here keep
- * where they were taken.
+ * Under Photos, where this device can leave it out ([PageHost.keepsPhotoPlaces]): whether the
+ * originals sent from here keep where they were taken.
  */
 @Composable
-private fun PhotoPlaces(host: PageHost?, changed: () -> Unit) {
-    val keeps = host?.keepsPhotoPlaces ?: return
+private fun PhotoPlaces(keeps: Boolean, onChange: (Boolean) -> Unit) {
     Hairline(inset = 46.dp)
     Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = 46.dp, end = 14.dp, top = 10.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Say("Keep where photos were taken", look.type.bodyStrong)
             Say(if (keeps) "Photos sent from here still say where each was taken" else "Left out of the photos sent from here", look.type.small, color = look.colors.quiet)
         }
-        Toggle(keeps, "Keep where photos were taken", { want ->
-            host.keepPhotoPlaces(want)
-            changed()
-        })
+        Toggle(keeps, "Keep where photos were taken", onChange)
     }
 }
 

@@ -244,10 +244,11 @@ const val PRIVACY_POLICY_URL = "https://github.com/jeff4444/OpenGarden/blob/main
 /**
  * What OpenGarden does with what it knows: every kind of thing it can read, where that goes, and
  * how to take it back. [onPolicy] opens the full policy ([PRIVACY_POLICY_URL]) where it can be
- * opened.
+ * opened. [helper] when the app can run its background helper (the phone's GitHub build), which
+ * is the only part that touches a microphone.
  */
 @Composable
-fun PrivacyScreen(onBack: () -> Unit, onPolicy: (() -> Unit)? = null) {
+fun PrivacyScreen(onBack: () -> Unit, onPolicy: (() -> Unit)? = null, helper: Boolean = false) {
     Ground {
         Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp)) {
             RoundButton(Icons.Back, "Back", onBack)
@@ -269,7 +270,12 @@ fun PrivacyScreen(onBack: () -> Unit, onPolicy: (() -> Unit)? = null) {
                 PrivacyRow(Icons.Clipboard, "Clipboard", "What you copy, sent to your other devices so you can paste it there, if you share your clipboard.")
                 PrivacyRow(Icons.PhoneScreen, "Screen", "Shown live on another of your devices, only after you say yes on this phone.")
                 PrivacyRow(Icons.Camera, "Camera", "Reads the code when you add a device. If you share it, another of your devices can use it live, after you say yes on this phone. Nothing is recorded here.")
-                PrivacyRow(Icons.Sound, "Microphone", "OpenGarden doesn’t record. With the background helper, your earbuds’ microphone can stand in for this phone’s, for the apps that record.")
+                PrivacyRow(
+                    Icons.Sound,
+                    "Microphone",
+                    if (helper) "OpenGarden doesn’t record. With the background helper, your earbuds’ microphone can stand in for this phone’s, for the apps that record."
+                    else "OpenGarden doesn’t use the microphone.",
+                )
                 PrivacyRow(Icons.Lock, "Earbuds", "The keys your AirPods gave this phone go to your other devices, so they can recognise and connect to them too.")
                 PrivacyRow(Icons.Earbuds, "Heart rate", "If you allow it, heart rate measured by your earbuds is written to Health Connect on this phone. It isn’t sent anywhere, and nothing else is read from Health Connect.")
             }

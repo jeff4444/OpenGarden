@@ -41,7 +41,7 @@ class PrivacyPolicyActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             GardenSurface {
-                PrivacyScreen(onBack = ::finish, onPolicy = ::policy)
+                PrivacyScreen(onBack = ::finish, onPolicy = ::policy, helper = dev.opengarden.helper.HelperLaunch.AVAILABLE)
             }
         }
     }
