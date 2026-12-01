@@ -47,6 +47,7 @@ import dev.opengarden.ui.PixelBuds
 import dev.opengarden.ui.PlainPhone
 import dev.opengarden.ui.budsFitting
 import dev.opengarden.ui.budsTakingOut
+import dev.opengarden.ui.budsOpenCase
 import dev.opengarden.ui.headGesture
 
 /**
@@ -63,6 +64,19 @@ internal object ArtSamples {
             Sample("art-phones$end", 1180, 640, dark) { Phones() },
             Sample("art-motion$end", 1180, 1040, dark) { Motion() },
         )
+    } + Sample("art-case-compare", 471, 584, false) { OpenCaseAsPhotographed() }
+
+    /**
+     * The open case framed as the reference photo of the real one is (471 by 584, the case 361
+     * wide, centred at 243.5 with its foot at 542), on the photo's grey, to lay the two side by side.
+     */
+    @Composable
+    private fun OpenCaseAsPhotographed() {
+        val colors = LocalLook.current.colors
+        Canvas(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color(0xFFF2F2F2))) {
+            val k = size.width / 471f
+            budsOpenCase(BudsColour.PORCELAIN, colors, 361f * k, 243.5f * k, 542f * k)
+        }
     }
 
     private val colours = BudsColour.entries

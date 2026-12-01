@@ -41,7 +41,13 @@ import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.painter.Painter
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.min
+import kotlin.math.pow
+import kotlin.math.sign
+import kotlin.math.sin
 
 /*
  * Pixel Buds, drawn here rather than shown from pictures, so the phone, the Mac and the PC draw the
@@ -142,6 +148,10 @@ fun DrawScope.budsCase(colour: BudsColour, colors: Palette) {
     val w = min(box.width * 0.92f, box.height / (CASE_HEIGHT + 0.08f))
     closedCase(colour, colors.isDark, box.center.x, box.center.y + CASE_HEIGHT / 2 * w, w)
 }
+
+/** The case, open, for a picture of it alone (the samples). */
+fun DrawScope.budsOpenCase(colour: BudsColour, colors: Palette, w: Float, cx: Float, foot: Float) =
+    openCase(colour, colors.isDark, cx, foot, w)
 
 /** Draws [content] as one layer at [alpha], so overlapping parts fade together rather than showing through each other. */
 internal inline fun DrawScope.faded(alpha: Float, content: DrawScope.() -> Unit) {
@@ -379,104 +389,147 @@ internal fun DrawScope.closedCase(colour: BudsColour, dark: Boolean, cx: Float, 
     statusLight(Offset(cx, seam + 0.09f * h), w)
 }
 
+/*
+ * The open case, measured off a photo of the real one seen from the front and a little above
+ * (all in widths of the case, w, from its foot):
+ * - the opening (the tray the buds sit in) is a squarish ellipse centred OPEN_TRAY up, as wide as the
+ *   case and 0.19 of it deep, seen from above; its two hollows sit at 0.235 either side;
+ * - the lid stands up behind it, 0.93 wide, its top 0.53 above the opening's centre, and is nearly
+ *   all two deep cups (where the buds' backs go when it's shut), 0.37 across at 0.233 either side,
+ *   with a narrow ridge between them;
+ * - the front wall is the shut case's lower part: straight sides, then the same round bottom.
+ */
+private const val OPEN_TRAY = 0.837f
+
 /**
- * The case, open, [w] across with its foot at [foot] and centred on [cx]: the lid leans back
- * behind it, its inside towards us, and the buds' two hollows show in the opening. [inside] draws
- * what sits in the hollows ([budInCase] says where they are); the front wall is drawn after it,
- * hiding whatever is low enough.
+ * The case, open, [w] across with its foot at [foot] and centred on [cx]: the lid standing up
+ * behind, its inside towards us, and the tray with the buds' two hollows. [inside] draws what sits
+ * in the hollows ([budInCase] says where they are); the front wall is drawn after it, hiding
+ * whatever is low enough.
  */
 internal fun DrawScope.openCase(colour: BudsColour, dark: Boolean, cx: Float, foot: Float, w: Float, inside: DrawScope.() -> Unit = {}) {
     val shell = colour.shell
     val half = w / 2
-    val h = CASE_HEIGHT * w
-    val seam = foot - (1 - SEAM) * h
-    // Half the opening's height, as seen from a little above.
-    val e = 0.12f * w
-    // Inside, the case is a deep shade of its own colour.
-    val inner = lerp(shell, Color(0xFF111214), 0.8f)
+    val tray = foot - OPEN_TRAY * w
+    // Inside, the case is a dark grey whatever its colour, as the real one is.
+    val face = lerp(lerp(shell, Color(0xFF6E6E6C), 0.75f), Color.Black, 0.25f)
+    val deep = Color(0xFF151516)
 
     softOval(Offset(cx, foot - 0.01f * w), 0.54f * w, 0.07f * w, Color.Black.copy(alpha = if (dark) 0.55f else 0.26f))
 
-    // The lid, open and leaning back: a rim of the shell around its inside.
-    val lid = Rect(cx - 0.47f * w, seam - 0.05f * w - 0.36f * w, cx + 0.47f * w, seam - 0.05f * w + 0.36f * w)
-    drawOval(
-        Brush.verticalGradient(0f to lerp(shell, Color.White, 0.1f), 1f to lerp(shell, Color.Black, 0.3f), startY = lid.top, endY = lid.center.y),
-        topLeft = lid.topLeft,
-        size = lid.size,
-    )
-    if (dark) drawArc(Color.White.copy(alpha = 0.2f), 190f, 160f, false, lid.topLeft, lid.size, style = Stroke(0.01f * w))
-    val rim = 0.032f * w
-    drawOval(
-        Brush.verticalGradient(
-            0f to lerp(inner, Color.Black, 0.35f),
-            0.6f to inner,
-            1f to lerp(inner, Color.White, 0.12f),
-            startY = lid.top + rim,
-            endY = lid.center.y,
-        ),
-        topLeft = Offset(lid.left + rim, lid.top + rim),
-        size = Size(lid.width - 2 * rim, lid.height - 2 * rim),
-    )
-    // Where the buds' backs go when it's shut: two shallow hollows in the lid.
-    for (s in listOf(-1f, 1f)) {
-        val hollow = Rect(Offset(cx + s * 0.2f * w - 0.14f * w, seam - 0.25f * w - 0.11f * w), Size(0.28f * w, 0.22f * w))
-        drawOval(Brush.radialGradient(listOf(lerp(inner, Color.Black, 0.4f), inner), center = hollow.center, radius = 0.15f * w), hollow.topLeft, hollow.size)
-        drawArc(Color.White.copy(alpha = 0.08f), 20f, 140f, false, hollow.topLeft, hollow.size, style = Stroke(0.008f * w))
+    // The lid: its edge in the shell's colour around a dark face. Widest 0.305 above the
+    // opening's centre, fuller than an ellipse (as measured: rounder below than above).
+    val lidMid = Offset(cx, tray - 0.305f * w)
+    val lidTop = lidMid.y - 0.227f * w
+    val lidPath = superEllipse(lidMid, 0.465f * w, 0.227f * w, 0.305f * w, 2.5f, 2.2f)
+    drawPath(lidPath, Brush.verticalGradient(0f to lerp(shell, Color.White, 0.16f), 1f to lerp(shell, Color.Black, 0.1f), startY = lidTop, endY = tray))
+    if (dark) drawPath(lidPath, Color.White.copy(alpha = 0.18f), style = Stroke(0.008f * w))
+    val rim = 0.034f * w
+    val facePath = superEllipse(lidMid, 0.465f * w - rim, 0.227f * w - 0.85f * rim, 0.305f * w, 2.5f, 2.2f)
+    drawPath(facePath, Brush.verticalGradient(0f to lerp(face, Color.Black, 0.2f), 1f to lerp(face, Color.White, 0.08f), startY = lidTop, endY = tray))
+    clipPath(facePath) {
+        // The ridge between the cups catches the light.
+        softOval(Offset(cx, tray - 0.3f * w), 0.035f * w, 0.2f * w, Color.White.copy(alpha = 0.16f))
+        for (s in listOf(-1f, 1f)) cup(Offset(cx + s * 0.233f * w, tray - 0.31f * w), 0.19f * w, 0.183f * w, face, deep)
     }
 
-    // The opening: the top of the wall, lit, around the dark inside.
-    val opening = Rect(Offset(cx - half, seam - e), Size(w, 2 * e))
-    drawOval(
-        Brush.horizontalGradient(
-            0f to lerp(shell, Color.White, 0.18f),
-            0.35f to lerp(shell, Color.White, 0.34f),
-            1f to lerp(shell, Color.Black, 0.12f),
-            startX = opening.left,
-            endX = opening.right,
-        ),
-        topLeft = opening.topLeft,
-        size = opening.size,
-    )
-    val lip = 0.04f * w
-    drawOval(
-        Brush.verticalGradient(
-            0f to lerp(inner, Color.White, 0.14f),
-            0.5f to inner,
-            1f to lerp(inner, Color.Black, 0.4f),
-            startY = opening.top + lip,
-            endY = opening.bottom - lip,
-        ),
-        topLeft = Offset(opening.left + lip, opening.top + lip * 0.6f),
-        size = Size(opening.width - 2 * lip, opening.height - lip * 1.25f),
-    )
-    // The buds' hollows, each with its front edge catching the light.
-    for (s in listOf(-1f, 1f)) {
-        val hollow = Rect(Offset(cx + s * 0.215f * w - 0.16f * w, seam + 0.008f * w - 0.06f * w), Size(0.32f * w, 0.12f * w))
-        drawOval(Brush.radialGradient(listOf(lerp(inner, Color.Black, 0.6f), inner), center = hollow.center, radius = 0.17f * w), hollow.topLeft, hollow.size)
-        drawArc(Color.White.copy(alpha = 0.1f), 20f, 140f, false, hollow.topLeft, hollow.size, style = Stroke(0.008f * w))
+    // The tray: the top of the wall in the shell's colour, around the dark inside. Squarer than an
+    // ellipse, as measured: it stays wide well towards its back and front.
+    val trayRy = 0.1f * w
+    val openingPath = superEllipse(Offset(cx, tray), half, trayRy, 1.1f * trayRy, TRAY_BACK, TRAY_FRONT)
+    drawPath(openingPath, lerp(shell, Color.White, 0.2f))
+    val inner = Rect(cx - 0.488f * w, tray - 0.092f * w, cx + 0.488f * w, tray + 0.092f * w)
+    val innerPath = superEllipse(Offset(cx, tray), 0.488f * w, 0.092f * w, 0.102f * w, TRAY_BACK, TRAY_FRONT)
+    drawPath(innerPath, Brush.verticalGradient(0f to lerp(face, Color.Black, 0.15f), 0.6f to face, 1f to lerp(face, Color.Black, 0.3f), startY = inner.top, endY = inner.bottom))
+    clipPath(innerPath) {
+        // The raised point between the hollows, at the back.
+        val bridge = Path().apply {
+            moveTo(cx - 0.05f * w, inner.top)
+            lineTo(cx + 0.05f * w, inner.top)
+            lineTo(cx, tray - 0.01f * w)
+            close()
+        }
+        drawPath(bridge, lerp(face, Color.White, 0.12f))
+        for (s in listOf(-1f, 1f)) {
+            val hollow = Rect(Offset(cx + s * 0.235f * w - 0.18f * w, tray - 0.008f * w - 0.066f * w), Size(0.36f * w, 0.132f * w))
+            // A deep hollow: dark, with only its back wall (facing up and towards us) lit.
+            drawOval(
+                Brush.verticalGradient(0f to lerp(face, Color.White, 0.1f), 0.35f to lerp(face, deep, 0.45f), 1f to deep, startY = hollow.top, endY = hollow.bottom),
+                hollow.topLeft,
+                hollow.size,
+            )
+            drawArc(Color.White.copy(alpha = 0.1f), 195f, 150f, false, hollow.topLeft, hollow.size, style = Stroke(0.008f * w))
+        }
+        // The inside of the front wall, seen from above: a dark band along the front.
+        val band = Path.combine(PathOperation.Difference, innerPath, superEllipse(Offset(cx, tray - 0.024f * w), 0.488f * w, 0.092f * w, 0.102f * w, TRAY_BACK, TRAY_FRONT))
+        drawPath(band, deep.copy(alpha = 0.85f))
     }
 
     inside()
 
-    // The front wall: the shut case's lower part, below the opening.
+    // The front wall: the shut case's lower part, below the opening, with the same round bottom.
     val base = Path().apply {
         addRoundRect(
             RoundRect(
-                Rect(cx - half, seam, cx + half, foot),
+                Rect(cx - half, tray, cx + half, foot),
                 topLeft = CornerRadius.Zero,
                 topRight = CornerRadius.Zero,
-                bottomRight = CornerRadius(half, 0.42f * h),
-                bottomLeft = CornerRadius(half, 0.42f * h),
+                bottomRight = CornerRadius(half, 0.5f * w),
+                bottomLeft = CornerRadius(half, 0.5f * w),
             ),
         )
     }
-    val front = Path.combine(PathOperation.Difference, base, Path().apply { addOval(opening) })
-    shell(front, colour, dark, cx, foot - h, foot, w)
+    val front = Path.combine(PathOperation.Difference, base, openingPath)
+    shell(front, colour, dark, cx, tray, foot, w)
     // The rounded lip along the top of the wall.
-    drawArc(Color.White.copy(alpha = 0.34f), 8f, 164f, false, opening.topLeft, opening.size, style = Stroke(0.012f * w))
-    statusLight(Offset(cx, seam + e + 0.08f * w), w)
+    drawPath(superEllipse(Offset(cx, tray), half, trayRy, 1.1f * trayRy, TRAY_BACK, TRAY_FRONT, frontOnly = true), Color.White.copy(alpha = 0.4f), style = Stroke(0.01f * w))
+}
+
+/** How square the tray's opening is behind and in front (as measured): 2 would be an ellipse. */
+private const val TRAY_BACK = 3.5f
+private const val TRAY_FRONT = 3.4f
+
+/**
+ * A rounded shape centred on [c], [rx] either side, [up] above and [down] below, each half as
+ * full as its power says ([nUp], [nDown]: 2 is an ellipse, more is squarer). [frontOnly]: only
+ * its lower edge, as a line.
+ */
+private fun superEllipse(c: Offset, rx: Float, up: Float, down: Float, nUp: Float, nDown: Float, frontOnly: Boolean = false): Path {
+    val steps = 72
+    val path = Path()
+    val range = if (frontOnly) 0..steps / 2 else 0 until steps
+    for (i in range) {
+        val t = 2 * PI * i / steps
+        val cos = cos(t)
+        val sin = sin(t)
+        val e = 2.0 / (if (sin > 0) nDown else nUp)
+        val x = c.x + (rx * sign(cos) * abs(cos).pow(e)).toFloat()
+        val y = c.y + ((if (sin > 0) down else up) * sign(sin) * abs(sin).pow(e)).toFloat()
+        if (i == range.first) path.moveTo(x, y) else path.lineTo(x, y)
+    }
+    if (!frontOnly) path.close()
+    return path
+}
+
+/** One of the lid's cups at [c]: a deep round hollow, its rim darkest, its far wall lit from above. */
+private fun DrawScope.cup(c: Offset, rx: Float, ry: Float, face: Color, deep: Color) {
+    val rect = Rect(c.x - rx, c.y - ry, c.x + rx, c.y + ry)
+    drawOval(
+        Brush.radialGradient(
+            0f to lerp(face, Color.White, 0.05f),
+            0.55f to lerp(face, deep, 0.55f),
+            1f to deep,
+            center = Offset(c.x + 0.05f * rx, c.y + 0.3f * ry),
+            radius = 1.15f * rx,
+        ),
+        rect.topLeft,
+        rect.size,
+    )
+    // The lit far wall, low in the cup, and a glint on its rim.
+    drawArc(Color.White.copy(alpha = 0.12f), 25f, 130f, false, Offset(rect.left + 0.12f * rx, rect.top + 0.12f * ry), Size(1.76f * rx, 1.76f * ry), style = Stroke(0.12f * rx))
+    drawArc(Color.White.copy(alpha = 0.22f), 215f, 70f, false, rect.topLeft, rect.size, style = Stroke(0.03f * rx))
 }
 
 /** Where a bud sits in the open case's hollow on [side] (-1 left, 1 right), and how big it is there. */
 internal fun budInCase(cx: Float, foot: Float, w: Float, side: Float): Pair<Offset, Float> =
-    Offset(cx + side * 0.215f * w, foot - (1 - SEAM) * CASE_HEIGHT * w - 0.004f * w) to 0.145f * w
+    Offset(cx + side * 0.235f * w, foot - OPEN_TRAY * w - 0.012f * w) to 0.145f * w
