@@ -643,11 +643,16 @@ REFUSE `NOT_OFFERED`, "Pixel 10 Pro didn't allow it.", and that device isn't ask
 s (a second REQUEST meanwhile is `BUSY`). Each device chooses, under "Shared with your garden",
 to be asked every time, or once for each device (at first): then a yes is remembered for that
 device until the person asks them all again. A request with `control` (to use the device, not
-only watch it) is granted with control only where the device's "Let my devices use it" switch
-is on (off at first), and asked about as such ("see and use"); otherwise it is granted without,
-and GRANT says `control: false`. The source's platform then drops whatever the watcher sends on
-the input track, and a window the person picked can't be switched to a whole display. What the
-source invited the asker to (INVITE, a minute before) isn't asked about, and keeps its `control`.
+only watch it) is granted with control only where the device can be used now (its offer's
+`control`: a phone's helper or its accessibility service, a Mac's Accessibility) and its "Let my
+devices use it" switch is on (off at first), and asked about as such ("see and use"); otherwise
+it is granted without, and GRANT says `control: false`. The source's platform then drops whatever
+the watcher sends on the input track, and a window the person picked can't be switched to a
+whole display. The watcher goes by GRANT's `control`, not its own ask: its window sends no input
+and doesn't offer it. Where the device can't be used, its offer's `controlNeeds` says what to do
+there, in words for the watcher ("To use it from here, turn on “Let my devices use it” on Pixel
+10 Pro."), which its pages show under Show its screen. What the source invited the asker to
+(INVITE, a minute before) isn't asked about, and keeps its `control` where the device can be used.
 Then it makes the session id
 (16 random bytes) and key (32 random bytes), has its platform listen (`LiveHost.send`, which may
 refuse with its own code and words, `BUSY` say), and answers GRANT with `session` and `key`
