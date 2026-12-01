@@ -32,8 +32,9 @@
 # android/app/build.gradle.kts). Without one the script stops: the debug build is debuggable and
 # carries test screens, and is never published.
 #
-# The Mac app comes as a disk image, signed with a Developer ID (the script stops without one) but
-# not notarized, so on another Mac, macOS has to be told once that it may open. See the release
+# The Mac app comes as a disk image, signed with a Developer ID (the script stops without one), and
+# notarized when this Mac has notarytool's credentials ("opengarden"); a stable release requires
+# that. Without it, on another Mac, macOS has to be told once that it may open. See the release
 # notes.
 #
 # The Windows app is built on a Windows PC, by windows/package.ps1, which adds it to the release
@@ -92,21 +93,42 @@ unzip -p "$aab" 'base/dex/*.dex' | strings | grep -q 'Ldev/opengarden/helper/dae
 cp "$aab" "$play/OpenGarden-$version-play.aab"
 
 echo "==> Mac app"
+# Notarized where this Mac has notarytool's credentials, stored as "opengarden" (xcrun notarytool
+# store-credentials opengarden): Apple checks the app and the disk image, and macOS then opens
+# them on any Mac without asking. mac/sign.sh notarizes and staples the app; the disk image
+# follows below.
+notarize=no
+if xcrun notarytool history --keychain-profile opengarden >/dev/null 2>&1; then
+    notarize=yes
+    export OPENGARDEN_NOTARIZE=1
+fi
 sh mac/bundle.sh
 # A disk image: open it and drag OpenGarden onto Applications. Put together outside the project,
 # and without Finder's extra attributes, which a signature doesn't allow.
-stage="$(mktemp -d)"
-trap 'rm -rf "$stage"' EXIT
-ditto --norsrc --noextattr --noqtn mac/build/OpenGarden.app "$stage/OpenGarden.app"
-codesign --verify --deep --strict "$stage/OpenGarden.app"
+staging="$(mktemp -d)"
+trap 'rm -rf "$staging"' EXIT
+ditto --norsrc --noextattr --noqtn mac/build/OpenGarden.app "$staging/OpenGarden.app"
+codesign --verify --deep --strict "$staging/OpenGarden.app"
 # Never one signed for this Mac alone: without a Developer ID there is no hardened runtime, and any
 # program on a Mac it's installed on could run its own code as OpenGarden.
-codesign -dv "$stage/OpenGarden.app" 2>&1 | grep -q '^TeamIdentifier=[A-Z0-9]' || { echo "The Mac app isn't signed with a Developer ID: a release needs one (see mac/sign.sh)." >&2; exit 1; }
-ln -s /Applications "$stage/Applications"
+codesign -dv "$staging/OpenGarden.app" 2>&1 | grep -q '^TeamIdentifier=[A-Z0-9]' || { echo "The Mac app isn't signed with a Developer ID: a release needs one (see mac/sign.sh)." >&2; exit 1; }
+ln -s /Applications "$staging/Applications"
 dmg="$out/OpenGarden-$version-mac-$(uname -m).dmg"
 # (newer macOS says this form of hdiutil is deprecated; it still works everywhere)
-hdiutil create -volname "OpenGarden" -srcfolder "$stage" -fs HFS+ -format UDZO -ov "$dmg" 2>&1 >/dev/null | grep -v "is deprecated" >&2 || true
+hdiutil create -volname "OpenGarden" -srcfolder "$staging" -fs HFS+ -format UDZO -ov "$dmg" 2>&1 >/dev/null | grep -v "is deprecated" >&2 || true
 [ -s "$dmg" ] || { echo "Could not make the disk image." >&2; exit 1; }
+if [ "$notarize" = yes ]; then
+    echo "==> Notarizing the disk image"
+    xcrun notarytool submit "$dmg" --keychain-profile opengarden --wait
+    xcrun stapler staple "$dmg"
+    xcrun stapler validate "$dmg" >/dev/null || { echo "The disk image's notarization didn't take." >&2; exit 1; }
+elif [ "$stage" = "stable" ]; then
+    # A stable release is for everyone, who shouldn't have to tell macOS it may open it.
+    echo "A stable release needs the Mac app notarized: store notarytool's credentials as \"opengarden\" first." >&2
+    exit 1
+else
+    echo "    (not notarized: no notarytool credentials named \"opengarden\" on this Mac)"
+fi
 
 (cd "$out" && shasum -a 256 OpenGarden-* > SHA256SUMS.txt)
 echo "==> Built $version:"

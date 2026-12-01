@@ -19,7 +19,22 @@ set -e
 app="$1"
 [ -d "$app/Contents" ] || { echo "sign.sh: no app at $app" >&2; exit 1; }
 
-identity="${OPENGARDEN_SIGN_IDENTITY:-$(security find-identity -v -p codesigning 2>/dev/null | sed -n 's/.*"\(Developer ID Application: [^"]*\)".*/\1/p' | head -1)}"
+# Which Developer ID: the one named in OPENGARDEN_SIGN_IDENTITY; else the one of the team in
+# OPENGARDEN_SIGN_TEAM or ~/.opengarden/signing/mac-team (a team ID, kept out of the project); else
+# the only one there is. With more than one and no team said, nothing is signed with a guess.
+ids="$(security find-identity -v -p codesigning 2>/dev/null | sed -n 's/.*"\(Developer ID Application: [^"]*\)".*/\1/p' | sort -u)"
+team_wanted="${OPENGARDEN_SIGN_TEAM:-$(cat "$HOME/.opengarden/signing/mac-team" 2>/dev/null | tr -d '[:space:]')}"
+if [ -n "$OPENGARDEN_SIGN_IDENTITY" ]; then
+    identity="$OPENGARDEN_SIGN_IDENTITY"
+elif [ -n "$team_wanted" ]; then
+    identity="$(printf '%s\n' "$ids" | grep "($team_wanted)\$" | head -1)"
+    [ -n "$identity" ] || { echo "sign.sh: no Developer ID of team $team_wanted in the keychain." >&2; exit 1; }
+elif [ "$(printf '%s\n' "$ids" | grep -c .)" -gt 1 ]; then
+    echo "sign.sh: more than one Developer ID in the keychain (teams: $(printf '%s\n' "$ids" | sed -n 's/.*(\([A-Z0-9]*\))$/\1/p' | tr '\n' ' ')). Put the one to sign with in ~/.opengarden/signing/mac-team." >&2
+    exit 1
+else
+    identity="$ids"
+fi
 # The Share extension runs in a sandbox (macOS loads no app extension without one), able only to
 # reach the app over this Mac's loopback and read what is shared with it.
 share_entitlements() {

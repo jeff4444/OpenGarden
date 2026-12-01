@@ -46,6 +46,27 @@ val releaseKey: ReleaseKey? = run {
 }
 val releaseSigningAvailable = releaseKey != null
 
+// The Play build's upload key: Google Play re-signs what is uploaded with the release key (Play
+// App Signing, given our own release key), so the bundle is signed with this one instead, which
+// can be reset if it is ever lost. Kept at ~/.opengarden/signing/upload.jks with its password in
+// the Mac's Keychain as "OpenGarden upload key", or given in local.properties (UPLOAD_STORE_FILE,
+// UPLOAD_STORE_PASSWORD, UPLOAD_KEY_ALIAS, UPLOAD_KEY_PASSWORD).
+val uploadKey: ReleaseKey? = run {
+    val fromProps = listOf("UPLOAD_STORE_FILE", "UPLOAD_STORE_PASSWORD", "UPLOAD_KEY_ALIAS", "UPLOAD_KEY_PASSWORD")
+        .all { props[it]?.toString()?.isNotBlank() == true }
+    if (fromProps) {
+        return@run ReleaseKey(file(props["UPLOAD_STORE_FILE"] as String), props["UPLOAD_STORE_PASSWORD"] as String, props["UPLOAD_KEY_ALIAS"] as String, props["UPLOAD_KEY_PASSWORD"] as String)
+    }
+    val keystore = File(System.getProperty("user.home"), ".opengarden/signing/upload.jks")
+    val wanted = gradle.startParameter.taskNames.any { it.contains("PlayRelease") || it.contains("playRelease") }
+    if (!wanted || !keystore.isFile || !File("/usr/bin/security").canExecute()) return@run null
+    val password = providers.exec {
+        commandLine("/usr/bin/security", "find-generic-password", "-a", "opengarden", "-s", "OpenGarden upload key", "-w")
+        isIgnoreExitValue = true
+    }.standardOutput.asText.get().trim()
+    if (password.isEmpty()) null else ReleaseKey(keystore, password, "upload", password)
+}
+
 room3 {
     schemaDirectory("$projectDir/schemas")
 }
@@ -89,6 +110,14 @@ android {
                 keyPassword = key.keyPassword
             }
         }
+        uploadKey?.let { key ->
+            create("upload") {
+                storeFile = key.file
+                storePassword = key.storePassword
+                keyAlias = key.alias
+                keyPassword = key.keyPassword
+            }
+        }
     }
     namespace = "me.kavishdevar.librepods"
     compileSdk = 37
@@ -107,14 +136,18 @@ android {
     //   way instead, and what only the helper can do is left out (src/play).
     flavorDimensions += "distribution"
     productFlavors {
+        // Signed here rather than by the build type, so each build has its own key; debug builds
+        // keep the computer's own debug key all the same.
         create("full") {
             dimension = "distribution"
             buildConfigField("Boolean", "PLAY", "false")
+            if (releaseSigningAvailable) signingConfig = signingConfigs.getByName("release")
         }
         create("play") {
             dimension = "distribution"
             buildConfigField("Boolean", "PLAY", "true")
             proguardFile("proguard-play.pro")
+            if (uploadKey != null) signingConfig = signingConfigs.getByName("upload")
         }
     }
     buildTypes {
@@ -124,9 +157,6 @@ android {
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro"
             )
-            if (releaseSigningAvailable) {
-                signingConfig = signingConfigs.getByName("release")
-            }
             defaultConfig {
                 minSdk = 33
             }
