@@ -191,6 +191,13 @@ interface Sharing {
 
     fun shared(category: Category): Boolean
 
+    /**
+     * Not shared yet because nobody here has chosen: a new phone starts its private categories
+     * so (see [DeviceServices.startOff]). The other devices may ask for it, and the person
+     * here then says whether to share it. Turning it on or off is a choice, and ends this.
+     */
+    fun waiting(category: Category): Boolean = false
+
     fun setShared(category: Category, on: Boolean)
 
     /** Recent uses by other devices, newest first. */

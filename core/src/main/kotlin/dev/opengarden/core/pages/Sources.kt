@@ -62,6 +62,13 @@ interface Source {
 
     /** The abilities this source has now (see [Abilities]). */
     fun abilities(): Set<String> = emptySet()
+
+    /**
+     * Whether any other device has this category's page open now: true when the first one
+     * opens it, false when the last one goes. A source that listens to its system for changes
+     * (a phone's text store) need only listen while it is watched. Any thread.
+     */
+    fun watched(watched: Boolean) {}
 }
 
 /** Somewhere a file being received is written. [commit] puts it in place; [abort] throws it away. */
@@ -178,6 +185,14 @@ interface MessagesSource : Source {
      */
     fun send(conversation: String?, to: List<String>, text: String?, attachments: List<java.io.File>): Message
 
+    /**
+     * As [send], asked by [device], called [name] in the garden. A phone asks the person, the
+     * first time each device sends a text through it, whether that device may (and may wait a
+     * little for the answer); a source that doesn't ask leaves this as it is.
+     */
+    fun sendFor(device: String, name: String, conversation: String?, to: List<String>, text: String?, attachments: List<java.io.File>): Message =
+        send(conversation, to, text, attachments)
+
     fun markRead(conversation: String)
 
     /** An attachment's bytes from [offset] on. */
@@ -230,6 +245,13 @@ interface Changes {
  */
 fun interface PermissionAsker {
     fun ask(category: Category)
+
+    /**
+     * As [ask], pressed on [name], another device of the garden. [waiting] when the category isn't
+     * shared yet because nobody here has chosen (see [Sharing.waiting]): the person is asked to
+     * share it as well as for what it needs.
+     */
+    fun ask(category: Category, name: String, waiting: Boolean) = ask(category)
 }
 
 /** Everything a platform gives the device's services. Leave out what it doesn't have. */

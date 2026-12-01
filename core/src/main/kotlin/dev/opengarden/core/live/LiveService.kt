@@ -853,6 +853,13 @@ class LiveService(
         /** Switched on until the person switches them off: the Screen switch. The Camera switch starts off. */
         private val ON_AT_FIRST = setOf(Kind.SCREEN, Kind.APP, Kind.COMPUTER)
 
+        /**
+         * For a new install, before its live sessions first run in [folder]: [kinds] start
+         * switched off, whatever they would be otherwise (a phone's Screen switch, for Google
+         * Play's rules). An install from before keeps the switches it has.
+         */
+        fun startOff(folder: File, kinds: Set<Kind>) = Switches.startOff(folder, kinds)
+
         /** What a device sends of [kind], in a sentence: "Pixel 10 Pro can't send its screen." */
         private fun thing(kind: Kind): String = when (kind) {
             Kind.SCREEN, Kind.COMPUTER -> "its screen"
@@ -913,6 +920,14 @@ class LiveService(
         companion object {
             const val SEE = "see"
             const val USE = "use"
+            private const val FILE = "switches.json"
+
+            fun startOff(folder: File, kinds: Set<Kind>) {
+                val file = File(folder, FILE)
+                if (file.exists() || kinds.isEmpty()) return
+                folder.mkdirs()
+                file.writeText(Wire.json.encodeToString(Saved.serializer(), Saved(shared = kinds.associateWith { false })))
+            }
         }
 
         @Serializable
@@ -927,7 +942,7 @@ class LiveService(
             val allowed: Map<String, Set<String>> = emptyMap(),
         )
 
-        private val file = File(folder, "switches.json")
+        private val file = File(folder, FILE)
         private var saved: Saved = runCatching { Wire.json.decodeFromString(Saved.serializer(), file.readText()) }.getOrDefault(Saved())
 
         @Synchronized

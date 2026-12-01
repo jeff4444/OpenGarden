@@ -175,6 +175,35 @@ class LiveServiceTest {
     }
 
     @Test
+    fun `a new install's Screen switch can start off, and an install with switches keeps them`() {
+        val fresh = LiveDevice("Pixel 10 Pro", DeviceKind.PHONE, FakeHost(phoneOffers)).also { closing += it; homes += it.device }
+        val folder = java.io.File(fresh.device.home, "live")
+        LiveService.startOff(folder, setOf(Kind.SCREEN, Kind.APP, Kind.COMPUTER))
+        fresh.open()
+        assertFalse(fresh.live.sharing(Kind.SCREEN))
+        assertFalse(fresh.live.sharing(Kind.APP))
+        assertFalse(fresh.live.sharing(Kind.CAMERA))
+        assertEquals(emptySet(), fresh.live.ownOffer().sends)
+
+        // Switched on by the person: a later startOff (the app opened again) changes nothing.
+        fresh.live.share(Kind.SCREEN, true)
+        fresh.close()
+        LiveService.startOff(folder, setOf(Kind.SCREEN))
+        fresh.open()
+        assertTrue(fresh.live.sharing(Kind.SCREEN))
+        assertFalse(fresh.live.sharing(Kind.APP))
+
+        // An install from before, with its own switches, keeps the Screen switch on.
+        val older = phone()
+        older.live.share(Kind.CAMERA, true)
+        older.close()
+        LiveService.startOff(java.io.File(older.device.home, "live"), setOf(Kind.SCREEN, Kind.APP, Kind.COMPUTER))
+        older.open()
+        assertTrue(older.live.sharing(Kind.SCREEN))
+        assertTrue(older.live.sharing(Kind.CAMERA))
+    }
+
+    @Test
     fun `an offer from a newer version is read for what this one knows`() {
         val newer = """{"version":2,"sends":["screen","hologram"],"shows":["app"],"encodes":["h264","h266"],"needs":{"hologram":"Later.","camera":"A permission."},
             |"cameras":[{"id":"0","name":"Back","facing":"back"},{"id":"9","name":"Under","facing":"below"}],"later":true}""".trimMargin()

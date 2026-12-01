@@ -106,7 +106,14 @@ internal class Server(
     fun catalogue(): Catalogue = Catalogue(
         offers = Category.entries.mapNotNull { category ->
             val source = sources.of(category) ?: return@mapNotNull null
-            if (!sharing.shared(category)) return@mapNotNull null
+            if (!sharing.shared(category)) {
+                // Not chosen yet: the others see it as something to ask for, where it can be asked.
+                // What it takes from them (files sent here) it takes meanwhile.
+                return@mapNotNull if (sharing.waiting(category) && sources.asker != null) {
+                    val takes = runCatching { source.abilities() }.getOrDefault(emptySet()).filter { it == Abilities.WRITE }.toSet()
+                    Offer(category, Readiness.NEEDS_PERMISSION, notYet(category), takes)
+                } else null
+            }
             val (readiness, needs) = runCatching { source.readiness() }.getOrDefault(Readiness.READY to null)
             Offer(category, readiness, needs, runCatching { source.abilities() }.getOrDefault(emptySet()))
         },
@@ -178,7 +185,7 @@ internal class Server(
     }
 
     fun unlinked(member: String) {
-        for (set in watchers.values) set.remove(member)
+        for ((category, set) in watchers) if (set.remove(member)) watchersChanged(category)
         for ((key, task) in running.entries.toList()) if (key.first == member) task.cancel(true)
     }
 
@@ -187,11 +194,35 @@ internal class Server(
     fun watch(member: String, category: Category) {
         if (!sharing.shared(category)) return
         watchers.getOrPut(category) { ConcurrentHashMap.newKeySet() }.add(member)
+        watchersChanged(category)
         sharing.used(member, category)
     }
 
     fun unwatch(member: String, category: Category) {
-        watchers[category]?.remove(member)
+        if (watchers[category]?.remove(member) == true) watchersChanged(category)
+    }
+
+    /** A switch changed: a category no longer shared has no watchers here, until a page opens it again. */
+    fun switched() {
+        for ((category, set) in watchers) {
+            if (sharing.shared(category) || set.isEmpty()) continue
+            set.clear()
+            watchersChanged(category)
+        }
+    }
+
+    /** Whether each source was last told it is watched. */
+    private val watched = HashMap<Category, Boolean>()
+
+    /** Tells [category]'s source whether any device watches it now, when that has changed. */
+    private fun watchersChanged(category: Category) {
+        val now = synchronized(watched) {
+            val now = watchers[category]?.isNotEmpty() == true
+            if ((watched[category] ?: false) == now) return
+            watched[category] = now
+            now
+        }
+        runCatching { sources.of(category)?.watched(now) }
     }
 
     /** A change in [category] goes only to devices whose page of it is open. */
@@ -321,9 +352,11 @@ internal class Server(
         "permission.ask" -> {
             val category = Wire.category(call.string("c")) ?: throw notOffered(null)
             if (sources.of(category) == null) throw notOffered(category)
-            if (!sharing.shared(category)) throw switchedOff(category)
+            // A category the person switched off isn't asked for again; one nobody has chosen yet is.
+            val waiting = sharing.waiting(category)
+            if (!sharing.shared(category) && !waiting) throw switchedOff(category)
             val asker = sources.asker ?: throw ServiceError(ServiceError.Code.NOT_OFFERED, "${link.selfName} can't ask for that from here.")
-            asker.ask(category)
+            asker.ask(category, link.name(call.from), waiting)
             Answer.Done
         }
 
@@ -380,7 +413,7 @@ internal class Server(
             val ids = (call.args["attachments"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }.orEmpty()
             val files = ids.map { spooled(call.from, it) ?: throw ServiceError(ServiceError.Code.NOT_FOUND, "An attachment didn't reach ${link.selfName}. Try again.") }
             try {
-                val sent = messages.send(call.string("conversation"), to, call.string("text"), files)
+                val sent = messages.sendFor(call.from, link.name(call.from), call.string("conversation"), to, call.string("text"), files)
                 activities()?.sentText(call.from, link.name(call.from), null, imessage = false)
                 json(Message.serializer(), sent)
             } finally {
@@ -570,12 +603,13 @@ internal class Server(
             }
         }
         val to = enumOf(call.string("to")) ?: Destination.DOWNLOADS
-        val photos = sources.photos?.takeIf { to == Destination.GALLERY && sharing.shared(Category.PHOTOS) && Abilities.WRITE in it.abilities() }
+        val photos = sources.photos?.takeIf { to == Destination.GALLERY && takes(Category.PHOTOS) && Abilities.WRITE in it.abilities() }
         if (photos != null) return photos.write(name, size, mime)
         val files = sources.files ?: throw ServiceError(ServiceError.Code.NOT_OFFERED, "Files can't be sent to ${link.selfName}.")
-        if (!sharing.shared(Category.FILES)) throw switchedOff(Category.FILES)
+        if (!takes(Category.FILES)) throw switchedOff(Category.FILES)
         if (Abilities.WRITE !in files.abilities()) throw ServiceError(ServiceError.Code.NOT_OFFERED, "Files can't be sent to ${link.selfName}.")
-        val folder = if (to == Destination.FOLDER) inside(files, call.string("folder")) else null
+        // A folder of the sender's choosing is one it saw on the Files tab: that needs Files shared.
+        val folder = if (to == Destination.FOLDER) inside(gate(Category.FILES, needReady = false) as FilesSource, call.string("folder")) else null
         return files.write(name, size, mime, to, folder)
     }
 
@@ -616,13 +650,23 @@ internal class Server(
     /** The source for [category], if this device offers it, shares it, and (when [needReady]) has its permission. */
     private fun gate(category: Category, needReady: Boolean): Source {
         val source = sources.of(category) ?: throw notOffered(category)
-        if (!sharing.shared(category)) throw switchedOff(category)
+        if (!sharing.shared(category)) {
+            if (sharing.waiting(category) && sources.asker != null) throw ServiceError(ServiceError.Code.NEEDS_PERMISSION, notYet(category))
+            throw switchedOff(category)
+        }
         if (needReady) {
             val (readiness, needs) = source.readiness()
             if (readiness != Readiness.READY) throw ServiceError(ServiceError.Code.NEEDS_PERMISSION, needs ?: "${category.said().substringBefore(' ')} need a permission on ${link.selfName}.")
         }
         return source
     }
+
+    /**
+     * Whether [category] takes what the garden sends here (a photo into the gallery, a file into
+     * Download). Taking needs no choice made, as showing what is here does: a category still
+     * waiting takes, one switched off doesn't.
+     */
+    private fun takes(category: Category): Boolean = sharing.shared(category) || sharing.waiting(category)
 
     private fun offered(category: Category): Boolean {
         val source = sources.of(category) ?: return false
@@ -633,6 +677,9 @@ internal class Server(
         ServiceError(ServiceError.Code.NOT_OFFERED, if (category == null) "${link.selfName} can't do that." else "${link.selfName} doesn't offer ${category.word()}.")
 
     private fun switchedOff(category: Category) = ServiceError(ServiceError.Code.SWITCHED_OFF, "${category.said()} switched off on ${link.selfName}.")
+
+    /** What a page says of a category nobody on this device has chosen to share yet: "Photos aren't shared from Pixel 6a yet". */
+    private fun notYet(category: Category) = "${category.said().substringBefore(' ')} aren't shared from ${link.selfName} yet"
 
     @Volatile private var rootsCache: Pair<Long, List<String>>? = null
 

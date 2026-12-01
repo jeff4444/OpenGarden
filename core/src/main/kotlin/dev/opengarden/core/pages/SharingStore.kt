@@ -26,7 +26,8 @@ import java.nio.file.StandardCopyOption
 /**
  * This device's switches and who has looked, kept in [folder] between runs. Every category this
  * device can offer is shared until the person switches it off (the plan's "shared once it's
- * allowed on that device"; a source that still needs its permission says so in the catalogue).
+ * allowed on that device"; a source that still needs its permission says so in the catalogue),
+ * but for those a new install starts waiting ([startOff]): off until the person chooses.
  */
 internal class SharingStore(
     private val folder: File,
@@ -37,30 +38,29 @@ internal class SharingStore(
     private val clear: () -> Unit,
 ) : Sharing {
 
-    @Serializable private data class Switches(val off: Set<Category> = emptySet(), val on: Set<Category> = emptySet())
-    @Serializable private data class Recent(val uses: List<Access> = emptyList())
-
-    private val switchesFile = File(folder, "sharing.json")
+    private val switchesFile = File(folder, SWITCHES)
     private val recentFile = File(folder, "recent.json")
-    private var off: Set<Category>
+    private var switches: Switches
     private val uses = ArrayList<Access>()
 
     init {
         folder.mkdirs()
-        off = runCatching { Wire.json.decodeFromString<Switches>(switchesFile.readText()).off }.getOrDefault(emptySet())
+        switches = runCatching { Wire.json.decodeFromString<Switches>(switchesFile.readText()) }.getOrDefault(Switches())
         runCatching { uses += Wire.json.decodeFromString<Recent>(recentFile.readText()).uses.take(KEEP) }
     }
 
     override val offerable: Set<Category> get() = Category.entries.filter { sources.of(it) != null }.toSet()
 
-    override fun shared(category: Category): Boolean = category in offerable && synchronized(this) { category !in off }
+    override fun shared(category: Category): Boolean = category in offerable && synchronized(this) { category !in switches.off }
+
+    override fun waiting(category: Category): Boolean = category in offerable && synchronized(this) { category in switches.waiting }
 
     override fun setShared(category: Category, on: Boolean) {
         val changed = synchronized(this) {
-            val now = if (on) off - category else off + category
-            if (now == off) return
-            off = now
-            save(switchesFile, Wire.json.encodeToString(Switches(off = now)))
+            val now = switches.turned(category, on)
+            if (now == switches) return
+            switches = now
+            save(switchesFile, Wire.json.encodeToString(now))
             true
         }
         if (changed) switched()
@@ -107,5 +107,35 @@ internal class SharingStore(
         /** How many uses the page lists. */
         const val KEEP = 50
         private const val SAME_LOOK_MS = 10 * 60_000L
+        private const val SWITCHES = "sharing.json"
+
+        /**
+         * A new install's first switches, written before its device services first run:
+         * [categories] wait, off until the person chooses. Where switches are kept already (an
+         * install from before, with its own choices), nothing is written.
+         */
+        fun startOff(folder: File, categories: Set<Category>) {
+            val file = File(folder, SWITCHES)
+            if (file.exists() || categories.isEmpty()) return
+            folder.mkdirs()
+            file.writeText(Wire.json.encodeToString(Switches(off = categories, waiting = categories)))
+        }
     }
 }
+
+/**
+ * The switches as kept. [waiting] are off because nobody has chosen yet (a new install's); they
+ * are in [off] too, so an older version reading this keeps them off. [on] is unused, kept so a
+ * file written by an older version still reads.
+ */
+@Serializable
+internal data class Switches(
+    val off: Set<Category> = emptySet(),
+    val on: Set<Category> = emptySet(),
+    val waiting: Set<Category> = emptySet(),
+) {
+    /** The person turned [category] on or off: a choice, so it no longer waits. */
+    fun turned(category: Category, on: Boolean) = copy(off = if (on) off - category else off + category, waiting = waiting - category)
+}
+
+@Serializable private data class Recent(val uses: List<Access> = emptyList())
