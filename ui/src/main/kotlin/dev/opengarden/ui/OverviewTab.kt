@@ -243,6 +243,8 @@ fun SharedWithGarden(sharing: Sharing, self: String, kind: DeviceKind? = null, n
                     }
                 })
             }
+            // Where Files shares only the folders the person chose, they are listed under its switch.
+            if (category == Category.FILES && on) SharedFolderRows()
         }
         if (live != null && live.hasScreenSwitch()) ScreenSwitches(live, self, phone = kind == DeviceKind.PHONE, first = offered.isEmpty())
         if (live != null && live.hasCameraSwitch()) CameraSwitch(live, self, names, first = offered.isEmpty() && !live.hasScreenSwitch())

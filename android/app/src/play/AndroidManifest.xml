@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The Play build (published on Google Play): what only it has. Its Files page shares only the
+     folders the person picks in Android's own folder picker, so it needs no storage permission. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <application>
+        <!-- Android's folder picker, opened by Add folder on the phone's own page and by the
+             notification another device's "Ask" puts up. Shows nothing of its own. -->
+        <activity
+            android:name="dev.opengarden.app.pages.FolderPickActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+    </application>
+
+</manifest>

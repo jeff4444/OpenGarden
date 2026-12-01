@@ -39,10 +39,9 @@
 
     <!-- Device pages (dev.opengarden.app.pages): what this phone shows your other devices. Each is
          asked for only when another device's page needs it, and each tab can be switched off. -->
-    <!-- Files: shared storage (Download, DCIM, Documents and the rest), under All files access. -->
-    <uses-permission
-        android:name="android.permission.MANAGE_EXTERNAL_STORAGE"
-        tools:ignore="ScopedStorage" />
+    <!-- Files: in the full build, shared storage under All files access (src/full); in the Play
+         build, only the folders the person picks, through Android's own folder picker, which
+         needs no permission. -->
     <!-- Photos: the photos and videos, with where they were taken kept in the originals. Declaring
          the "selected photos" one makes a partial choice say so, rather than pass for all. -->
     <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />

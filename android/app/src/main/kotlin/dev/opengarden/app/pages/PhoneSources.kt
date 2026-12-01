@@ -38,6 +38,7 @@ import dev.opengarden.core.pages.Conversation
 import dev.opengarden.core.pages.Message
 import dev.opengarden.core.pages.Note
 import dev.opengarden.core.pages.Overview
+import dev.opengarden.core.pages.PermissionAsker
 import dev.opengarden.core.pages.RcsPairing
 import dev.opengarden.core.pages.Readiness
 import dev.opengarden.core.pages.ServiceError
@@ -108,7 +109,8 @@ class PhoneSources(internal val context: Context) {
         contacts = contacts,
         notifications = notifications,
         messages = messages,
-        asker = asker,
+        // Files asks its own way where it has one (the Play build's folder picker).
+        asker = PermissionAsker { category -> if (category != Category.FILES || !files.ask()) asker.ask(category) },
     )
 
     /** This phone's name, for the words a page shows ("Files need All files access on Pixel 6a"). */

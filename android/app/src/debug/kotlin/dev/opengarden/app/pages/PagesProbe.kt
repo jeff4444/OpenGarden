@@ -46,6 +46,7 @@ import java.security.MessageDigest
  *     … --es what list --es a /storage/emulated/0/Download --es b modified
  *     … --es what remotelist --es a <device> [--es b <path there> | --es b photos]   another device's pages
  *     … --es what remoteopen --es a <device> --es b <path there>   fetch by path alone (size and SHA-256 only)
+ *     … --es what folders | addfolder | removefolder --es a <name>   the Play build's picked folders
  *
  * (two dashes before "es"). On a real phone it logs only counts and shapes, never what is in
  * them: the phone holds someone's own messages, contacts and photos. On the emulator, which holds
@@ -298,7 +299,14 @@ class PagesProbe : BroadcastReceiver() {
                 state(session, true)
             }
             "fakestop" -> { fake?.release(); fake = null }
-            "ask" -> pages.asker.ask(Category.valueOf(a!!.uppercase()))
+            // As another device's "Ask" does, through the same asker (Files has its own in the Play build).
+            "ask" -> pages.sources.asker!!.ask(Category.valueOf(a!!.uppercase()))
+            "folders" -> {
+                val folders = pages.files.folders
+                if (folders == null) say("folders: none to choose in this build") else say("folders: ${folders.names.size}: ${folders.names.joinToString { shown(it) }}")
+            }
+            "addfolder" -> pages.files.folders?.add() ?: say("addfolder: none to choose in this build")
+            "removefolder" -> pages.files.folders?.remove(a!!) ?: say("removefolder: none to choose in this build")
             "rawdownload" -> {
                 // As the core's transfer engine would: a hidden partial file in Download, renamed into place.
                 val folder = android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS)
