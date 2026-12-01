@@ -78,7 +78,7 @@ enum class BudsPart(val shape: Size) {
     PAIR(Size(400f, 300f)),
     LEFT(Size(400f, 300f)),
     RIGHT(Size(400f, 300f)),
-    CASE(Size(360f, 360f)),
+    CASE(Size(300f, 400f)),
 }
 
 /** Pixel Buds in their colour, drawn to fit inside [modifier]'s bounds (the pair, unless [part] says). */
@@ -139,7 +139,7 @@ fun DrawScope.oneBud(colour: BudsColour, colors: Palette, left: Boolean) {
 fun DrawScope.budsCase(colour: BudsColour, colors: Palette) {
     val box = fitted(BudsPart.CASE.shape.width / BudsPart.CASE.shape.height)
     // The case is CASE_HEIGHT of its width tall, its shadow a little more.
-    val w = min(box.width * 0.92f, box.height / (CASE_HEIGHT + 0.1f))
+    val w = min(box.width * 0.92f, box.height / (CASE_HEIGHT + 0.08f))
     closedCase(colour, colors.isDark, box.center.x, box.center.y + CASE_HEIGHT / 2 * w, w)
 }
 
@@ -299,25 +299,25 @@ internal fun DrawScope.bud(colour: BudsColour, dark: Boolean, c: Offset, r: Floa
 }
 
 /**
- * The case's outline, shut, [w] across with its foot at [foot]: a rounded pebble with fairly
- * straight sides, a domed lid and a flatter base it stands on. (An ellipse of the same size read
- * as squashed.)
+ * The case's outline, shut, [w] across with its foot at [foot]: an egg standing up, taller than it
+ * is wide (Google gives 63.3 by 49.9 mm), domed above and below with a short straight side
+ * between.
  */
 private fun pebble(cx: Float, foot: Float, w: Float): RoundRect {
     val h = CASE_HEIGHT * w
     val half = w / 2
     return RoundRect(
         Rect(cx - half, foot - h, cx + half, foot),
-        topLeft = CornerRadius(0.42f * w, 0.42f * h),
-        topRight = CornerRadius(0.42f * w, 0.42f * h),
-        bottomRight = CornerRadius(0.4f * w, 0.36f * h),
-        bottomLeft = CornerRadius(0.4f * w, 0.36f * h),
+        topLeft = CornerRadius(half, 0.42f * h),
+        topRight = CornerRadius(half, 0.42f * h),
+        bottomRight = CornerRadius(half, 0.44f * h),
+        bottomLeft = CornerRadius(half, 0.44f * h),
     )
 }
 
 /** How tall the case is for its width, and how far down its seam is. */
-private const val CASE_HEIGHT = 0.9f
-private const val SEAM = 0.4f
+private const val CASE_HEIGHT = 1.27f
+private const val SEAM = 0.42f
 
 /** Shades [shape] as the case's shell: lit from the upper left, turning into shade below, with light bounced up from the table. */
 private fun DrawScope.shell(shape: Path, colour: BudsColour, dark: Boolean, cx: Float, top: Float, foot: Float, w: Float) {
@@ -357,7 +357,7 @@ private fun DrawScope.statusLight(at: Offset, w: Float) {
 
 /**
  * The case, shut, [w] across with its foot at [foot] and centred on [cx]: a smooth pebble, its
- * seam two fifths of the way down (seen a little from above, so it bows down in the middle), and
+ * seam a little above the middle (seen a little from above, so it bows down slightly), and
  * the status light under it.
  */
 internal fun DrawScope.closedCase(colour: BudsColour, dark: Boolean, cx: Float, foot: Float, w: Float) {
@@ -367,7 +367,7 @@ internal fun DrawScope.closedCase(colour: BudsColour, dark: Boolean, cx: Float, 
     val shape = Path().apply { addRoundRect(pebble(cx, foot, w)) }
     shell(shape, colour, dark, cx, top, foot, w)
     val seam = top + SEAM * h
-    val ring = Rect(cx - 0.52f * w, seam - 0.07f * h, cx + 0.52f * w, seam + 0.07f * h)
+    val ring = Rect(cx - 0.52f * w, seam - 0.03f * h, cx + 0.52f * w, seam + 0.03f * h)
     clipPath(shape) {
         drawArc(lerp(colour.shell, Color.Black, 0.5f).copy(alpha = 0.75f), 0f, 180f, false, ring.topLeft, ring.size, style = Stroke(0.012f * w))
         drawArc(Color.White.copy(alpha = 0.35f), 0f, 180f, false, ring.topLeft.copy(y = ring.top + 0.014f * w), ring.size, style = Stroke(0.006f * w))
@@ -376,7 +376,7 @@ internal fun DrawScope.closedCase(colour: BudsColour, dark: Boolean, cx: Float, 
     rotate(-12f, Offset(cx - 0.2f * w, top + 0.17f * h)) {
         softOval(Offset(cx - 0.2f * w, top + 0.17f * h), 0.22f * w, 0.08f * w, Color.White.copy(alpha = 0.3f + 0.2f * (1f - colour.shell.luminance())))
     }
-    statusLight(Offset(cx, seam + 0.1f * h + 0.07f * h), w)
+    statusLight(Offset(cx, seam + 0.12f * h), w)
 }
 
 /**
@@ -465,8 +465,8 @@ internal fun DrawScope.openCase(colour: BudsColour, dark: Boolean, cx: Float, fo
                 Rect(cx - half, seam, cx + half, foot),
                 topLeft = CornerRadius.Zero,
                 topRight = CornerRadius.Zero,
-                bottomRight = CornerRadius(half, 0.4f * h),
-                bottomLeft = CornerRadius(half, 0.4f * h),
+                bottomRight = CornerRadius(half, 0.44f * h),
+                bottomLeft = CornerRadius(half, 0.44f * h),
             ),
         )
     }
