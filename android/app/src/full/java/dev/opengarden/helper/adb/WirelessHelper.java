@@ -85,12 +85,12 @@ public final class WirelessHelper {
         }
         if (Build.VERSION.SDK_INT >= 28) {
             try {
-                // The platform Conscrypt, and android.bluetooth again: this replaces the process's
-                // whole list of exemptions, and LibrePodsApplication has already opened
-                // android.bluetooth for the AirPods' channel. Leaving it out left the app unable
-                // to open that channel until it was restarted, once the helper had been started
-                // from here.
-                HiddenApiBypass.addHiddenApiExemptions("Lcom/android/org/conscrypt/", "Landroid/bluetooth/");
+                // The platform Conscrypt, the native memory accounting the bundled one uses, and
+                // android.bluetooth again: this replaces the process's whole list of exemptions,
+                // and LibrePodsApplication has already opened android.bluetooth for the AirPods'
+                // channel. Leaving it out left the app unable to open that channel until it was
+                // restarted, once the helper had been started from here.
+                HiddenApiBypass.addHiddenApiExemptions("Lcom/android/org/conscrypt/", "Llibcore/util/NativeAllocationRegistry;", "Landroid/bluetooth/");
             } catch (Throwable ignored) {
             }
         }

@@ -138,15 +138,23 @@ public final class CameraInfo {
     }
 
     /**
-     * A CameraManager that opens cameras as the shell. The system's own would say it is "android",
-     * which doesn't go with uid 2000, so the camera service would refuse it; scrcpy makes its
-     * CameraManager the same way (server/.../wrappers/ServiceManager.java, Apache-2.0).
+     * The CameraManager to use. In the app, Android's own. In the helper, one that opens cameras
+     * as the shell: the system's own would say it is "android", which doesn't go with uid 2000, so
+     * the camera service would refuse it; scrcpy makes its CameraManager the same way
+     * (server/.../wrappers/ServiceManager.java, Apache-2.0). That one takes a hidden constructor,
+     * which the app (and the Play build) never reaches for.
      *
-     * @param context {@link ShellContext#get()}
+     * @param context the app's context, or in the helper {@link ShellContext#get()}
      */
     static CameraManager manager(Context context) throws CameraCapture.Failure {
         synchronized (CameraInfo.class) {
             if (manager != null) return manager;
+            if (android.os.Process.myUid() != SHELL_UID) {
+                CameraManager own = context.getSystemService(CameraManager.class);
+                if (own == null) throw new CameraCapture.Failure(CameraCapture.Failure.Why.FAILED, "This phone has no cameras to reach.", null);
+                manager = own;
+                return manager;
+            }
             try {
                 java.lang.reflect.Constructor<CameraManager> make = CameraManager.class.getDeclaredConstructor(Context.class);
                 make.setAccessible(true);
@@ -159,6 +167,8 @@ public final class CameraInfo {
     }
 
     private static CameraManager manager;
+    /** The shell user's uid, which the helper runs as. */
+    private static final int SHELL_UID = 2000;
 
     /** This phone's cameras, back ones first. Quick (no camera is opened). */
     public static List<CameraInfo> list(Context context) throws CameraCapture.Failure {
