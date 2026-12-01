@@ -82,6 +82,7 @@ import dev.opengarden.app.pages.rememberPhonePageHost
 import dev.opengarden.ui.LocalDevicePages
 import dev.opengarden.ui.LocalLive
 import dev.opengarden.ui.LocalPageHost
+import dev.opengarden.ui.LocalSharedFolders
 import dev.opengarden.ui.LocalSharing
 import dev.opengarden.ui.rememberPageNavigation
 import dev.opengarden.ui.PictureOf
@@ -140,6 +141,7 @@ fun GardenSurface(content: @Composable () -> Unit) {
     CompositionLocalProvider(
         LocalDevicePages provides app.garden.services.pages,
         LocalSharing provides app.garden.services.sharing,
+        LocalSharedFolders provides app.garden.pages.files.folders,
         LocalLive provides app.garden.live,
         LocalPageHost provides rememberPhonePageHost(),
     ) {
