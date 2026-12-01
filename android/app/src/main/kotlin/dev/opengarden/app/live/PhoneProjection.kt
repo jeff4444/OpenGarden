@@ -78,6 +78,9 @@ class PhoneProjection(private val context: Context, private val live: PhoneLive)
     /** The person has said yes, and the Mac hasn't asked yet. */
     val waiting: Boolean get() = allowed?.let { SystemClock.elapsedRealtime() - it.at < WAIT_MS } == true
 
+    /** Whether the screen is being shared with a watcher now. */
+    val sharing: Boolean get() = casts.isNotEmpty()
+
     /** This phone's screen as the offer lists it. */
     fun display(): Display {
         val bounds = context.getSystemService(WindowManager::class.java).maximumWindowMetrics.bounds
@@ -316,6 +319,7 @@ class PhoneProjection(private val context: Context, private val live: PhoneLive)
 
         fun stop(why: String?, here: Boolean) {
             if (!over.compareAndSet(false, true)) return
+            Log.i(TAG, "live: screen sharing to ${live.deviceName(watcher)} stops: ${why ?: "ended"}")
             line?.let { to ->
                 runCatching { to.sendJson(Tracks.CONTROL, LiveJson.message("ended").apply { if (why != null) put("why", why) }.toString()) }
                 to.close()
@@ -328,6 +332,8 @@ class PhoneProjection(private val context: Context, private val live: PhoneLive)
             casts.remove(session)
             if (here) live.tellEnded(session, why)
             live.update()
+            // No longer shared: the screen leaves the offer, as it came into it.
+            live.offerChanged()
         }
     }
 

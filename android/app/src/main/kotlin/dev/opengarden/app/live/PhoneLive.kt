@@ -203,8 +203,10 @@ class PhoneLive(
             // Without a helper in this build an app's sound can't be sent at all: not offered, not waited for.
             if (HelperLaunch.AVAILABLE) needs[Kind.APP] = why
         }
-        // Android's screen sharing, once the person has said yes on this phone for one Mac.
-        if (projection.waiting) {
+        // Android's screen sharing, once the person has said yes on this phone for one Mac, and for
+        // as long as it is shared: the yes is used up the moment the Mac asks, and the garden
+        // checks again just after the sharing starts that the screen is still offered.
+        if (projection.waiting || projection.sharing) {
             sends += Kind.SCREEN
             needs.remove(Kind.SCREEN)
             if (displays.isEmpty()) displays = listOf(projection.display())
