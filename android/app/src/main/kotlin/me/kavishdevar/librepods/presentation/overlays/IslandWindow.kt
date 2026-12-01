@@ -52,6 +52,7 @@ import me.kavishdevar.librepods.data.app.Design
 import me.kavishdevar.librepods.database.app.AppSettingsEntity
 import me.kavishdevar.librepods.presentation.design.LibrePodsTheme
 import me.kavishdevar.librepods.data.app.NightTheme
+import me.kavishdevar.librepods.BuildConfig
 import me.kavishdevar.librepods.services.LibrePodsAccessibilityService
 import kotlin.math.roundToInt
 
@@ -116,11 +117,14 @@ class IslandWindow(
     val isVisible: Boolean
         get() = composeView?.parent != null && composeView?.visibility == View.VISIBLE
 
-    fun updateContext(context: Context) {
+    fun updateContext(given: Context) {
         if (Looper.myLooper() != Looper.getMainLooper()) {
-            Handler(Looper.getMainLooper()).post { updateContext(context) }
+            Handler(Looper.getMainLooper()).post { updateContext(given) }
             return
         }
+        // The Play build draws the island as an ordinary overlay, never through the accessibility
+        // service, whose window it couldn't add one of those to.
+        val context = if (BuildConfig.PLAY) given.applicationContext else given
 
         this.context = context
         this.usingAccessibilityService = context is LibrePodsAccessibilityService
@@ -304,11 +308,14 @@ class IslandWindow(
     }
 
     private fun createLayoutParams(state: IslandState = islandState): WindowManager.LayoutParams {
-        val windowType = if (context is android.accessibilityservice.AccessibilityService) {
+        // Over the status bar through the accessibility service in the full build; in the Play
+        // build an ordinary overlay, which Android keeps under the status bar, so it goes just below it.
+        val windowType = if (!BuildConfig.PLAY && context is android.accessibilityservice.AccessibilityService) {
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY
         } else {
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
         }
+        val belowStatusBar = if (BuildConfig.PLAY) windowManager.currentWindowMetrics.windowInsets.getInsets(WindowInsets.Type.statusBars()).top else 0
         if (usesBanner) {
             val metrics = windowManager.currentWindowMetrics
             val density = context.resources.displayMetrics.density
@@ -346,7 +353,7 @@ class IslandWindow(
         ).apply {
             gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
             x = islandSettings.offsetX.roundToInt()
-            y = islandSettings.offsetY.roundToInt()
+            y = islandSettings.offsetY.roundToInt().coerceAtLeast(belowStatusBar)
 
             layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
         }
