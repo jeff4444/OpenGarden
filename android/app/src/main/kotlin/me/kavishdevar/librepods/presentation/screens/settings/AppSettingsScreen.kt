@@ -217,6 +217,15 @@ fun AppSettingsScreen(
 
             Spacer(modifier = Modifier.height(16.dp))
 
+            // What OpenGarden reads and where it goes, reachable from the app itself as well as from Health Connect.
+            val context = androidx.compose.ui.platform.LocalContext.current
+            StyledListItem(
+                contentText = stringResource(R.string.privacy_policy),
+                onClick = { context.startActivity(android.content.Intent(context, me.kavishdevar.librepods.presentation.activities.PrivacyPolicyActivity::class.java)) },
+            )
+
+            Spacer(modifier = Modifier.height(16.dp))
+
             StyledListItem(
                 contentText =  stringResource(R.string.open_source_licenses),
                 onClick = navigateToOpenSourceLicenses,
