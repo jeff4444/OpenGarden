@@ -56,6 +56,7 @@ import dev.opengarden.core.live.Sender
 import dev.opengarden.core.live.Sending
 import dev.opengarden.core.live.VideoWant
 import dev.opengarden.core.pages.Transfer
+import dev.opengarden.helper.HelperLaunch
 import dev.opengarden.helper.HelperLink
 import dev.opengarden.helper.HelperState
 import kotlinx.coroutines.CoroutineScope
@@ -71,6 +72,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 import me.kavishdevar.librepods.LibrePodsApplication
 import me.kavishdevar.librepods.R
+import me.kavishdevar.librepods.services.LibrePodsAccessibilityService
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.Closeable
@@ -158,10 +160,13 @@ class PhoneLive(
         }
     }
 
-    /** Tells the garden this phone's offer has changed, when the helper comes, goes or says what it can do. */
+    /**
+     * Tells the garden this phone's offer has changed, when the helper comes, goes or says what it
+     * can do, and when the accessibility service (being used without the helper) goes on or off.
+     */
     fun start() {
         scope.launch {
-            combine(helper.state, helper.liveOffer) { state, offer -> state.javaClass to offer?.toString() }
+            combine(helper.state, helper.liveOffer, LibrePodsAccessibilityService.instance) { state, offer, service -> Triple(state.javaClass, offer?.toString(), service != null) }
                 .distinctUntilChanged()
                 .collect { offerChanged() }
         }
@@ -195,7 +200,8 @@ class PhoneLive(
         } else {
             val why = notReady()
             needs[Kind.SCREEN] = why
-            needs[Kind.APP] = why
+            // Without a helper in this build an app's sound can't be sent at all: not offered, not waited for.
+            if (HelperLaunch.AVAILABLE) needs[Kind.APP] = why
         }
         // Android's screen sharing, once the person has said yes on this phone for one Mac.
         if (projection.waiting) {
@@ -213,6 +219,8 @@ class PhoneLive(
         }
         val separate = ready && from!!.optBoolean("separate", false) &&
             (runCatching { service?.separateAllowed }.getOrNull() ?: false)
+        // Used, not only watched: through the helper, or else through the accessibility service.
+        val control = if (ready) from.optBoolean("control", true) else PhoneControl.ready
         return Offer(
             sends = sends,
             shows = if (webcam != null) setOf(Kind.COMPUTER, Kind.CAMERA) else setOf(Kind.COMPUTER),
@@ -220,14 +228,18 @@ class PhoneLive(
             cameras = cameras.distinctBy { it.id },
             encodes = encodes,
             decodes = Codecs.decodes,
-            control = ready && from!!.optBoolean("control", true),
+            control = control,
             separate = separate,
             needs = needs,
+            controlNeeds = if (control || ready) null else "To use it from here, turn on “Let my devices use it” on $name.",
         )
     }
 
     /** Why the helper can't send now, in the words a page shows. */
-    private fun notReady(): String = when (helper.state.value) {
+    private fun notReady(): String = if (!HelperLaunch.AVAILABLE) {
+        // No helper in this build: the screen is shown from the phone, which asks Android each time.
+        "Start showing $name from the phone: Android asks there each time."
+    } else when (helper.state.value) {
         HelperState.NotSetUp, is HelperState.Failed, HelperState.WaitingForCode, HelperState.Pairing ->
             "Showing $name needs its helper: set up the shared clipboard in OpenGarden on $name first."
         HelperState.Starting -> "The helper on $name is starting. Try again in a moment."
@@ -697,8 +709,8 @@ class PhoneLive(
             // The app's own camera, without the helper: the notice's service needs Android's camera type.
             now += Doing(session, sent.watcher, deviceName(sent.watcher), sent.request.kind, sending = true, appCamera = sent.request.kind == Kind.CAMERA)
         }
-        for (session in projection.sessions()) {
-            now += Doing(session.first, session.second, deviceName(session.second), Kind.SCREEN, sending = true, projection = true)
+        for ((session, watcher, control) in projection.sessions()) {
+            now += Doing(session, watcher, deviceName(watcher), Kind.SCREEN, sending = true, projection = true, control = control)
         }
         for (sound in sounds.values) {
             now += Doing(sound.watch.session, sound.watch.source, sound.watch.sourceName, sound.watch.request.kind, sending = false)
@@ -766,6 +778,8 @@ data class Doing(
     val projection: Boolean = false,
     /** The app captures the camera itself (no helper): its notice's service is a camera one. */
     val appCamera: Boolean = false,
+    /** Android's screen sharing, used from the other device too (through the accessibility service). */
+    val control: Boolean = false,
 )
 
 /** The codecs this phone's hardware has, looked at once. */

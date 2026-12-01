@@ -760,6 +760,15 @@ by `format`, top left 0,0:
 - `text {s}`: typed text, as one piece
 - `nav {k: back|home|recents|notifications|power|volume_up|volume_down}`: a phone's own keys
 
+A phone without its helper takes input through its accessibility service, where the person
+turned it on, for the screen it shares through Android's own screen sharing: a finger is a
+gesture that stays down between messages (each part lasting as long as the watcher took between
+them), `scroll` a drag from the pointer that rests before it lifts, `nav` and Escape Android's
+own actions (`power` locks the phone), and `key` and `text` go into the field that has the focus
+as text, at its cursor, by a US keyboard's layout (Enter is the keyboard's own action there,
+Ctrl-A, C, X and V select all, copy, cut and paste). A point on the bars beside a phone turned
+since the sharing began is no point on its screen.
+
 ## The system's share menus
 
 Not between devices: how each platform's share menu reaches the garden. What is sent goes as any

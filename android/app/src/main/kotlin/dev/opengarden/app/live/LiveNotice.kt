@@ -150,6 +150,7 @@ class LiveNotice : Service() {
                     else "$app’s sound plays on $on and on this phone."
                 doing.kind == Kind.CAMERA -> "$on is using the camera" to "Stop when you’re done. The screen can stay off."
                 doing.newDisplay -> "Showing apps on $on" to "They run on a separate screen, shown only on $on."
+                doing.projection && doing.control -> "Showing this phone on $on" to "What’s on this screen is shown on $on, and it can use this phone. It stops when the phone locks."
                 doing.projection -> "Showing this phone on $on" to "What’s on this screen is shown on $on. It stops when the phone locks."
                 else -> "Showing this phone on $on" to "What’s on this screen is shown on $on."
             }
