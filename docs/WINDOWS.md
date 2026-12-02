@@ -115,7 +115,9 @@ instead.) Uninstalling leaves the two registry keys behind, like the Send to ent
   output at once, as Meet in Chrome or Edge, Teams and Zoom do; a microphone alone (voice typing,
   a recorder) isn't a call. A call counts as sound here even while nobody talks. A call takes the earbuds from an idle device. While it goes on with
   them here, their hands-free microphone is the default (Windows only switches the output by
-  itself), once per call, so one the person picks during it stays; the one from before comes back
+  itself), and their output the communications output; a take brings their stereo audio only, so
+  if their hands-free microphone isn't up, the PC asks for it with the one-shot connect (every
+  6 s, three times at most). Once per call, so one the person picks during it stays; the one from before comes back
   when it ends, even after a crash (kept in `call-microphone.txt` until then).
 - *Taking*: first a Bluetooth link to them (an uncached service query makes Windows open one). The
   AirPods drop the device that had them about half a second later, and the link counts as a

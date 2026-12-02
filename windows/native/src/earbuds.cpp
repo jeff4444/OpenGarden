@@ -892,23 +892,98 @@ void restoreMic() {
         makeDefaultFor(lines[1], {eCommunications});
         restored = true;
     }
-    if (restored) log(L"the call ended: the microphone from before it is the default again");
+    if (restored) note(L"the call ended: the microphone from before it is the default again");
 }
 
 /** Twice a second: a call with them here makes their microphone the default; its end puts the old one back. */
+bool oneShot(IMMDevice* output, ULONG what);
+
+/**
+ * Their hands-free microphone while it isn't up (Windows lists it, unplugged, until their
+ * hands-free link is): what the one-shot connect goes to, to bring it up for a call.
+ */
+winrt::com_ptr<IMMDevice> theirSleepingMic() {
+    winrt::com_ptr<IMMDeviceCollection> captures;
+    if (!sound || FAILED(sound->EnumAudioEndpoints(eCapture, DEVICE_STATE_UNPLUGGED, captures.put()))) return nullptr;
+    UINT count = 0;
+    captures->GetCount(&count);
+    for (UINT i = 0; i < count; i++) {
+        winrt::com_ptr<IMMDevice> device;
+        if (SUCCEEDED(captures->Item(i, device.put())) && belongsToThem(device.get())) return device;
+    }
+    return nullptr;
+}
+
+/** Their output for a call: their hands-free one if it is up, else their stereo one; empty if neither. */
+std::wstring theirCallOutput() {
+    std::wstring stereo;
+    for (auto const& output : theirOutputs) {
+        if (stateOf(output.get()) != DEVICE_STATE_ACTIVE) continue;
+        winrt::com_ptr<IPropertyStore> store;
+        int form = 0;
+        if (SUCCEEDED(output->OpenPropertyStore(STGM_READ, store.put()))) {
+            PROPVARIANT value;
+            PropVariantInit(&value);
+            if (SUCCEEDED(store->GetValue(PKEY_AudioEndpoint_FormFactor, &value)) && value.vt == VT_UI4) form = static_cast<int>(value.ulVal);
+            PropVariantClear(&value);
+        }
+        if (form == Headset) return idOf(output.get());
+        if (stereo.empty()) stereo = idOf(output.get());
+    }
+    return stereo;
+}
+
+bool callOutputSet = false;          // this call's communications output is theirs (or was looked to)
+int micShots = 0;                    // one-shots sent to bring their hands-free microphone up, this call
+Clock::time_point lastMicShot{};
+
+/**
+ * A call here with them here: their output becomes the communications output (a take makes them
+ * the default only for media and the console), and their hands-free microphone the default; if
+ * that microphone isn't up (a take brings their stereo audio only, and on the rig, 2 Dec, a call
+ * went on with the PC's own microphone throughout), the one-shot connect goes to it, every 6 s,
+ * three times at most. When the call ends, the microphone from before comes back.
+ */
 void followCall(bool call, bool isHere) {
-    if (call && !micForCall) {
-        if (!isHere || !theirMic) return;
-        micForCall = true;
-        std::wstring theirs = idOf(theirMic.get());
-        std::wstring console = defaultInput(eConsole);
-        std::wstring communications = defaultInput(eCommunications);
-        if (console == theirs && communications == theirs) return;
-        writeMicFile(console, communications, theirs);
-        makeDefaultFor(theirs, {eConsole, eMultimedia, eCommunications});
-        log(L"a call: their microphone is the default now");
-    } else if (!call && micForCall) {
-        restoreMic();
+    if (call && isHere) {
+        if (!callOutputSet) {
+            std::wstring out = theirCallOutput();
+            if (!out.empty()) {
+                callOutputSet = true;
+                if (defaultOutput(eCommunications) != out) {
+                    makeDefaultFor(out, {eCommunications});
+                    note(L"a call: their output is the communications output now");
+                }
+            }
+        }
+        if (!micForCall) {
+            if (!theirMic && millisSince(lastMicShot) >= 1000) refreshOutputs();
+            if (theirMic) {
+                micForCall = true;
+                std::wstring theirs = idOf(theirMic.get());
+                std::wstring console = defaultInput(eConsole);
+                std::wstring communications = defaultInput(eCommunications);
+                if (console == theirs && communications == theirs) return;
+                writeMicFile(console, communications, theirs);
+                makeDefaultFor(theirs, {eConsole, eMultimedia, eCommunications});
+                note(L"a call: their microphone is the default now");
+                // Their hands-free output came up with it: the call's sound goes there.
+                callOutputSet = false;
+            } else if (micShots < 3 && (lastMicShot == Clock::time_point{} || millisSince(lastMicShot) >= 6000)) {
+                lastMicShot = Clock::now();
+                micShots++;
+                auto sleeping = theirSleepingMic();
+                bool sent = sleeping && oneShot(sleeping.get(), KSPROPERTY_ONESHOT_RECONNECT);
+                note(sleeping ? (sent ? L"a call: asking for their hands-free microphone (one-shot " + std::to_wstring(micShots) + L")"
+                                      : L"a call: their hands-free microphone didn't take the one-shot")
+                              : L"a call: Windows lists no hands-free microphone of theirs");
+            }
+        }
+    } else if (!call) {
+        callOutputSet = false;
+        micShots = 0;
+        lastMicShot = {};
+        if (micForCall) restoreMic();
     }
 }
 
