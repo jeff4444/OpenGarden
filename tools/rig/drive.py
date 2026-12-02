@@ -85,7 +85,18 @@ def ask(dev, what, **more):
     call("/cmd", {"dev": dev, "do": what, **more})
 
 
+# When each device's last take failed: core holds off its next take for a sound for a minute after
+# (RETRY_AFTER; the person can still ask), so the next step waits that out rather than fail for it
+# too (the rig, 2 Dec 12:55: one failed PC take made the next PC step fail as well).
+failed_at = {}
+RETRY_AFTER = 60.0
+
+
 def play(dev, secs=30):
+    wait = failed_at.get(dev, -1e9) + RETRY_AFTER - time.time()
+    if wait > 0:
+        say(f"waiting {wait:.0f} s first: {NAME[dev]}'s last take failed, and core holds off the next for a minute")
+        time.sleep(wait)
     if dev == "p10":
         ask(dev, "play")
     else:
@@ -137,6 +148,7 @@ def until_has(dev, since, step):
         else:
             seen_at = None
         time.sleep(0.25)
+    failed_at[dev] = time.time()
     result(step, "fail", f"{NAME[dev]} didn't get them in {GIVE_UP:.0f} s; with: {', '.join(sorted(holders())) or 'nobody'}"
            + (f"; also seen with {', '.join(sorted(others))}" if others else ""), to=dev, others=sorted(others))
     return False
