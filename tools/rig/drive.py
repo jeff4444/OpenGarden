@@ -5,7 +5,8 @@
 The earbuds test rig's driver: runs a scenario across the devices, through the collector
 (collector.py), and checks after each step that the earbuds went where hand-off's rules say.
 
-    RIG_TOKEN=... python3 tools/rig/drive.py ring [--only 6a,mbp2,pc] [--repeat 2]
+    RIG_TOKEN=... python3 tools/rig/drive.py ring [--only 6a,mbp2,pc] [--repeat 2] [--wait 7200]
+    RIG_TOKEN=... python3 tools/rig/drive.py ring,pc,chimes      (one after another, in one run)
     python3 tools/rig/drive.py --list
 
 What a device can be asked (each watcher does it): "tone" (a soft note, each device its own, so
@@ -82,8 +83,12 @@ def stop(dev):
     ask(dev, "pause" if dev == "p10" else "stop")
 
 
+class NobodyThere(Exception):
+    pass
+
+
 def person(text, step, wait=900):
-    """Asks the person to do something, on the live page, and waits for Done."""
+    """Asks the person to do something, on the live page, and waits for Done; without it the run stops."""
     say(f"PERSON: {text}")
     call("/prompt", {"text": text, "step": step})
     end = time.time() + wait
@@ -93,7 +98,7 @@ def person(text, step, wait=900):
             return True
         time.sleep(0.5)
     call("/prompt", {"text": None, "step": None})
-    return False
+    raise NobodyThere(f"nobody pressed Done for: {text}")
 
 
 def result(step, outcome, detail, **extra):
@@ -152,8 +157,16 @@ def bring(dev, step):
     return ok
 
 
+worn = False
+
+
 def wear():
-    return person("Put both AirPods in your ears, and stop anything playing on every device.", "wear")
+    """Once a run: the person puts the earbuds in (the first time, they may take a while to come)."""
+    global worn
+    if not worn:
+        person("Put both AirPods in your ears, stop anything playing on every device, and keep this page open on any device. "
+               "Then press Done and leave the devices alone: the rig plays a soft note on each in turn.", "wear", wait=args.wait)
+        worn = True
 
 
 # The scenarios. Each takes the devices it may use.
@@ -180,6 +193,8 @@ def ring(devs):
 
 def pc(devs):
     """The PC against each phone and Mac, both ways, three times: what's been failing most."""
+    if "pc" not in devs:
+        return say("needs the PC")
     wear()
     others = [d for d in devs if d != "pc"]
     for round_ in range(3):
@@ -286,6 +301,8 @@ def free(devs):
 
 def soak(devs, minutes=10):
     """The PC plays for ten minutes with nobody touching anything: they must not move, nothing false said."""
+    if "pc" not in devs:
+        return say("needs the PC")
     wear()
     bring("pc", "start on the PC")
     play("pc", secs=minutes * 60)
@@ -295,6 +312,8 @@ def soak(devs, minutes=10):
 
 def sendaway(devs):
     """'Send them away' mid-song on the PC drops both their stereo and hands-free there."""
+    if "pc" not in devs:
+        return say("needs the PC")
     wear()
     bring("pc", "start on the PC")
     play("pc", secs=120)
@@ -334,6 +353,7 @@ def main():
     parser.add_argument("--list", action="store_true")
     parser.add_argument("--only", help="devices to use, comma-separated (default: every device the collector hears)")
     parser.add_argument("--repeat", type=int, default=1)
+    parser.add_argument("--wait", type=int, default=900, help="how long to wait for the person to start, in seconds")
     parser.add_argument("--url", default=os.environ.get("RIG_URL", "http://127.0.0.1:8787"))
     parser.add_argument("--token", default=os.environ.get("RIG_TOKEN"))
     args = parser.parse_args()
@@ -341,14 +361,27 @@ def main():
         for name, f in SCENARIOS.items():
             print(f"{name:9} {f.__doc__.strip()}")
         return
-    devs = args.only.split(",") if args.only else fresh_devices()
-    say(f"devices: {', '.join(devs)}")
+    chosen = args.scenario.split(",")
+    unknown = [c for c in chosen if c not in SCENARIOS]
+    if unknown:
+        sys.exit(f"no scenario {', '.join(unknown)} (see --list)")
     run = call("/run", {"name": args.scenario})["run"]
     say(f"run {run}")
-    mark(f"scenario {args.scenario} on {', '.join(devs)}", scenario=args.scenario, devices=devs)
+    devs = []
     try:
+        # The devices are the ones on the rig when the person is ready, not when this started.
+        if any(n != "free" for n in chosen):
+            wear()
+        devs = args.only.split(",") if args.only else fresh_devices()
+        say(f"devices: {', '.join(devs)}")
+        mark(f"scenario {args.scenario} on {', '.join(devs)}", scenario=args.scenario, devices=devs)
         for _ in range(args.repeat):
-            SCENARIOS[args.scenario](devs)
+            for name in chosen:
+                mark(f"scenario {name}", part=name)
+                SCENARIOS[name](devs)
+    except NobodyThere as e:
+        say(str(e))
+        mark(str(e), stopped=True)
     finally:
         for d in devs:
             stop(d)
