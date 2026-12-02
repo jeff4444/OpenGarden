@@ -1604,20 +1604,12 @@ void report() {
         putFlag(seen, L"here", isHere);
         // Gone to another device while Windows still lists their output (it keeps it for up to 20 s,
         // and the default with it): the output from before they came is the default again at once,
-        // so nothing plays into an output that has left. And their audio is let go, as when this
-        // device lets them go: Windows otherwise kept the link, with the audio up, after a Mac took
-        // them, and the next take here began on that stale link, which dropped under it (on the rig, 2 Dec).
+        // so nothing plays into an output that has left.
         static bool wasHere = false;
-        if (wasHere && !isHere && outputUp() && elsewhere()) {
-            if (isTheirs(defaultOutput())) {
-                if (std::wstring back = outputToGoBackTo(); !back.empty()) {
-                    makeDefault(back);
-                    log(L"they went to another device: the output from before them is the default again");
-                }
-            }
-            if (!taking) {
-                disconnectOutputs();
-                log(L"they went to another device: their audio here let go");
+        if (wasHere && !isHere && outputUp() && elsewhere() && isTheirs(defaultOutput())) {
+            if (std::wstring back = outputToGoBackTo(); !back.empty()) {
+                makeDefault(back);
+                log(L"they went to another device: the output from before them is the default again");
             }
         }
         wasHere = isHere;
