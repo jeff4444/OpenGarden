@@ -74,6 +74,8 @@ class DesktopHandoff(
     private var listeningFor: Map<UUID, Pair<String, Beacon.State>> = emptyMap()
     private var knownMembers: Set<String> = emptySet()
     private var knownKey = ""
+    /** Whether the native layer last said a call is on here (null: it hasn't said), for the log. */
+    private var callWas: Boolean? = null
     private val kind = kind
 
     private val hands: HandoffEngine.Hands = object : HandoffEngine.Hands {
@@ -127,6 +129,8 @@ class DesktopHandoff(
             if (took["calledOff"]?.jsonPrimitive?.booleanOrNull == true) engine.takeCalledOff(why)
             else engine.takeEnded(took["ok"]?.jsonPrimitive?.boolean == true, detail)
         }
+        // What the native layer did on its own (an output put back, the link dropped), for the log.
+        native.on("earbuds.note") { message -> message["text"]?.jsonPrimitive?.contentOrNull?.let { hands.note(it) } }
         native.on("beacon.heard") { message ->
             val uuid = runCatching { UUID.fromString(message["uuid"]!!.jsonPrimitive.content) }.getOrNull() ?: return@on
             val (device, state) = listeningFor[uuid] ?: return@on
@@ -203,6 +207,14 @@ class DesktopHandoff(
         val heardAgo = message["heardAgo"]?.jsonPrimitive?.int?.takeIf { it >= 0 }?.toLong()
         val here = flag("here")
         val playing = flag("playing")
+        // Each time a call here begins or ends, as the native layer sees it, with the app it's in:
+        // whether a step on a call reached hand-off at all can then be read from the log.
+        val call = flag("call")
+        if (call != callWas) {
+            if (call) hands.note("a call here began" + (message["caller"]?.jsonPrimitive?.contentOrNull?.let { " ($it)" } ?: ""))
+            else if (callWas == true) hands.note("the call here ended")
+            callWas = call
+        }
         engine.tick(
             HandoffEngine.Seen(
                 here = here,
@@ -212,7 +224,7 @@ class DesktopHandoff(
                 playing = playing,
                 // On a call (an app listening and playing at once): ahead of everything but a call
                 // on the device that has the earbuds. A native layer that can't tell says nothing.
-                callHere = flag("call"),
+                callHere = call,
                 sinceTouched = message["sinceInput"]?.jsonPrimitive?.int?.toLong() ?: Long.MAX_VALUE / 4,
                 // A native layer that can't tell media from a chime doesn't say: its sounds wait.
                 media = flag("media"),

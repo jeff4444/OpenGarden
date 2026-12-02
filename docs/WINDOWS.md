@@ -113,29 +113,59 @@ instead.) Uninstalling leaves the two registry keys behind, like the Send to ent
   for their sound (with the link brought up first, if it is down), or making them the output.
 - *A call here*: one app (not OpenGarden) with a running sound session on a microphone and on an
   output at once, as Meet in Chrome or Edge, Teams and Zoom do; a microphone alone (voice typing,
-  a recorder) isn't a call. A call takes the earbuds from an idle device. While it goes on with
+  a recorder) isn't a call. A call counts as sound here even while nobody talks. A call takes the earbuds from an idle device. While it goes on with
   them here, their hands-free microphone is the default (Windows only switches the output by
-  itself), once per call, so one the person picks during it stays; the one from before comes back
+  itself), and their output the communications output; a take brings their stereo audio only, so
+  if their hands-free microphone isn't up, the PC asks for it with the one-shot connect (every
+  6 s, three times at most). Once per call, so one the person picks during it stays; the one from before comes back
   when it ends, even after a crash (kept in `call-microphone.txt` until then).
 - *Taking*: first a Bluetooth link to them (an uncached service query makes Windows open one). The
   AirPods drop the device that had them about half a second later, and the link counts as a
   source, so a Mac's Smart Routing leaves them alone; a query every 2 s keeps Windows from closing
-  it. Then the Bluetooth audio driver's own one-shot connect (what the Connect button in Sound
-  settings does). Windows ignores that until about 10 s after a fresh link, so the one-shots start
-  8 s after it, every 1.5 s. A take from a busy device takes 11 to 13 s, with no sound anywhere
-  meanwhile; the core allows a PC 26 s. The link can come late, though (10.9 s once, with a
-  phone playing to them), and the sound later still (two takes on 2 Dec 2026 linked within a second
-  had none at 14 s), so a take that has its link goes on until 22 s after it, 25 s at most:
-  given up sooner, the link closes, the AirPods are free, and a Mac takes them. Without the link
-  first, the one-shot does nothing while another device holds them. Each take's stages and timings
-  go into `handoff.log`; one that failed while the broadcasts name another device says so, with
-  the end of that device's address.
-- *Letting go*: the driver's one-shot disconnect. While stereo audio is streaming, Windows accepts
-  it but keeps the stereo connection (only the hands-free one goes), so a person sending them away
-  mid-song doesn't work yet. Hand-off doesn't need it: the AirPods drop the PC themselves when
-  another device takes them.
-- *What plays*: an app's sound session that isn't system sounds and isn't silent. Pausing is the
-  system media controls, the ones the media keys drive.
+  it. The query goes even when Windows says the link is already up: that can be a stale one, kept
+  from before another device took them, which dropped under a take on the rig. If the link drops
+  before their sound comes, the take links again, holds it as at the start, and waits for the swap
+  anew. Then their sound. On a PC whose Bluetooth audio goes through AMD's offload (this Zephyrus),
+  Windows takes their classic stereo output away 9 to 15 s after the link and makes an "AMD
+  Bluetooth Render Audio Device" one for them (the swap: a stereo output that was there at the
+  link going away; one coming back, as Windows does a while after another device took them,
+  isn't it). It connected that one by itself 20 s after the swap (20.0 to 20.9 s on the test rig
+  on 2 Dec 2026, whatever the PC sent to their stereo output), until their hands-free link had
+  once been up with this PC (a call here first brought it up): from then on Windows connected
+  their stereo output at the swap, 0.1 to 0.4 s after it, and brought hands-free back with it on
+  every connect, 19 takes in a row at 9 to 21 s in all. That lasted through their hands-free
+  link alone being dropped and through the AirPods going into their case; a reboot is untested.
+  So at the swap, if their hands-free microphone isn't up, the take sends the audio driver's
+  one-shot connect (what Sound settings' Connect does) to it: the first take was 14.8 s with it,
+  and their sound stayed stereo (no hands-free output came up). After the swap the take waits,
+  with one backstop one-shot 22 s after it if the sound still isn't there. A take there lasted
+  about 30 s before; it may go on
+  until 38 s after the link, 40 s at most, and the core allows a PC 42 s; or, if the AirPods
+  only come over late (their broadcast first names the PC well into the take), until 38 s after
+  that, a minute at most, as Windows brings their sound 25 to 35 s after they come. On a PC without the
+  offload there is no swap, and one-shots go from 16 s after the link, every 6 s. A take that
+  begins on a leftover link (Windows still linked, their output up, while the broadcast names
+  another device) drops it first and links afresh: on one, the AirPods moved only 8 to 13 s in,
+  one-shots or not, and Windows connected their sound 35 s after that. Given up
+  sooner, the link closes, the AirPods are free, and a Mac takes them. Without the link first,
+  the one-shot does nothing while another device holds them. Each take's stages and timings go into
+  `handoff.log` (with the swap's time); one that failed while the broadcasts name another device
+  says so, with the end of that device's address.
+- *Letting go*: the driver's one-shot disconnect. Windows accepts it but may keep the stereo
+  connection (only the hands-free one goes): on this PC, after a send-away, the link and their
+  stereo audio were still up 30 s later. So 1.5 s after it, if the link is still up, the PC drops
+  the link itself (the Bluetooth radio's disconnect, what Settings' Disconnect does), and the
+  stereo connection goes with it. Every default output that is theirs (media, console and
+  communications, which Windows also moves to them) goes back to the one from before they came;
+  if there was none (the app started with them already here), to another output that is up, the
+  speakers first. The outputs go back as soon as they've gone by themselves too (their broadcast
+  names another device, or their sound has been down a second): Windows kept them the default
+  for about 20 s either way. And once the broadcast has named another device twice in a row, the
+  link they left behind is dropped, so the PC's next take starts afresh.
+- *What plays*: an app's sound session that isn't system sounds and isn't silent. A music or video
+  app's counts at once, and goes on counting through a song's quiet moments (1.5 s); another app's
+  counts once it has gone on 0.5 s, until 0.5 s after it stops, so a 1 s chime reads as 1 s.
+  Pausing is the system media controls, the ones the media keys drive.
 - *Beacons*: Windows doesn't let an app broadcast a bare service UUID, so the PC advertises a
   Bluetooth service with that UUID instead; phones and Macs hear the same UUID either way. It
   needs a Bluetooth adapter that can advertise (most built-in ones can).

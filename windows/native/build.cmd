@@ -24,7 +24,7 @@ rem through its standard input and output. The C runtime is linked in, so it nee
 cl /nologo /std:c++20 /EHsc /O2 /MT /W3 /permissive- /utf-8 /DUNICODE /D_UNICODE ^
     /Fo"%OUT%\\" src\*.cpp /Fe"%OUT%\opengarden-native.exe" ^
     /link /SUBSYSTEM:WINDOWS /ENTRY:wmainCRTStartup ^
-    windowsapp.lib dnsapi.lib iphlpapi.lib ws2_32.lib powrprof.lib bcrypt.lib ole32.lib oleaut32.lib ^
+    windowsapp.lib dnsapi.lib iphlpapi.lib ws2_32.lib powrprof.lib bcrypt.lib ole32.lib oleaut32.lib bthprops.lib ^
     user32.lib gdi32.lib shell32.lib windowscodecs.lib propsys.lib
 if errorlevel 1 exit /b 1
 del /q "%OUT%\*.obj" 2>nul
