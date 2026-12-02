@@ -36,7 +36,7 @@ MACS = {"mbp", "mbp2"}
 # last 1.5 s first (rung 2), then the take (measured when hand-off worked: a Mac 1.3 s, a phone
 # 2.1 s; the PC's own goal 6 s), and the watchers see it up to a second late.
 QUICK = {"6a": 4.5, "p10": 4.5, "mbp2": 4.5, "mbp": 4.5, "pc": 8.0}
-GIVE_UP = 25.0
+GIVE_UP = 45.0  # a PC take lands 30–40 s after it starts (AMD offload), and core waits 42 s
 
 args = None
 results = []
@@ -408,6 +408,26 @@ def sendaway(devs):
     stop("pc")
 
 
+def quickreturn(devs):
+    """The PC gets them back straight after a phone or Mac took them, on the link Windows keeps for a
+    while (the PC's 7d4aaae: a one-shot connect at once on a leftover link); three times each."""
+    if "pc" not in devs:
+        return say("needs the PC")
+    wear()
+    for n in range(3):
+        for other in [d for d in ("mbp2", "6a") if d in devs]:
+            bring("pc", f"quick return {n + 1}: start on the PC")
+            play(other)
+            until_has(other, time.time(), f"quick return {n + 1}: pc→{other}")
+            time.sleep(2)
+            stop(other)
+            play("pc", secs=60)
+            until_has("pc", time.time(), f"quick return {n + 1}: {other}→pc straight back")
+            time.sleep(2)
+            stop("pc")
+            time.sleep(6)
+
+
 def macs(devs):
     """Between two Macs macOS moves AirPods itself; check it does, both ways."""
     if not {"mbp", "mbp2"} <= set(devs):
@@ -423,7 +443,7 @@ def macs(devs):
             time.sleep(6)
 
 
-SCENARIOS = {f.__name__: f for f in (ring, pc, pctakes, chimes, newest, calls, free, soak, sendaway, macs)}
+SCENARIOS = {f.__name__: f for f in (ring, pc, pctakes, chimes, newest, calls, free, soak, sendaway, macs, quickreturn)}
 
 
 def main():
