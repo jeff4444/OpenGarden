@@ -104,7 +104,9 @@ xcrun clang -O2 -arch arm64 -mmacosx-version-min=13.0 -Wall -Werror -fobjc-arc m
 # OpenGarden Camera, the camera extension (mac/camera): mac/sign.sh keeps it only when it can be turned on.
 sh mac/camera/build.sh >/dev/null
 mkdir -p "$app/Contents/Library/SystemExtensions"
-cp -R mac/build/camera/dev.opengarden.mac.camera.systemextension "$app/Contents/Library/SystemExtensions/"
+# Without the extended attributes a build under Documents picks up, which signing refuses.
+ditto --norsrc --noextattr --noacl mac/build/camera/dev.opengarden.mac.camera.systemextension \
+    "$app/Contents/Library/SystemExtensions/dev.opengarden.mac.camera.systemextension"
 
 # Signed by mac/sign.sh: Developer ID and the hardened runtime when the keychain has the
 # certificate (macOS then keeps what the app was allowed across builds), else ad hoc.
