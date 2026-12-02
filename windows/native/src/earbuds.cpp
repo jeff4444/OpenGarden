@@ -588,9 +588,10 @@ bool outputUp() {
  * has them. Windows keeps that output for a long while after another device took them (19 s seen,
  * with a Mac), but the broadcast says so at once; and when they come here, it says this PC a
  * moment before the output shows (0.3 to 1.4 s seen). It must name the same other device twice in
- * a row: during a call one broadcast once named a device that wasn't there ("d68f93", 2 Dec 2026),
- * while the AirPods stayed here. False when it can't say: without their encryption key, or before
- * this PC's own address is known.
+ * a row: during a call here one broadcast named a phone ("d68f93", the Pixel 10 Pro, 2 Dec 2026)
+ * for a moment while the call's sound went on here, and one broadcast isn't enough to count them
+ * gone. False when it can't say: without their encryption key, or before this PC's own address is
+ * known.
  */
 bool elsewhere() {
     std::lock_guard<std::mutex> lock(advertLock);

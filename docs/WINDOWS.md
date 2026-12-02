@@ -103,8 +103,9 @@ instead.) Uninstalling leaves the two registry keys behind, like the Send to ent
   them: the end of its Bluetooth address, in the encrypted part. That counts more than Windows'
   own word: Windows keeps the AirPods' output up for a long while after another device took them
   (19 s seen, with a Mac), while the broadcast says so at once. So the PC is only "here" while the
-  broadcasts, since the output came up, don't name another device twice in a row (one broadcast
-  during a call once named a device that wasn't there), and a take only succeeds then.
+  broadcasts, since the output came up, don't name another device twice in a row (during a call
+  here one broadcast named a phone for a moment while the sound went on here), and a take only
+  succeeds then.
 - *Checking itself*: the native layer also reports the earbuds' Bluetooth link (Windows'
   connection status, kept current by listening for its changes), whether their sound output is
   there, whether it is the default, and whether hand-off has silenced the speakers. The core's
