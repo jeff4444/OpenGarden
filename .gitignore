@@ -28,3 +28,7 @@ dist/
 .cxx/
 .externalNativeBuild/
 captures/
+
+# The earbuds test rig's recordings (tools/rig)
+tools/rig/runs/
+tools/rig/share/
