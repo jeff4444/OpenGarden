@@ -132,7 +132,9 @@ instead.) Uninstalling leaves the two registry keys behind, like the Send to ent
   link going away; one coming back, as Windows does a while after another device took them,
   isn't it), then waits, with one backstop one-shot
   22 s after the swap if the sound still isn't there. A take there lasts about 30 s; it may go on
-  until 38 s after the link, 40 s at most, and the core allows a PC 42 s. On a PC without the
+  until 38 s after the link, 40 s at most, and the core allows a PC 42 s; or, if the AirPods
+  only come over late (their broadcast first names the PC well into the take), until 38 s after
+  that, a minute at most, as Windows brings their sound 25 to 35 s after they come. On a PC without the
   offload there is no swap, and one-shots go from 16 s after the link, every 6 s. A take that
   begins on a leftover link (Windows still linked, their output up, while the broadcast names
   another device) drops it first and links afresh: on one, the AirPods moved only 8 to 13 s in,

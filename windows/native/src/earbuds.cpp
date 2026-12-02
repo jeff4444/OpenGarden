@@ -200,6 +200,7 @@ winrt::event_token linkWatch{};
 std::atomic<long long> linkSeenAt{-1}; // when Windows said the link was up (ms after the start); any thread
 std::wstring linkHow;                  // how the link step went, for the log
 long long linkedAfter = -1;
+long long arrivedAfter = -1; // when their broadcast first named this PC during the take (ms after its start)
 int shots = 0;
 int shotsLost = 0;   // one-shots the driver never got (no filter behind the endpoint, or it said no)
 int shotsWaited = 0; // half seconds a one-shot waited because Windows had no stereo output for them just then
@@ -1094,6 +1095,12 @@ constexpr long long HOLD_EVERY = 2000;
 constexpr long long SHOT_FROM = 16000;
 constexpr long long SHOT_EVERY = 6000;
 constexpr long long BACKSTOP = 22000;
+// Once their broadcast names this PC, Windows brings their sound up 25 to 35 s later, however late in
+// the take that is: when they moved only 13 to 18 s in (a leftover link waiting out its 20 s, or a
+// first link they dropped), the sound came 41 to 44 s in, just after the take gave up (rig, 2 Dec).
+// So a take goes on until ARRIVED_FOR after they arrived, if that is later, TAKE_LONGEST at most.
+constexpr long long ARRIVED_FOR = 38000;
+constexpr long long TAKE_LONGEST = 60000;
 long long swapAfter = -1;     // when Windows made their stereo output again, ms after the start of the take (-1: not yet)
 std::vector<std::wstring> stereoAtLink; // their stereo outputs when the link came up (the set, sorted)
 Clock::time_point lastLook{}; // when the take last looked for the swap
@@ -1201,6 +1208,7 @@ std::wstring takeStory() {
     std::wstring link = linkedAfter >= 0 ? L"linked in " + secondsText(linkedAfter) : L"no Bluetooth link to them";
     if (!linkHow.empty()) link += L" (" + linkHow + L")";
     if (relinks > 0) link += L", linked again " + std::to_wstring(relinks) + (relinks == 1 ? L" time" : L" times") + L" after it dropped";
+    if (arrivedAfter >= 0) link += L", their broadcast named this PC at " + secondsText(arrivedAfter);
     if (swapAfter >= 0) link += L", Windows made their output again at " + secondsText(swapAfter);
     std::wstring story = rigNote + link + L", " + std::to_wstring(shots) + (shots == 1 ? L" one-shot" : L" one-shots");
     if (shotsLost > 0) story += L" (" + std::to_wstring(shotsLost) + L" didn't reach the driver)";
@@ -1333,7 +1341,12 @@ void waitForOutput() {
             if (holding && millisSince(lastHold) >= (holdEvery > 0 ? holdEvery : HOLD_EVERY)) holdLink();
         }
     }
+    if (arrivedAfter < 0) {
+        std::lock_guard<std::mutex> lock(advertLock);
+        if (advert && advert->holder && ownTail && *advert->holder == *ownTail && advert->at >= takeStarted) arrivedAfter = millisSince(takeStarted);
+    }
     long long deadline = linkedAfter < 0 ? TAKE_FOR : std::clamp(linkedAfter + linkedFor, TAKE_FOR, takeMost);
+    if (arrivedAfter >= 0) deadline = std::max(deadline, std::min(arrivedAfter + ARRIVED_FOR, TAKE_LONGEST));
     if (millisSince(takeStarted) > deadline) {
         bool came = !theirOutputs.empty() && stateOf(theirOutputs.front().get()) == DEVICE_STATE_ACTIVE;
         std::wstring holder = holderText();
@@ -1375,6 +1388,7 @@ void take() {
     if (std::wstring now = defaultOutput(); !now.empty() && !isTheirs(now)) outputBefore = now;
     takeStarted = Clock::now();
     linkedAfter = -1;
+    arrivedAfter = -1;
     linkSeenAt = -1;
     linkHow.clear();
     shots = 0;
