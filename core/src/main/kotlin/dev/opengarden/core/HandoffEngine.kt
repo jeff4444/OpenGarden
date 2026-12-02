@@ -546,7 +546,9 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
             !fresh -> Handoff.Decision.Leave(Handoff.Why.NOT_HEARD)
             // They didn't come a moment ago. Trying again at once would only pause the song again
             // (a take holds what is playing until they arrive); the person can still ask for them.
-            now - failedAt < RETRY_AFTER -> Handoff.Decision.Leave(Handoff.Why.DID_NOT_COME)
+            // A call here isn't a song: it tries at once (the rig, 2 Dec: a call on the PC 50 s
+            // after a failed take for a tone never asked for them).
+            now - failedAt < RETRY_AFTER && !seen.callHere -> Handoff.Decision.Leave(Handoff.Why.DID_NOT_COME)
             now - followFailedAt < RETRY_AFTER && !seen.playing && !seen.callHere -> Handoff.Decision.Leave(Handoff.Why.DID_NOT_COME)
             // Another device is in the middle of taking them: let it finish (two takes at once
             // pull them back and forth). A call here still goes ahead.
