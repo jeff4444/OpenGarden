@@ -1205,12 +1205,13 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
         private const val IN_USE_NOW = 2_000L
         const val TAKE_TIMEOUT = 10_000L
         /**
-         * A PC's take: Windows connects the earbuds' sound about 10 s after it first asks (seen on
-         * a Windows 11 PC with AirPods Pro 3, however long after the old device let go it asked),
-         * and when the link itself comes up late (11 s, seen) its native take keeps trying until 14 s
-         * after it, 25 s at most: wait that long, plus a moment for the answer.
+         * A PC's take. On a PC with AMD Bluetooth audio offload (the rig's, 2 Dec), Windows swaps the
+         * earbuds' sound endpoint for its offload one 9–15 s after the link comes up, and connects
+         * their sound 20–21 s after that, by itself: 30–36 s after the link, and asking again doesn't
+         * hurry it. The native take waits up to 40 s after starting: wait that long, plus a moment
+         * for the answer. (On 17 Nov the same PC connected 10–13 s after asking; why is unknown.)
          */
-        const val PC_TAKE_TIMEOUT = 26_000L
+        const val PC_TAKE_TIMEOUT = 42_000L
 
         /** How long a take by a device of [kind] may run. */
         fun takeTimeout(kind: DeviceKind?): Long = if (kind == DeviceKind.PC) PC_TAKE_TIMEOUT else TAKE_TIMEOUT
