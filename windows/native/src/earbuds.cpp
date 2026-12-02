@@ -898,7 +898,12 @@ bool oneShot(IMMDevice* output, ULONG what) {
     }
 }
 
+/** The default output before hand-off made theirs the default (another device's, never theirs), to go back to when they leave. */
+std::wstring outputBefore;
+
 void makeDefault(std::wstring const& id) {
+    std::wstring now = defaultOutput();
+    if (!now.empty() && now != id && !isTheirs(now)) outputBefore = now;
     winrt::com_ptr<IPolicyConfig> policy;
     if (FAILED(CoCreateInstance(__uuidof(CPolicyConfigClient), nullptr, CLSCTX_ALL, __uuidof(IPolicyConfig), policy.put_void()))) return;
     policy->SetDefaultEndpoint(id.c_str(), eConsole);
@@ -1156,6 +1161,8 @@ void afterLink(BluetoothDevice const& device, winrt::event_token watch, bool up,
 void take() {
     if (taking) return;
     readRig();
+    // What was playing before they came, to go back to when they leave (Windows usually switches to them by itself).
+    if (std::wstring now = defaultOutput(); !now.empty() && !isTheirs(now)) outputBefore = now;
     takeStarted = Clock::now();
     linkedAfter = -1;
     linkSeenAt = -1;
@@ -1235,9 +1242,24 @@ void take() {
     });
 }
 
+/**
+ * Lets them go: the one-shot disconnect at each of their outputs that is up, looked up afresh (a
+ * connect a moment ago makes new endpoints, and one sent through an old handle never reached them:
+ * on the rig the PC kept the link and the output 18 s after letting go). Then, if the default
+ * output is still theirs, the one from before they came is the default again, as on a Mac, so
+ * nothing plays into an output that is leaving.
+ */
 void release() {
+    refreshOutputs();
     for (auto const& output : theirOutputs) {
         if (stateOf(output.get()) == DEVICE_STATE_ACTIVE) oneShot(output.get(), KSPROPERTY_ONESHOT_DISCONNECT);
+    }
+    if (!outputBefore.empty() && isTheirs(defaultOutput())) {
+        winrt::com_ptr<IMMDevice> before;
+        if (sound && SUCCEEDED(sound->GetDevice(outputBefore.c_str(), before.put())) && stateOf(before.get()) == DEVICE_STATE_ACTIVE) {
+            makeDefault(outputBefore);
+            log(L"let go: the output from before them is the default again");
+        }
     }
 }
 
