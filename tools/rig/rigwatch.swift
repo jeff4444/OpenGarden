@@ -320,7 +320,9 @@ func asked() -> [[String: Any]]? {
     return list
 }
 func number(_ value: Any?, _ fallback: Double, _ range: ClosedRange<Double>) -> Double {
-    min(max((value as? NSNumber)?.doubleValue ?? Double(value as? String ?? "") ?? fallback, range.lowerBound), range.upperBound)
+    // "nan" and "inf" parse as numbers and would pass a clamp: anything not finite is the fallback.
+    let given = (value as? NSNumber)?.doubleValue ?? Double(value as? String ?? "") ?? fallback
+    return min(max(given.isFinite ? given : fallback, range.lowerBound), range.upperBound)
 }
 // A Mac's tone: pulses of the note (0.6 s on, 0.4 s off) at a tenth of full scale, played by afplay.
 var playingTone: Process?
