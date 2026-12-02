@@ -1004,12 +1004,17 @@ Clock::time_point lastHold{};
 // For the test rig only: %LOCALAPPDATA%\OpenGarden\rig.json may set, for each take, how far apart
 // its one-shots go ("shotEvery", ms; 0 or less: just one), how long after the link the first one
 // goes ("shotFrom", ms), how often the link is held with a service query once it is up ("holdEvery",
-// ms; 0: not at all once it is up; -1: every 2 s until the first one-shot, then not at all) and how long after the link the take goes on ("linkedFor", ms),
+// ms; 0: not at all once it is up; -1: every 2 s until the first one-shot, then not at all), the
+// longest a take may go on ("takeMost", ms, up to 60 s; the core gives up on it at 26 s, but a late
+// success still reaches it), and whether the take lets go of its own Bluetooth device object at
+// the first one-shot, as a finished take does before the health check's connect ("release": true) and how long after the link the take goes on ("linkedFor", ms),
 // so these can be compared without a new build. Nothing else is read from it.
 long long shotEvery = SHOT_EVERY;
 long long shotFrom = SHOT_FROM;
 long long holdEvery = HOLD_EVERY;
 bool holdUntilShot = false;
+long long takeMost = TAKE_MOST;
+bool releaseAtShot = false;
 long long linkedFor = LINKED_FOR;
 bool singleShot = false;
 std::wstring rigNote; // what the rig set, at the start of the take's story
@@ -1021,6 +1026,8 @@ void readRig() {
     shotFrom = SHOT_FROM;
     holdEvery = HOLD_EVERY;
     holdUntilShot = false;
+    takeMost = TAKE_MOST;
+    releaseAtShot = false;
     linkedFor = LINKED_FOR;
     singleShot = false;
     rigNote.clear();
@@ -1037,6 +1044,14 @@ void readRig() {
     JsonObject rig;
     if (!JsonObject::TryParse(winrt::to_hstring(bytes), rig) || !rig) return;
     bool set = false;
+    if (rig.HasKey(L"takeMost")) {
+        takeMost = std::clamp(static_cast<long long>(number(rig, L"takeMost")), TAKE_FOR, 60000LL);
+        set = true;
+    }
+    if (rig.HasKey(L"release")) {
+        releaseAtShot = flag(rig, L"release");
+        set = true;
+    }
     if (rig.HasKey(L"shotEvery")) {
         double every = number(rig, L"shotEvery");
         if (every <= 0) singleShot = true;
@@ -1044,11 +1059,11 @@ void readRig() {
         set = true;
     }
     if (rig.HasKey(L"linkedFor")) {
-        linkedFor = std::clamp(static_cast<long long>(number(rig, L"linkedFor")), 5000LL, TAKE_MOST);
+        linkedFor = std::clamp(static_cast<long long>(number(rig, L"linkedFor")), 5000LL, takeMost);
         set = true;
     }
     if (rig.HasKey(L"shotFrom")) {
-        shotFrom = std::clamp(static_cast<long long>(number(rig, L"shotFrom")), 0LL, TAKE_MOST);
+        shotFrom = std::clamp(static_cast<long long>(number(rig, L"shotFrom")), 0LL, takeMost);
         set = true;
     }
     if (rig.HasKey(L"holdEvery")) {
@@ -1060,7 +1075,7 @@ void readRig() {
     if (set) {
         rigNote = L"rig: " + (singleShot ? std::wstring(L"one one-shot") : L"a one-shot every " + secondsText(shotEvery)) + L" from " + secondsText(shotFrom) +
                   L", the link held " + (holdUntilShot ? std::wstring(L"until the first one-shot") : holdEvery > 0 ? L"every " + secondsText(holdEvery) : std::wstring(L"only until it is up")) + L", until " + secondsText(linkedFor) +
-                  L" after the link; ";
+                  L" after the link (" + secondsText(takeMost) + L" at most)" + (releaseAtShot ? std::wstring(L", the take's own device let go at the first one-shot") : std::wstring()) + L"; ";
     }
 }
 
@@ -1151,11 +1166,18 @@ void waitForOutput() {
         } else {
             if (millisSince(takeStarted) >= firstShotAt && millisSince(lastShot) >= shotEvery && !(singleShot && shots > 0)) shoot();
             // Held until the link is up, then as the rig says (the built-in value holds it all along).
+            if (releaseAtShot && shots > 0 && linking) {
+                try {
+                    linking.ConnectionStatusChanged(linkWatch);
+                } catch (...) {
+                }
+                linking = nullptr; // holds stop with it
+            }
             bool holding = linkedAfter < 0 || (holdUntilShot ? shots == 0 : holdEvery > 0);
             if (holding && millisSince(lastHold) >= (holdEvery > 0 ? holdEvery : HOLD_EVERY)) holdLink();
         }
     }
-    long long deadline = linkedAfter < 0 ? TAKE_FOR : std::clamp(linkedAfter + linkedFor, TAKE_FOR, TAKE_MOST);
+    long long deadline = linkedAfter < 0 ? TAKE_FOR : std::clamp(linkedAfter + linkedFor, TAKE_FOR, takeMost);
     if (millisSince(takeStarted) > deadline) {
         bool came = !theirOutputs.empty() && stateOf(theirOutputs.front().get()) == DEVICE_STATE_ACTIVE;
         std::wstring holder = holderText();
