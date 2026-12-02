@@ -188,6 +188,13 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
         private set
 
     private val said = HashMap<String, Said>()
+    /**
+     * How the earbuds name each other member, as it last said. Kept after it falls silent: a PC
+     * says nothing between takes, then takes them without a word for a few seconds, and the device
+     * it takes from, still linked, learnt its tag as its own meanwhile (the rig, 2 Dec, on almost
+     * every PC take). A tag is one device's: a member saying it drops it from any other.
+     */
+    private val tagsOf = HashMap<String, String>()
     /** When each member was last heard saying it has them, for "the device that had them last". */
     private val heldAt = HashMap<String, Long>()
     private val overrule = Handoff.Overrule()
@@ -293,6 +300,10 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
                 ownTag = null
                 hands.note("check: ${member.take(6)} says the earbuds call it $tag, the name this device had learnt for itself; forgetting it")
             }
+        }
+        if (tag != null && member != me) {
+            tagsOf.values.removeAll { it == tag }
+            tagsOf[member] = tag
         }
         val before = said[member]
         if (before != null && before.state == state && now - before.at <= GAP) {
@@ -725,6 +736,7 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
         // PC's, and the PC, sure of it by its address, was told to forget it).
         val tag = named?.takeIf {
             seen.here && seen.holderIsMe != false && seen.outputHere != false && seen.audioUp != false &&
+                tagsOf.none { (member, other) -> member != me && other == it } &&
                 said.none { (member, word) -> member != me && word.tag == it }
         } ?: run {
             ownTagSeen = null
@@ -759,7 +771,7 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
         if (named == null) return null
         seen.holderIsMe?.let { return it }
         ownTag?.let { return it == named }
-        return if (said.values.any { it.tag == named }) false else null
+        return if (said.values.any { it.tag == named } || named in tagsOf.values) false else null
     }
 
     /**
@@ -1101,6 +1113,7 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
         meNamedSince = NONE
         overrule.reset()
         said.clear()
+        tagsOf.clear()
         heldAt.clear()
         staleTaking.clear()
         checks.forEach { it.forget() }

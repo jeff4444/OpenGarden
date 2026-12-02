@@ -236,9 +236,18 @@ def pctakes(devs):
     apart = GIVE_UP + 70  # 95 s at the usual 25 s
     last = -1e9
     for n in range(4):
-        time.sleep(max(0.0, last + apart - 14 - time.time()))  # bringing them to the 6a takes about 14 s
-        bring("6a", f"take {n + 1}: start on 6a")
-        time.sleep(max(0.0, last + apart - time.time()))
+        if args.quiet is None:
+            time.sleep(max(0.0, last + apart - 14 - time.time()))  # bringing them to the 6a takes about 14 s
+            bring("6a", f"take {n + 1}: start on 6a")
+            time.sleep(max(0.0, last + apart - time.time()))
+        else:
+            # --quiet: the PC plays that long after the 6a took them (a failed take still holds off the
+            # next for 60 s after it ends), to tell "since the link" from "since the PC lost them".
+            free_at = last + GIVE_UP + 65
+            time.sleep(max(0.0, free_at - args.quiet - 12 - time.time()))
+            bring("6a", f"take {n + 1}: start on 6a, {args.quiet:.0f} s before the PC plays")
+            had = time.time() - 6  # bring() waits 6 s after the 6a has them
+            time.sleep(max(0.0, max(had + args.quiet, free_at) - time.time()))
         last = time.time()
         play("pc", secs=GIVE_UP + 10)
         until_has("pc", last, f"take {n + 1}: 6a→pc")
@@ -403,6 +412,7 @@ def main():
     parser.add_argument("--worn", action="store_true", help="the person already has them in and said so: don't ask first")
     parser.add_argument("--wait", type=int, default=900, help="how long to wait for the person to start, in seconds")
     parser.add_argument("--give-up", type=float, default=GIVE_UP, help="how long a device gets to take them, in seconds")
+    parser.add_argument("--quiet", type=float, help="pctakes: seconds from the 6a having them to the PC playing (default: about 11)")
     parser.add_argument("--url", default=os.environ.get("RIG_URL", "http://127.0.0.1:8787"))
     parser.add_argument("--token", default=os.environ.get("RIG_TOKEN"))
     args = parser.parse_args()
