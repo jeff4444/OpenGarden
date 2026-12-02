@@ -527,6 +527,42 @@ class HandoffEngineTest {
     }
 
     @Test
+    fun `a leftover link dropping after they left a silent device doesn't hold off its next sound`() = with(Device(DeviceKind.PC)) {
+        // The rig, 2 Dec 13:40: the 6a took them from the quiet PC; the PC's leftover link
+        // dropped 17 s later and read as them leaving again, and the PC's 30 s tone 4.5 s after
+        // that never took them (the aftermath of a loss held it off).
+        connected()
+        pass(10_000)
+        here = false
+        holderSays(Beacon.State.BUSY)
+        pass(2_000, during = { holderSays(Beacon.State.BUSY) })
+        here = true
+        pass(15_000, during = { holderSays(Beacon.State.IDLE) })
+        here = false
+        did.clear()
+        pass(4_500, during = { holderSays(Beacon.State.IDLE) })
+        play()
+        pass(3_000, during = { holderSays(Beacon.State.IDLE) })
+        assertTrue(took(), "the PC's own sound takes them")
+    }
+
+    @Test
+    fun `sound that bursts out just after they leave mid-song doesn't take them back`() = with(Device(DeviceKind.PC)) {
+        // The device that took them plays (one that does nothing with them gives them back).
+        connected()
+        play()
+        pass(10_000)
+        here = false
+        holderSays(Beacon.State.BUSY)
+        pass(1_000, during = { holderSays(Beacon.State.BUSY) })
+        did.clear()
+        // The browser opens its paused output again on the speakers.
+        play()
+        pass(3_000, during = { holderSays(Beacon.State.BUSY) })
+        assertFalse(took())
+    }
+
+    @Test
     fun `a failed bring-over ahead of time doesn't make the person's own play wait`() = with(Device(DeviceKind.PC, settings = Handoff.Settings(follow = true))) {
         // A PC, 17 Nov: it tried to bring the AirPods over while Jeff used it (nothing playing),
         // that failed, and his press of play a moment later was told "didn't come" for a minute.
