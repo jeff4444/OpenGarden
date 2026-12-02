@@ -1203,13 +1203,19 @@ void quiet(bool on) {
 // What really sets the time on this PC (the rig, 2 Dec 2026, blocks F, F2 and H): its AirPods sound
 // goes through AMD's Bluetooth audio offload. 9 to 15 s after every link Windows takes their
 // classic stereo endpoint away and makes an "AMD Bluetooth Render Audio Device" one for them (the
-// same container), and it connects that one itself 20.0 to 20.9 s later, every time: with no
-// one-shot at all, with one, or with one every 3 s. A one-shot never brought it sooner. So a take
-// holds the link until Windows makes their output again (the swap), then holds nothing and sends
-// nothing, and waits; one backstop one-shot goes BACKSTOP after the swap if their output still
-// isn't there. A PC without the offload has no swap: there, one-shots go from SHOT_FROM after the
-// link, every SHOT_EVERY, as they did before (Sound settings' Connect is what reaches it). A take
-// with its link goes on until LINKED_FOR after it, TAKE_MOST at most; the core allows a PC 42 s.
+// same container), and it connected that one itself 20.0 to 20.9 s later, every time: with no
+// one-shot at all, with one, or with one every 3 s to their stereo output. But once their
+// hands-free link had been up with this PC (a call here first brought it up), Windows connected
+// their stereo output at the swap, 0.1 to 0.4 s after it, and brought hands-free back with it on
+// every connect after (sound 9 to 21 s into the take, 19 takes in a row); that lasted through their
+// hands-free link alone being dropped and through the AirPods going into their case. A reboot is
+// untested. So at the swap, if their hands-free microphone isn't up, the one-shot connect goes to
+// it (HFP_AT_SWAP): the first take was 14.8 s with it, and their sound stayed stereo. Otherwise the
+// take holds the link until the swap, then holds nothing and sends nothing, and waits; one backstop
+// one-shot goes BACKSTOP after the swap if their output still isn't there. A PC without the
+// offload has no swap: there, one-shots go from SHOT_FROM after the link, every SHOT_EVERY, as they
+// did before (Sound settings' Connect is what reaches it). A take with its link goes on until
+// LINKED_FOR after it, TAKE_MOST at most; the core allows a PC 42 s.
 constexpr long long TAKE_FOR = 14000;
 constexpr long long LINKED_FOR = 38000;
 constexpr long long TAKE_MOST = 40000;
@@ -1249,10 +1255,10 @@ bool holdUntilShot = false;
 long long takeMost = TAKE_MOST;
 bool releaseAtShot = false;
 bool queryViaWatch = false; // the take queries through the app's long-lived device, not one of its own
-// For the rig only, "hfpAtSwap": with a call going on here, Windows connected their sound the moment
-// it made their output again, not 20 s after (11.8 s in all, on the rig at 15:26 on 2 Dec). "shot":
-// the one-shot connect to their hands-free microphone at the swap; "call": a silent call (the
-// communications output and microphone running) through the take, as the rig's call does.
+// What brings their hands-free link up at the swap (see above): "shot", built in, the one-shot connect
+// to their hands-free microphone if it isn't up; the rig's rig.json "hfpAtSwap" may set "off", or
+// "call", a silent call (the communications output and microphone running) through the take, as
+// the rig's call does.
 std::wstring hfpAtSwap;
 long long linkedFor = LINKED_FOR;
 bool singleShot = false;
@@ -1269,7 +1275,7 @@ void readRig() {
     takeMost = TAKE_MOST;
     releaseAtShot = false;
     queryViaWatch = false;
-    hfpAtSwap.clear();
+    hfpAtSwap = L"shot";
     linkedFor = LINKED_FOR;
     singleShot = false;
     rigNote.clear();
@@ -1297,9 +1303,9 @@ void readRig() {
     if (rig.HasKey(L"hfpAtSwap")) {
         auto value = rig.GetNamedValue(L"hfpAtSwap");
         if (value.ValueType() == winrt::Windows::Data::Json::JsonValueType::String) hfpAtSwap = std::wstring(value.GetString());
-        else if (value.ValueType() == winrt::Windows::Data::Json::JsonValueType::Boolean && value.GetBoolean()) hfpAtSwap = L"shot";
-        if (hfpAtSwap != L"shot" && hfpAtSwap != L"call") hfpAtSwap.clear();
-        set = set || !hfpAtSwap.empty();
+        else if (value.ValueType() == winrt::Windows::Data::Json::JsonValueType::Boolean) hfpAtSwap = value.GetBoolean() ? L"shot" : L"off";
+        if (hfpAtSwap != L"shot" && hfpAtSwap != L"call") hfpAtSwap = L"off";
+        set = true;
     }
     if (rig.HasKey(L"release")) {
         releaseAtShot = flag(rig, L"release");
@@ -1330,7 +1336,7 @@ void readRig() {
                   L", the link held " + (holdUntilShot ? std::wstring(L"until the first one-shot") : holdEvery > 0 ? L"every " + secondsText(holdEvery) : std::wstring(L"only until it is up")) + L", until " + secondsText(linkedFor) +
                   L" after the link (" + secondsText(takeMost) + L" at most)" + (releaseAtShot ? std::wstring(L", the take's own device let go at the first one-shot") : std::wstring()) +
                   (queryViaWatch ? std::wstring(L", queried through the app's long-lived device") : std::wstring()) +
-                  (hfpAtSwap.empty() ? std::wstring() : L", hands-free at the swap: " + hfpAtSwap) + L"; ";
+                  (hfpAtSwap == L"shot" ? std::wstring() : L", hands-free at the swap: " + hfpAtSwap) + L"; ";
     }
 }
 
@@ -1516,11 +1522,12 @@ void waitForOutput() {
         } else if (std::any_of(stereoAtLink.begin(), stereoAtLink.end(),
                                [](std::wstring const& id) { return std::find(stereoIds.begin(), stereoIds.end(), id) == stereoIds.end(); })) {
             swapAfter = millisSince(takeStarted);
-            if (hfpAtSwap == L"shot") {
+            // Their hands-free link brought up, so Windows connects their stereo output now, not 20 s on.
+            if (hfpAtSwap == L"shot" && !theirMicUp()) {
                 auto mic = theirSleepingMic();
                 bool sent = mic && oneShot(mic.get(), KSPROPERTY_ONESHOT_RECONNECT);
-                note(mic ? (sent ? L"take: the one-shot to their hands-free microphone at the swap (rig)" : L"take: their hands-free microphone didn't take the one-shot at the swap (rig)")
-                         : L"take: no hands-free microphone of theirs listed at the swap (rig)");
+                note(mic ? (sent ? L"take: the one-shot to their hands-free microphone at the swap" : L"take: their hands-free microphone didn't take the one-shot at the swap")
+                         : L"take: no hands-free microphone of theirs listed at the swap");
             }
         }
     }
@@ -1543,7 +1550,8 @@ void waitForOutput() {
             bool relinking = swapAfter == -2;
             long long since = millisSince(takeStarted);
             if (swapped) {
-                // Windows connects them itself about 20 s after the swap: one backstop, if it hasn't by then.
+                // Windows connects them itself at the swap with their hands-free link up, else about 20 s
+                // after it: one backstop, if it hasn't by then.
                 if (!backstopSent && since >= swapAfter + BACKSTOP && millisSince(lastShot) >= 500) backstopSent = shoot();
             } else if (!relinking && since >= firstShotAt && millisSince(lastShot) >= shotEvery && !(singleShot && shots > 0)) {
                 shoot();

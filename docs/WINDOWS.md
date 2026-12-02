@@ -127,13 +127,19 @@ instead.) Uninstalling leaves the two registry keys behind, like the Send to ent
   before their sound comes, the take links again, holds it as at the start, and waits for the swap
   anew. Then their sound. On a PC whose Bluetooth audio goes through AMD's offload (this Zephyrus),
   Windows takes their classic stereo output away 9 to 15 s after the link and makes an "AMD
-  Bluetooth Render Audio Device" one for them, and connects it by itself 20 s after that (measured
-  on the test rig on 2 Dec 2026: 20.0 to 20.9 s, every time, whatever the PC sent). The Bluetooth
-  audio driver's one-shot connect (what the Connect button in Sound settings does) never brought
-  it sooner. So the take holds the link until that swap (a stereo output that was there at the
+  Bluetooth Render Audio Device" one for them (the swap: a stereo output that was there at the
   link going away; one coming back, as Windows does a while after another device took them,
-  isn't it), then waits, with one backstop one-shot
-  22 s after the swap if the sound still isn't there. A take there lasts about 30 s; it may go on
+  isn't it). It connected that one by itself 20 s after the swap (20.0 to 20.9 s on the test rig
+  on 2 Dec 2026, whatever the PC sent to their stereo output), until their hands-free link had
+  once been up with this PC (a call here first brought it up): from then on Windows connected
+  their stereo output at the swap, 0.1 to 0.4 s after it, and brought hands-free back with it on
+  every connect, 19 takes in a row at 9 to 21 s in all. That lasted through their hands-free
+  link alone being dropped and through the AirPods going into their case; a reboot is untested.
+  So at the swap, if their hands-free microphone isn't up, the take sends the audio driver's
+  one-shot connect (what Sound settings' Connect does) to it: the first take was 14.8 s with it,
+  and their sound stayed stereo (no hands-free output came up). After the swap the take waits,
+  with one backstop one-shot 22 s after it if the sound still isn't there. A take there lasted
+  about 30 s before; it may go on
   until 38 s after the link, 40 s at most, and the core allows a PC 42 s; or, if the AirPods
   only come over late (their broadcast first names the PC well into the take), until 38 s after
   that, a minute at most, as Windows brings their sound 25 to 35 s after they come. On a PC without the
