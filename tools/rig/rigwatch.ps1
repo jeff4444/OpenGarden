@@ -146,6 +146,14 @@ namespace Rig {
             PropVariant v; if (store.GetValue(ref key, out v) != 0) return 0;
             uint n = v.vt == 19 ? v.ui4 : 0; PropVariantClear(ref v); return n;
         }
+        /** Of two endpoint states, the livelier: active, then unplugged, disabled, notpresent (0: none yet). */
+        static int Livelier(int a, int b) {
+            int[] order = { 1, 8, 2, 4 };
+            int ia = Array.IndexOf(order, a), ib = Array.IndexOf(order, b);
+            if (ia < 0) return b;
+            if (ib < 0) return a;
+            return ia <= ib ? a : b;
+        }
         static string StateName(int state) {
             switch (state) { case 1: return "active"; case 2: return "disabled"; case 4: return "notpresent"; case 8: return "unplugged"; default: return "none"; }
         }
@@ -195,14 +203,16 @@ namespace Rig {
         /** What Windows says now, as the rig's "state" fields (strings; "true"/"false" for flags). */
         public static Dictionary<string, string> State() {
             var now = new Dictionary<string, string>();
-            string a2dp = "none", hfp = "none";
+            // Windows makes a new endpoint for them when it connects and leaves the old one "notpresent",
+            // so of all their stereo (or hands-free) endpoints, the liveliest one says how they are.
+            int a2dp = 0, hfp = 0;
             foreach (var d in All(Render, AllStates)) {
                 IPropertyStore store; d.OpenPropertyStore(0, out store);
                 if (Earbuds == System.Guid.Empty || GuidOf(store, Container) != Earbuds) continue;
                 int state; d.GetState(out state);
-                if (Number(store, FormFactor) == 3) a2dp = StateName(state); else hfp = StateName(state);
+                if (Number(store, FormFactor) == 3) a2dp = Livelier(a2dp, state); else hfp = Livelier(hfp, state);
             }
-            now["a2dp"] = a2dp; now["hfp"] = hfp;
+            now["a2dp"] = StateName(a2dp); now["hfp"] = StateName(hfp);
             now["out"] = Default(Render, Console); now["in"] = Default(Capture, Console);
             now["outc"] = Default(Render, Communications); now["inc"] = Default(Capture, Communications);
             IMMDevice output; bool playing = false;
