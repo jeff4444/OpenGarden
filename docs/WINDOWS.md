@@ -140,11 +140,14 @@ instead.) Uninstalling leaves the two registry keys behind, like the Send to ent
   the one-shot does nothing while another device holds them. Each take's stages and timings go into
   `handoff.log` (with the swap's time); one that failed while the broadcasts name another device
   says so, with the end of that device's address.
-- *Letting go*: the driver's one-shot disconnect. While stereo audio is streaming, Windows accepts
-  it but keeps the stereo connection (only the hands-free one goes), so a person sending them away
-  mid-song doesn't work yet. Then, if their output is still the default, the one from before they
-  came is the default again; if there was none (the app started with them already here), another
-  output that is up, the speakers first. The same goes as soon as they've gone by themselves
+- *Letting go*: the driver's one-shot disconnect. Windows accepts it but may keep the stereo
+  connection (only the hands-free one goes): on this PC, after a send-away, the link and their
+  stereo audio were still up 30 s later. So 1.5 s after it, if the link is still up, the PC drops
+  the link itself (the Bluetooth radio's disconnect, what Settings' Disconnect does), and the
+  stereo connection goes with it. Every default output that is theirs (media, console and
+  communications, which Windows also moves to them) goes back to the one from before they came;
+  if there was none (the app started with them already here), to another output that is up, the
+  speakers first. The same goes as soon as they've gone by themselves
   (their broadcast names another device, or their sound has been down a second): Windows kept
   them the default for about 20 s either way.
 - *What plays*: an app's sound session that isn't system sounds and isn't silent. A music or video

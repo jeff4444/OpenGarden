@@ -33,7 +33,9 @@
 //                                 played for 0.7 s (the decision may have read a moment-old sound)
 //   -> earbuds.took {ok, seconds, why, calledOff?}   why: which stage it got to, and how long each took;
 //                                 calledOff: a take for a sound that had already stopped, not begun (not a failure)
-//   earbuds.release {}            let them go
+//   earbuds.release {}            let them go: their audio, every default output that is theirs
+//                                 (console, media, communications), and a moment later the link
+//   -> earbuds.note {text}        what the native layer did on its own, for the hand-off log
 //   earbuds.repair {what}         put one missing piece right, as hand-off's health check asks (not
 //                                 while a take is going on): "audio" (their output isn't there: the
 //                                 audio driver's one-shot connect, with the link brought up first if
@@ -69,6 +71,10 @@
 #include <ksmedia.h>
 #include <bcrypt.h>
 #include <powrprof.h>
+#include <winioctl.h>
+#include <bluetoothapis.h>
+#include <bthdef.h>
+#include <bthioctl.h>
 
 #include <winrt/Windows.Devices.Bluetooth.h>
 #include <winrt/Windows.Devices.Bluetooth.Advertisement.h>
@@ -486,10 +492,18 @@ DWORD stateOf(IMMDevice* device) {
     return state;
 }
 
-std::wstring defaultOutput() {
+std::wstring defaultOutput(ERole role = eMultimedia) {
     winrt::com_ptr<IMMDevice> device;
-    if (!sound || FAILED(sound->GetDefaultAudioEndpoint(eRender, eMultimedia, device.put()))) return L"";
+    if (!sound || FAILED(sound->GetDefaultAudioEndpoint(eRender, role, device.put()))) return L"";
     return idOf(device.get());
+}
+
+/** For the hand-off log as well as the native log: what this layer did on its own. */
+void note(std::wstring const& text) {
+    log(text);
+    JsonObject o;
+    putText(o, L"text", text);
+    say(L"earbuds.note", o);
 }
 
 std::wstring textProperty(IPropertyStore* store, PROPERTYKEY const& key) {
@@ -1466,13 +1480,6 @@ void take() {
     });
 }
 
-/**
- * Lets them go: the one-shot disconnect at each of their outputs that is up, looked up afresh (a
- * connect a moment ago makes new endpoints, and one sent through an old handle never reached them:
- * on the rig the PC kept the link and the output 18 s after letting go). Then, if the default
- * output is still theirs, the one from before they came is the default again, as on a Mac, so
- * nothing plays into an output that is leaving.
- */
 /** The one-shot disconnect at each of their outputs that is up, looked up afresh. */
 void disconnectOutputs() {
     refreshOutputs();
@@ -1481,13 +1488,65 @@ void disconnectOutputs() {
     }
 }
 
+/**
+ * Every default output that is theirs (for media, the console, and calls: Windows makes them the
+ * communications output too, and that one was left on them after a send-away on the rig, 2 Dec)
+ * goes back to the output from before them. Says whether one did.
+ */
+bool outputsBack() {
+    std::vector<ERole> theirs;
+    for (ERole role : {eConsole, eMultimedia, eCommunications}) {
+        if (isTheirs(defaultOutput(role))) theirs.push_back(role);
+    }
+    if (theirs.empty()) return false;
+    std::wstring back = outputToGoBackTo();
+    if (back.empty()) return false;
+    winrt::com_ptr<IPolicyConfig> policy;
+    if (FAILED(CoCreateInstance(__uuidof(CPolicyConfigClient), nullptr, CLSCTX_ALL, __uuidof(IPolicyConfig), policy.put_void()))) return false;
+    for (ERole role : theirs) policy->SetDefaultEndpoint(back.c_str(), role);
+    return true;
+}
+
+/**
+ * Drops the Bluetooth link to them, every profile with it, as Settings' Disconnect does. The
+ * audio driver's one-shot disconnect alone left the link and their stereo audio up on this PC (a
+ * send-away on the rig, 2 Dec: both still up 30 s later). On a background thread; says how it went.
+ */
+void dropLink(uint64_t address) {
+    background([address] {
+        std::wstring how;
+        BLUETOOTH_FIND_RADIO_PARAMS params{sizeof(BLUETOOTH_FIND_RADIO_PARAMS)};
+        HANDLE radio = nullptr;
+        if (HBLUETOOTH_RADIO_FIND find = BluetoothFindFirstRadio(&params, &radio)) {
+            BluetoothFindRadioClose(find);
+            BTH_ADDR target = address;
+            DWORD returned = 0;
+            if (DeviceIoControl(radio, IOCTL_BTH_DISCONNECT_DEVICE, &target, sizeof(target), nullptr, 0, &returned, nullptr)) how = L"let go: their Bluetooth link dropped";
+            else how = L"let go: Windows refused to drop their Bluetooth link (error " + std::to_wstring(GetLastError()) + L")";
+            CloseHandle(radio);
+        } else {
+            how = L"let go: no Bluetooth radio to drop their link with";
+        }
+        post([how] { note(how); });
+    });
+}
+
+/**
+ * Lets them go: the one-shot disconnect at each of their outputs that is up, looked up afresh (a
+ * connect a moment ago makes new endpoints, and one sent through an old handle never reached them:
+ * on the rig the PC kept the link and the output 18 s after letting go). Then every default output
+ * that is still theirs goes back to the one from before they came, as on a Mac, so nothing plays
+ * into an output that is leaving; and 1.5 s later, if the link is still up, it is dropped.
+ */
 void release() {
     disconnectOutputs();
-    if (isTheirs(defaultOutput())) {
-        if (std::wstring back = outputToGoBackTo(); !back.empty()) {
-            makeDefault(back);
-            log(L"let go: the output from before them is the default again");
-        }
+    if (outputsBack()) note(L"let go: the output from before them is the default again");
+    // The link, once the audio has had a moment to go by itself.
+    if (paired) {
+        uint64_t address = paired->address;
+        after(1500, [address] {
+            if (!taking && linkState == 1 && paired && paired->address == address) dropLink(address);
+        });
     }
 }
 
@@ -1662,11 +1721,9 @@ void report() {
         static Clock::time_point leftAt{};
         if (isHere) leftAt = {};
         else if (wasHere) leftAt = Clock::now();
-        if (leftAt != Clock::time_point{} && !taking && isTheirs(defaultOutput()) && (outputUp() || millisSince(leftAt) >= 1000)) {
-            if (std::wstring back = outputToGoBackTo(); !back.empty()) {
-                makeDefault(back);
-                log(L"they went: the output from before them is the default again");
-            }
+        bool anyTheirs = isTheirs(defaultOutput()) || isTheirs(defaultOutput(eConsole)) || isTheirs(defaultOutput(eCommunications));
+        if (leftAt != Clock::time_point{} && !taking && anyTheirs && (outputUp() || millisSince(leftAt) >= 1000)) {
+            if (outputsBack()) note(L"they went: the output from before them is the default again");
             leftAt = {};
         }
         if (leftAt != Clock::time_point{} && millisSince(leftAt) > 30000) leftAt = {};

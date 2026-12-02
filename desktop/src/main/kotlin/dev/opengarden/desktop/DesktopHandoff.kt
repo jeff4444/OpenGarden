@@ -129,6 +129,8 @@ class DesktopHandoff(
             if (took["calledOff"]?.jsonPrimitive?.booleanOrNull == true) engine.takeCalledOff(why)
             else engine.takeEnded(took["ok"]?.jsonPrimitive?.boolean == true, detail)
         }
+        // What the native layer did on its own (an output put back, the link dropped), for the log.
+        native.on("earbuds.note") { message -> message["text"]?.jsonPrimitive?.contentOrNull?.let { hands.note(it) } }
         native.on("beacon.heard") { message ->
             val uuid = runCatching { UUID.fromString(message["uuid"]!!.jsonPrimitive.content) }.getOrNull() ?: return@on
             val (device, state) = listeningFor[uuid] ?: return@on
