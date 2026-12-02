@@ -1608,16 +1608,24 @@ void report() {
         putText(seen, L"address", addressText(paired->address));
         isHere = here();
         putFlag(seen, L"here", isHere);
-        // Gone to another device while Windows still lists their output (it keeps it for up to 20 s,
-        // and the default with it): the output from before they came is the default again at once,
-        // so nothing plays into an output that has left.
+        // Gone while their output is still the default: the output from before they came is the
+        // default again at once, so nothing plays into an output that has left. Windows keeps their
+        // output for up to 20 s after another device took them, and the default with it (the
+        // broadcast says they've gone at once); and with their sound already down it kept them the
+        // default for about 20 s too (on the rig, 2 Dec, as a phone took them). Sound down counts
+        // once it has been down a second; looked at until Windows would have moved it itself.
         static bool wasHere = false;
-        if (wasHere && !isHere && outputUp() && elsewhere() && isTheirs(defaultOutput())) {
+        static Clock::time_point leftAt{};
+        if (isHere) leftAt = {};
+        else if (wasHere) leftAt = Clock::now();
+        if (leftAt != Clock::time_point{} && !taking && isTheirs(defaultOutput()) && (outputUp() || millisSince(leftAt) >= 1000)) {
             if (std::wstring back = outputToGoBackTo(); !back.empty()) {
                 makeDefault(back);
-                log(L"they went to another device: the output from before them is the default again");
+                log(L"they went: the output from before them is the default again");
             }
+            leftAt = {};
         }
+        if (leftAt != Clock::time_point{} && millisSince(leftAt) > 30000) leftAt = {};
         wasHere = isHere;
         // For the health checks.
         int link = linkState.load();
