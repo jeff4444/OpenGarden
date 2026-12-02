@@ -31,6 +31,19 @@ import java.io.File
  * [dev.opengarden.core.HandoffLog]).
  */
 object HandoffLogShare {
+    /** Carries [offered]'s token, so OpenGarden's own share target knows the log came from here. */
+    const val EXTRA_TOKEN = "dev.opengarden.handofflog.TOKEN"
+
+    /**
+     * The log copy last offered, and its one-time token. OpenGarden's share target refuses the app's
+     * own files (no other app may get it to send them); this one, offered by the person just now
+     * from this app, it takes, so the log can go straight to one of their computers.
+     */
+    @Volatile private var offered: Pair<android.net.Uri, String>? = null
+
+    /** Whether [uri] is the log this app just offered, with its [token]. */
+    fun isOffered(uri: android.net.Uri, token: String?): Boolean = offered?.let { it.first == uri && it.second == token } == true
+
     /** The log's files, oldest first: the earlier one ("handoff.log.1") and the current one. */
     fun files(context: Context): List<File> {
         val log = File(context.noBackupFilesDir, "handoff.log")
@@ -53,9 +66,12 @@ object HandoffLogShare {
             return
         }
         val uri = FileProvider.getUriForFile(context, "${context.packageName}.provider", copy)
+        val token = java.util.UUID.randomUUID().toString()
+        offered = uri to token
         val send = Intent(Intent.ACTION_SEND)
             .setType("text/plain")
             .putExtra(Intent.EXTRA_STREAM, uri)
+            .putExtra(EXTRA_TOKEN, token)
             .putExtra(Intent.EXTRA_SUBJECT, "OpenGarden hand-off log")
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         context.startActivity(Intent.createChooser(send, "Share hand-off log").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))

@@ -98,7 +98,10 @@ class ShareActivity : ComponentActivity() {
             choose.launch(arrayOf("*/*"))
             return
         }
-        val shared = shared(intent).filter { it !is Shared.Stream || Shared.allowed(this, it.uri) }
+        // Not the app's own files (no other app may get it to send them), except the hand-off log
+        // the person just shared from this app.
+        val logToken = intent.getStringExtra(dev.opengarden.app.HandoffLogShare.EXTRA_TOKEN)
+        val shared = shared(intent).filter { it !is Shared.Stream || Shared.allowed(this, it.uri) || dev.opengarden.app.HandoffLogShare.isOffered(it.uri, logToken) }
         if (shared.isEmpty()) {
             Toast.makeText(this, "There’s nothing OpenGarden can send in what was shared.", Toast.LENGTH_LONG).show()
             finish()
