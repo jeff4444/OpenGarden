@@ -434,6 +434,34 @@ class HandoffEngineTest {
     }
 
     @Test
+    fun `a Mac taking them from an idle Mac says so, and the idle Mac lets go at once`() {
+        // The rig, 2 Dec 15:07: a MacBook's take connected in 0.9 s, but their broadcast went on
+        // naming the idle MacBook, which never let go; the take was given up.
+        with(Device(DeviceKind.MAC)) {
+            pass(500, during = { holderSays(Beacon.State.IDLE, DeviceKind.MAC) })
+            play()
+            pass(3_000, during = { holderSays(Beacon.State.IDLE, DeviceKind.MAC) })
+            assertTrue(took())
+            assertTrue("say TAKING" in did, "it says it is taking them")
+        }
+        with(Device(DeviceKind.MAC)) {
+            connected()
+            pass(2_000)
+            pass(500, during = { engine.heard("mac", DeviceKind.MAC, Beacon.State.TAKING, now) })
+            assertTrue("release" in did, "it lets go without waiting for the other to have them")
+        }
+        // A phone or a PC taking them: let go only once it has them (macOS grabs free earbuds).
+        with(Device(DeviceKind.MAC)) {
+            connected()
+            pass(2_000)
+            pass(500, during = { engine.heard("pc", DeviceKind.PC, Beacon.State.TAKING, now) })
+            assertFalse("release" in did)
+            pass(500, during = { engine.heard("pc", DeviceKind.PC, Beacon.State.BUSY, now) })
+            assertTrue("release" in did)
+        }
+    }
+
+    @Test
     fun `a call here takes them at once, except from another call`() {
         with(Device(DeviceKind.PHONE)) { host = PLAYING; pass(60_000); callHere = true; pass(200); assertTrue(took()) }
         with(Device(DeviceKind.PHONE)) { host = CALL; pass(500); callHere = true; pass(2_000); assertFalse(took()) }
