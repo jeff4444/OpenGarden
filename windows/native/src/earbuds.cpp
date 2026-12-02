@@ -29,7 +29,8 @@
 //   earbuds.take {forSound?}      connect them here and make them the sound output; forSound: the take is
 //                                 for a sound here, so it ends at once, not taken, if nothing has
 //                                 played for 0.7 s (the decision may have read a moment-old sound)
-//   -> earbuds.took {ok, seconds, why}   why: which stage it got to, and how long each took
+//   -> earbuds.took {ok, seconds, why, calledOff?}   why: which stage it got to, and how long each took;
+//                                 calledOff: a take for a sound that had already stopped, not begun (not a failure)
 //   earbuds.release {}            let them go
 //   earbuds.repair {what}         put one missing piece right, as hand-off's health check asks (not
 //                                 while a take is going on): "audio" (their output isn't there: the
@@ -1056,7 +1057,8 @@ std::wstring takeStory() {
     return story;
 }
 
-void finishTake(bool ok, std::wstring const& why) {
+/** The take is over: [calledOff], it was called off before it began (not a failure: the sound it was for had stopped). */
+void finishTake(bool ok, std::wstring const& why, bool calledOff = false) {
     taking = false;
     if (linking) {
         try {
@@ -1069,6 +1071,7 @@ void finishTake(bool ok, std::wstring const& why) {
     putFlag(o, L"ok", ok);
     putNumber(o, L"seconds", millisSince(takeStarted) / 1000.0);
     putText(o, L"why", why);
+    if (calledOff) putFlag(o, L"calledOff", true);
     say(L"earbuds.took", o);
 }
 
@@ -1532,7 +1535,7 @@ void registerEarbuds() {
         // A take for a sound here, decided on a reading that may be a moment old: not if it has stopped since.
         if (flag(ask, L"forSound") && !taking && (lastSound == Clock::time_point{} || millisSince(lastSound) > 700)) {
             takeStarted = Clock::now();
-            finishTake(false, L"the sound here had stopped before the take began");
+            finishTake(false, L"the sound here had stopped before the take began", true);
         } else {
             take();
         }
