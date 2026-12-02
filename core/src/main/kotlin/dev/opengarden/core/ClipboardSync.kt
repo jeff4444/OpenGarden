@@ -115,6 +115,13 @@ class ClipboardSync(private val member: Member, private val local: Local) : Memb
     private val asleep = HashSet<String>()
     private val sending = ConcurrentHashMap<Pair<String, Long>, Boolean>()
     private val senders = Executors.newCachedThreadPool { Thread(it, "clipboard-send").apply { isDaemon = true } }
+    /**
+     * Sends what this device holds, in order, off the caller's thread. Platforms set [awake] and
+     * [enabled] from their main thread, where Android forbids writing to the network: the 6a's app
+     * died on every screen on and off (the rig, 2 Dec, NetworkOnMainThreadException), and a slow
+     * link would stall a Mac's or PC's screens as well.
+     */
+    private val tellers = Executors.newSingleThreadExecutor { Thread(it, "clipboard-tell").apply { isDaemon = true } }
 
     init {
         local.clips.mkdirs()
@@ -289,8 +296,10 @@ class ClipboardSync(private val member: Member, private val local: Local) : Memb
 
     private fun tellAll() = member.state.linked.forEach(::tell)
 
+    /** Tells [to] what this device holds as of now; the message itself goes out on [tellers]. */
     private fun tell(to: String) {
-        member.send(to, CHANNEL, message(HOLD, json.encodeToString(Hold(stamp.id, stamp.time, enabled && held != null, awake, enabled))))
+        val body = message(HOLD, json.encodeToString(Hold(stamp.id, stamp.time, enabled && held != null, awake, enabled)))
+        tellers.execute { member.send(to, CHANNEL, body) }
     }
 
     // (A member from before "sharing" was said is taken to be sharing.)
