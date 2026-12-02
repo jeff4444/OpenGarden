@@ -409,9 +409,12 @@ def sendaway(devs):
     bring("pc", "start on the PC")
     play("pc", secs=120)
     time.sleep(4)
-    person("On the PC: OpenGarden's earbuds menu, Send them away (or Let go).", "sendaway")
+    person("On the PC: OpenGarden's tray panel, under the AirPods, Let them go.", "sendaway")
     start = time.time()
-    while time.time() - start < 15 and "pc" in holders():
+    # The PC puts its own output back at once and drops their link about 1.5 s later (its b6d2d75), so
+    # wait for both: on 2 Dec at 17:26:58 this judged the instant Done came, with the link still up, and
+    # called a send-away that worked (link down 1.5 s later, hands-free 1.8 s) a failure.
+    while time.time() - start < 15 and ("pc" in holders() or state()["devices"].get("pc", {}).get("bt") == "connected"):
         time.sleep(0.25)
     s = state()["devices"].get("pc", {})
     result("send away from the PC mid-song", "pass" if "pc" not in holders() and s.get("bt") != "connected" else "fail",
