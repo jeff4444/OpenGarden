@@ -103,7 +103,19 @@ instead.) Uninstalling leaves the two registry keys behind, like the Send to ent
   them: the end of its Bluetooth address, in the encrypted part. That counts more than Windows'
   own word: Windows keeps the AirPods' output up for a long while after another device took them
   (19 s seen, with a Mac), while the broadcast says so at once. So the PC is only "here" while the
-  broadcasts, since the output came up, don't name another device, and a take only succeeds then.
+  broadcasts, since the output came up, don't name another device twice in a row (one broadcast
+  during a call once named a device that wasn't there), and a take only succeeds then.
+- *Checking itself*: the native layer also reports the earbuds' Bluetooth link (Windows'
+  connection status, kept current by listening for its changes), whether their sound output is
+  there, whether it is the default, and whether hand-off has silenced the speakers. The core's
+  health checks use these, and when a gap lasts, ask for it to be put right: the one-shot connect
+  for their sound (with the link brought up first, if it is down), or making them the output.
+- *A call here*: one app (not OpenGarden) with a running sound session on a microphone and on an
+  output at once, as Meet in Chrome or Edge, Teams and Zoom do; a microphone alone (voice typing,
+  a recorder) isn't a call. A call takes the earbuds from an idle device. While it goes on with
+  them here, their hands-free microphone is the default (Windows only switches the output by
+  itself), once per call, so one the person picks during it stays; the one from before comes back
+  when it ends, even after a crash (kept in `call-microphone.txt` until then).
 - *Taking*: first a Bluetooth link to them (an uncached service query makes Windows open one). The
   AirPods drop the device that had them about half a second later, and the link counts as a
   source, so a Mac's Smart Routing leaves them alone; a query every 2 s keeps Windows from closing

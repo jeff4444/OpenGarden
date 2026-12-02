@@ -2,21 +2,42 @@
 // go, pausing, keeping the speakers quiet, and the beacons devices tell each other with. No rules
 // here: when to do any of it is the shared core's HandoffEngine. The same commands as the Mac's:
 //
-//   earbuds.watch {addresses?, keys?, encs?, self?}  start reporting. addresses: the garden's AirPods,
-//                                 to pick which paired ones are meant; keys: their identity keys (hex),
-//                                 to tell their broadcasts from anyone else's; encs: their encryption
-//                                 keys (hex), to read who has them from those broadcasts; self: the
-//                                 app's pid, whose own sounds aren't the person playing something
-//   -> earbuds.seen {found, name, address, here, heardAgo, worn, state, holder, holderIsMe, playing, media, sinceInput, bluetooth}
+//   earbuds.watch {addresses?, keys?, encs?, self?, observe?}  start reporting. addresses: the garden's
+//                                 AirPods, to pick which paired ones are meant; keys: their identity keys
+//                                 (hex), to tell their broadcasts from anyone else's; encs: their
+//                                 encryption keys (hex), to read who has them from those broadcasts;
+//                                 self: the app's pid, whose own sounds aren't the person playing
+//                                 something; observe (on the first watch only): only watch and report,
+//                                 as the test rig's copy beside the app does, never changing the microphone
+//   -> earbuds.seen {found, name, address, here, heardAgo, worn, state, flags, lid, holder, holderIsMe, playing,
+//                    media, call, sinceInput, bluetooth, link, audio, output, quieted}
 //                                 ten times a second: everything the engine needs to see. playing:
 //                                 a sound of the person's in the last moment (never Windows' own
 //                                 chimes); media: one of those from an app for music or video (a
 //                                 browser, a player, OpenGarden's own Media), which may take the
-//                                 earbuds at once, where any other sound must go on a while first
+//                                 earbuds at once, where any other sound must go on a while first;
+//                                 call: an app (not OpenGarden) both listening to a microphone and
+//                                 playing sound, as a call does (listening alone, as voice typing or
+//                                 a recorder does, isn't one); while there is one and they're here,
+//                                 their microphone is the default, and the one before comes back
+//                                 after it. flags, lid: their broadcast's status and lid bytes as
+//                                 they are, for diagnostics. For the health checks: link, Windows'
+//                                 Bluetooth connection to them is up (missing until it is known);
+//                                 audio, one of their sound outputs is there; output, the default
+//                                 output is theirs; quieted, this PC's speakers are silenced by
+//                                 hand-off
 //   earbuds.take {}               connect them here and make them the sound output
 //   -> earbuds.took {ok, seconds, why}   why: which stage it got to, and how long each took
 //   earbuds.release {}            let them go
+//   earbuds.repair {what}         put one missing piece right, as hand-off's health check asks (not
+//                                 while a take is going on): "audio" (their output isn't there: the
+//                                 audio driver's one-shot connect, with the link brought up first if
+//                                 it is down), "route" (their output is there but isn't the default:
+//                                 made the default); "control" and "forget" are a phone's, and do
+//                                 nothing here
 //   media.pause {}                pause what is playing
+//   media.play {}                 carry on what media.pause paused (the earbuds came back)
+//   -> {ok}
 //   speakers.quiet {on}           silence this PC's own speakers, or let them sound again
 //   beacon.say {uuid?}            broadcast this (nothing, if missing)
 //   beacon.listen {uuids}         report these when heard
@@ -113,6 +134,11 @@ struct Advert {
     Clock::time_point at{};
     /** The end of the Bluetooth address of the device that has them now, from the encrypted part (with an encryption key). */
     std::optional<std::array<uint8_t, 3>> holder;
+    /** How many broadcasts in a row have named [holder]. */
+    int sameHolder = 0;
+    /** The broadcast's status byte (which bud is in an ear or the case) and lid byte, as they are, for diagnostics. */
+    int flags = 0;
+    int lid = 0;
 };
 std::mutex advertLock;
 std::optional<Advert> advert;
@@ -135,9 +161,22 @@ std::optional<winrt::guid> saying;
 winrt::com_ptr<IMMDeviceEnumerator> sound;
 std::vector<winrt::com_ptr<IMMDevice>> theirOutputs; // the AirPods' outputs, headphones first
 std::vector<winrt::com_ptr<IAudioSessionManager2>> activeOutputs;
+std::vector<winrt::com_ptr<IAudioSessionManager2>> activeInputs; // microphones in use, for telling a call
 Clock::time_point lastSound{};
 std::wstring quieted;
 int quietTries = 0;
+
+// The paired AirPods' Bluetooth device, kept for its link (the health checks' "link"): Windows says
+// when it changes, as long as something listens.
+BluetoothDevice linkDevice{nullptr}; // main thread
+winrt::event_token linkToken{};
+bool linkPending = false;
+std::atomic<uint64_t> linkAddress{0};
+std::atomic<int> linkState{-1}; // -1 not known yet, 0 down, 1 up; any thread
+
+// What media.pause paused (each app's ID in the system media controls), for media.play.
+std::mutex pausedLock;
+std::vector<std::wstring> pausedApps;
 
 bool taking = false;
 Clock::time_point takeStarted{};
@@ -280,10 +319,13 @@ void heardApple(std::vector<uint8_t> const& d, uint64_t from, int rssi) {
     // Either bud in an ear: bits 1 and 3 of the status byte, whichever is the primary.
     uint8_t status = d[5];
     Advert heard{(status & 0x0A) != 0, d[10], rssi, Clock::now()};
+    heard.flags = status;
+    heard.lid = d[8];
     // Who has them: bytes 4 to 6 of the last 16, decrypted with their encryption key.
     if (!encs.empty()) {
         auto plain = decrypt(encs.front(), d.data() + d.size() - 16);
         heard.holder = std::array<uint8_t, 3>{plain[4], plain[5], plain[6]};
+        heard.sameHolder = advert && advert->holder == heard.holder ? advert->sameHolder + 1 : 1;
     }
     advert = heard;
 }
@@ -449,6 +491,25 @@ std::wstring textProperty(IPropertyStore* store, PROPERTYKEY const& key) {
     return text;
 }
 
+/** Whether a sound endpoint is the paired AirPods': the same container, or failing that the same name. */
+bool belongsToThem(IMMDevice* device) {
+    if (!paired) return false;
+    winrt::com_ptr<IPropertyStore> store;
+    if (FAILED(device->OpenPropertyStore(STGM_READ, store.put()))) return false;
+    bool same = false;
+    PROPVARIANT value;
+    PropVariantInit(&value);
+    if (paired->hasContainer && SUCCEEDED(store->GetValue(PKEY_Device_ContainerId, &value)) && value.vt == VT_CLSID && value.puuid) {
+        same = memcmp(value.puuid, &paired->container, sizeof(GUID)) == 0;
+    }
+    PropVariantClear(&value);
+    if (!same) same = !paired->name.empty() && textProperty(store.get(), PKEY_DeviceInterface_FriendlyName) == paired->name;
+    return same;
+}
+
+/** Their microphone (the hands-free one), refreshed with the outputs. */
+winrt::com_ptr<IMMDevice> theirMic;
+
 /** Every 2 s on the main thread: which outputs are the AirPods', and which outputs are in use. */
 void refreshOutputs() {
     if (!sound) {
@@ -468,18 +529,10 @@ void refreshOutputs() {
             winrt::com_ptr<IAudioSessionManager2> sessions;
             if (SUCCEEDED(device->Activate(__uuidof(IAudioSessionManager2), CLSCTX_ALL, nullptr, sessions.put_void()))) active.push_back(sessions);
         }
-        if (!paired) continue;
+        if (!belongsToThem(device.get())) continue;
         winrt::com_ptr<IPropertyStore> store;
         if (FAILED(device->OpenPropertyStore(STGM_READ, store.put()))) continue;
-        bool same = false;
         PROPVARIANT value;
-        PropVariantInit(&value);
-        if (paired->hasContainer && SUCCEEDED(store->GetValue(PKEY_Device_ContainerId, &value)) && value.vt == VT_CLSID && value.puuid) {
-            same = memcmp(value.puuid, &paired->container, sizeof(GUID)) == 0;
-        }
-        PropVariantClear(&value);
-        if (!same) same = !paired->name.empty() && textProperty(store.get(), PKEY_DeviceInterface_FriendlyName) == paired->name;
-        if (!same) continue;
         PropVariantInit(&value);
         int form = 0;
         if (SUCCEEDED(store->GetValue(PKEY_AudioEndpoint_FormFactor, &value)) && value.vt == VT_UI4) form = static_cast<int>(value.ulVal);
@@ -491,6 +544,23 @@ void refreshOutputs() {
     theirOutputs.clear();
     for (auto& [rank, device] : theirs) theirOutputs.push_back(device);
     activeOutputs = active;
+    // The microphones (any of them: a call may use the PC's own, or theirs), for telling a call; and theirs.
+    std::vector<winrt::com_ptr<IAudioSessionManager2>> inputs;
+    winrt::com_ptr<IMMDevice> mic;
+    winrt::com_ptr<IMMDeviceCollection> captures;
+    if (SUCCEEDED(sound->EnumAudioEndpoints(eCapture, DEVICE_STATE_ACTIVE, captures.put()))) {
+        UINT inputCount = 0;
+        captures->GetCount(&inputCount);
+        for (UINT i = 0; i < inputCount; i++) {
+            winrt::com_ptr<IMMDevice> device;
+            if (FAILED(captures->Item(i, device.put()))) continue;
+            winrt::com_ptr<IAudioSessionManager2> sessions;
+            if (SUCCEEDED(device->Activate(__uuidof(IAudioSessionManager2), CLSCTX_ALL, nullptr, sessions.put_void()))) inputs.push_back(sessions);
+            if (!mic && belongsToThem(device.get())) mic = device;
+        }
+    }
+    activeInputs = inputs;
+    theirMic = mic;
 }
 
 /** When their output here last came up (main thread): a broadcast from before then says nothing about it. */
@@ -508,12 +578,14 @@ bool outputUp() {
  * Whether the AirPods' own broadcast, heard since their output here came up, says another device
  * has them. Windows keeps that output for a long while after another device took them (19 s seen,
  * with a Mac), but the broadcast says so at once; and when they come here, it says this PC a
- * moment before the output shows (0.3 to 1.4 s seen). False when it can't say: without their
- * encryption key, or before this PC's own address is known.
+ * moment before the output shows (0.3 to 1.4 s seen). It must name the same other device twice in
+ * a row: during a call one broadcast once named a device that wasn't there ("d68f93", 2 Dec 2026),
+ * while the AirPods stayed here. False when it can't say: without their encryption key, or before
+ * this PC's own address is known.
  */
 bool elsewhere() {
     std::lock_guard<std::mutex> lock(advertLock);
-    return advert && advert->holder && ownTail && advert->at >= outputUpSince && *advert->holder != *ownTail;
+    return advert && advert->holder && ownTail && advert->at >= outputUpSince && *advert->holder != *ownTail && advert->sameHolder >= 2;
 }
 
 /** The end of the address of the device their broadcast says has them, "3c:a7:23" (or empty). */
@@ -627,6 +699,166 @@ bool playing() {
     }
     // A song's quiet moments are still the song.
     return lastSound != Clock::time_point{} && millisSince(lastSound) < 1500;
+}
+
+/** The processes with a running session on any of [managers] (system sounds left out). */
+std::set<DWORD> runningSessions(std::vector<winrt::com_ptr<IAudioSessionManager2>> const& managers) {
+    std::set<DWORD> found;
+    for (auto const& manager : managers) {
+        winrt::com_ptr<IAudioSessionEnumerator> sessions;
+        if (FAILED(manager->GetSessionEnumerator(sessions.put()))) continue;
+        int count = 0;
+        sessions->GetCount(&count);
+        for (int i = 0; i < count; i++) {
+            winrt::com_ptr<IAudioSessionControl> session;
+            if (FAILED(sessions->GetSession(i, session.put()))) continue;
+            AudioSessionState state;
+            if (FAILED(session->GetState(&state)) || state != AudioSessionStateActive) continue;
+            auto described = session.try_as<IAudioSessionControl2>();
+            if (!described || described->IsSystemSoundsSession() == S_OK) continue;
+            DWORD pid = 0;
+            if (SUCCEEDED(described->GetProcessId(&pid)) && pid != 0) found.insert(pid);
+        }
+    }
+    return found;
+}
+
+/**
+ * Whether the person is on a call here: one process (not OpenGarden's: this one, the app, or its
+ * Media) listening to a microphone and playing sound at once, as a call does whether anyone is
+ * talking or not. Chrome and Edge do both in their one audio process, Teams and Zoom in theirs.
+ * Listening alone (voice typing, a recorder) isn't a call. Looked at twice a second.
+ */
+bool calling() {
+    static Clock::time_point lookedAt{};
+    static bool was = false;
+    if (lookedAt != Clock::time_point{} && millisSince(lookedAt) < 500) return was;
+    lookedAt = Clock::now();
+    was = false;
+    auto listening = runningSessions(activeInputs);
+    if (listening.empty()) return was;
+    auto sounding = runningSessions(activeOutputs);
+    DWORD self = GetCurrentProcessId();
+    for (DWORD pid : listening) {
+        if (pid == self || (appPid && pid == appPid) || !sounding.count(pid)) continue;
+        if (programOf(pid) == L"opengarden-media") continue;
+        was = true;
+        break;
+    }
+    return was;
+}
+
+// ---- Their microphone on a call ----
+//
+// Windows makes the AirPods the sound output when they come, but leaves the microphone as it was:
+// a call that brought them here went on with the PC's own microphone (Meet in Chrome, 2 Dec 2026).
+// So for a call, their hands-free microphone becomes the default (console and communications),
+// once per call (one the person picks during it stays), and the ones before come back after it. What
+// to put back is kept in a file, so it comes back even if the app stopped or crashed meanwhile.
+
+std::wstring defaultInput(ERole role) {
+    winrt::com_ptr<IMMDevice> device;
+    if (!sound || FAILED(sound->GetDefaultAudioEndpoint(eCapture, role, device.put()))) return L"";
+    return idOf(device.get());
+}
+
+void makeDefaultFor(std::wstring const& id, std::initializer_list<ERole> roles) {
+    winrt::com_ptr<IPolicyConfig> policy;
+    if (FAILED(CoCreateInstance(__uuidof(CPolicyConfigClient), nullptr, CLSCTX_ALL, __uuidof(IPolicyConfig), policy.put_void()))) return;
+    for (ERole role : roles) policy->SetDefaultEndpoint(id.c_str(), role);
+}
+
+std::wstring micFile() {
+    wchar_t base[MAX_PATH];
+    DWORD got = GetEnvironmentVariableW(L"LOCALAPPDATA", base, MAX_PATH);
+    if (got == 0 || got >= MAX_PATH) return L"";
+    return std::wstring(base) + L"\\OpenGarden\\call-microphone.txt";
+}
+
+/** What a call changed: the microphones before it (console, communications), and theirs. Empty if nothing. */
+std::vector<std::wstring> readMicFile() {
+    std::vector<std::wstring> lines;
+    std::wstring path = micFile();
+    HANDLE file = path.empty() ? INVALID_HANDLE_VALUE : CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (file == INVALID_HANDLE_VALUE) return lines;
+    std::wstring text(4096, L'\0');
+    DWORD read = 0;
+    ReadFile(file, text.data(), static_cast<DWORD>(text.size() * sizeof(wchar_t)), &read, nullptr);
+    CloseHandle(file);
+    text.resize(read / sizeof(wchar_t));
+    size_t start = 0;
+    while (start <= text.size()) {
+        size_t end = text.find(L'\n', start);
+        if (end == std::wstring::npos) end = text.size();
+        lines.push_back(text.substr(start, end - start));
+        start = end + 1;
+    }
+    return lines;
+}
+
+void writeMicFile(std::wstring const& console, std::wstring const& communications, std::wstring const& theirs) {
+    std::wstring path = micFile();
+    if (path.empty()) return;
+    HANDLE file = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);
+    if (file == INVALID_HANDLE_VALUE) return;
+    std::wstring text = console + L"\n" + communications + L"\n" + theirs;
+    DWORD written = 0;
+    WriteFile(file, text.data(), static_cast<DWORD>(text.size() * sizeof(wchar_t)), &written, nullptr);
+    CloseHandle(file);
+}
+
+/** Their microphone is the default for the call in progress (or was, when the app last stopped). */
+bool micForCall = false;
+
+/** Only watching (the test rig's copy, beside the app's): never changes the microphone. */
+bool observing = false;
+
+/** After a call: the microphones from before it come back, where theirs is still the default. */
+void restoreMic() {
+    micForCall = false;
+    auto lines = readMicFile();
+    std::wstring path = micFile();
+    if (!path.empty()) DeleteFileW(path.c_str());
+    if (lines.size() < 3) return;
+    std::wstring const& theirs = lines[2];
+    bool restored = false;
+    if (!lines[0].empty() && defaultInput(eConsole) == theirs) {
+        makeDefaultFor(lines[0], {eConsole, eMultimedia});
+        restored = true;
+    }
+    if (!lines[1].empty() && defaultInput(eCommunications) == theirs) {
+        makeDefaultFor(lines[1], {eCommunications});
+        restored = true;
+    }
+    if (restored) log(L"the call ended: the microphone from before it is the default again");
+}
+
+/** Twice a second: a call with them here makes their microphone the default; its end puts the old one back. */
+void followCall(bool call, bool isHere) {
+    if (call && !micForCall) {
+        if (!isHere || !theirMic) return;
+        micForCall = true;
+        std::wstring theirs = idOf(theirMic.get());
+        std::wstring console = defaultInput(eConsole);
+        std::wstring communications = defaultInput(eCommunications);
+        if (console == theirs && communications == theirs) return;
+        writeMicFile(console, communications, theirs);
+        makeDefaultFor(theirs, {eConsole, eMultimedia, eCommunications});
+        log(L"a call: their microphone is the default now");
+    } else if (!call && micForCall) {
+        restoreMic();
+    }
+}
+
+/** Whether the default output is theirs. Looked at twice a second. */
+bool outputTheirs() {
+    static Clock::time_point lookedAt{};
+    static bool was = false;
+    if (lookedAt != Clock::time_point{} && millisSince(lookedAt) < 500) return was;
+    lookedAt = Clock::now();
+    std::wstring out = defaultOutput();
+    was = !out.empty() && isTheirs(out);
+    return was;
 }
 
 /** Asks the Bluetooth audio driver behind [output] to connect (or disconnect) the device, as Sound settings' Connect does. */
@@ -932,6 +1164,83 @@ void release() {
     }
 }
 
+// ---- Their link, and putting right ----
+
+/** Main thread. Keeps one Bluetooth device for the paired AirPods, listening for their link to come and go. */
+void watchLink() {
+    uint64_t address = paired ? paired->address : 0;
+    if (address == linkAddress && (linkDevice || linkPending || !address)) return;
+    if (linkDevice) {
+        try {
+            linkDevice.ConnectionStatusChanged(linkToken);
+        } catch (...) {
+        }
+        linkDevice = nullptr;
+    }
+    linkAddress = address;
+    linkState = -1;
+    if (!address) return;
+    linkPending = true;
+    background([address] {
+        BluetoothDevice device{nullptr};
+        winrt::event_token token{};
+        try {
+            device = BluetoothDevice::FromBluetoothAddressAsync(address).get();
+            if (device) {
+                token = device.ConnectionStatusChanged([address](BluetoothDevice const& changed, auto const&) {
+                    if (linkAddress == address) linkState = changed.ConnectionStatus() == BluetoothConnectionStatus::Connected ? 1 : 0;
+                });
+                if (linkAddress == address) linkState = device.ConnectionStatus() == BluetoothConnectionStatus::Connected ? 1 : 0;
+            }
+        } catch (...) {
+        }
+        post([device, token, address] {
+            linkPending = false;
+            if (!device) return; // tried again with the next look for them
+            if (linkAddress != address) {
+                try {
+                    device.ConnectionStatusChanged(token);
+                } catch (...) {
+                }
+                return;
+            }
+            linkDevice = device;
+            linkToken = token;
+        });
+    });
+}
+
+/** Brings their link up, or keeps it up: an uncached service query, answered or not. */
+void raiseLink() {
+    if (!linkDevice) return;
+    try {
+        linkDevice.GetRfcommServicesAsync(BluetoothCacheMode::Uncached);
+    } catch (...) {
+    }
+}
+
+/** What hand-off's health check asks for, once a gap has lasted a few seconds (see the header). */
+void repair(std::wstring const& what) {
+    if (taking || !paired) return;
+    refreshOutputs();
+    if (theirOutputs.empty()) return;
+    auto const& front = theirOutputs.front();
+    bool active = stateOf(front.get()) == DEVICE_STATE_ACTIVE;
+    if (what == L"audio" && !active) {
+        // Windows ignores the connect for a while after a fresh link; the check asks again later.
+        bool linked = linkState == 1;
+        if (!linked) raiseLink();
+        shoot();
+        log(std::wstring(L"hand-off's check: connecting their sound") + (linked ? L"" : L", bringing the link up first"));
+    } else if (what == L"route" && active) {
+        std::wstring id = idOf(front.get());
+        if (defaultOutput() != id) {
+            makeDefault(id);
+            log(L"hand-off's check: making them the sound output");
+        }
+    }
+}
+
 // ---- Finding them ----
 
 /** Background. Which paired Bluetooth device is the AirPods: the garden's, or failing that any AirPods. */
@@ -972,6 +1281,7 @@ void findPaired() {
             bool changed = chosen.has_value() != paired.has_value() || (chosen && paired && chosen->address != paired->address);
             paired = chosen;
             if (changed) refreshOutputs();
+            watchLink();
         });
     });
 }
@@ -1006,14 +1316,22 @@ void watchRadio() {
 
 void report() {
     JsonObject seen;
+    bool isHere = false;
     putFlag(seen, L"found", paired.has_value());
     int state = radio.load();
     putText(seen, L"bluetooth", state == 0 ? L"starting" : state == 1 ? L"on" : state == 2 ? L"Bluetooth is off" : L"unsupported");
     if (paired) {
         putText(seen, L"name", paired->name.empty() ? L"AirPods" : paired->name);
         putText(seen, L"address", addressText(paired->address));
-        putFlag(seen, L"here", here());
+        isHere = here();
+        putFlag(seen, L"here", isHere);
+        // For the health checks.
+        int link = linkState.load();
+        if (link >= 0) putFlag(seen, L"link", link == 1);
+        putFlag(seen, L"audio", outputUp());
+        putFlag(seen, L"output", outputTheirs());
     }
+    putFlag(seen, L"quieted", !quieted.empty());
     {
         std::lock_guard<std::mutex> lock(advertLock);
         long long age = advert ? millisSince(advert->at) : -1;
@@ -1021,6 +1339,8 @@ void report() {
         if (advert) {
             putFlag(seen, L"worn", advert->worn);
             putNumber(seen, L"state", advert->state);
+            putNumber(seen, L"flags", advert->flags);
+            putNumber(seen, L"lid", advert->lid);
             if (advert->holder) {
                 wchar_t text[8];
                 swprintf_s(text, L"%02x%02x%02x", (*advert->holder)[0], (*advert->holder)[1], (*advert->holder)[2]);
@@ -1031,6 +1351,9 @@ void report() {
     }
     putFlag(seen, L"playing", playing());
     putFlag(seen, L"media", playingMedia());
+    bool call = calling();
+    putFlag(seen, L"call", call);
+    if (!observing) followCall(call, isHere);
     // Since the last key press, click or move of the pointer on this PC.
     LASTINPUTINFO input{sizeof(LASTINPUTINFO)};
     double idle = GetLastInputInfo(&input) ? static_cast<double>(GetTickCount() - input.dwTime) : 0;
@@ -1085,7 +1408,10 @@ void registerEarbuds() {
         if (ask.HasKey(L"self")) appPid = static_cast<DWORD>(number(ask, L"self"));
         if (!reporting) {
             reporting = true;
+            observing = flag(ask, L"observe");
             refreshOutputs();
+            // A call's microphone left as the default when the app last stopped: put back once no call is on.
+            micForCall = !observing && !readMicFile().empty();
             watchRadio();
             startWatching();
             every(100, report);
@@ -1109,20 +1435,59 @@ void registerEarbuds() {
         release();
         answer(JsonObject());
     });
+    on(L"earbuds.repair", [](JsonObject const& ask, Answer const& answer) {
+        repair(text(ask, L"what"));
+        answer(JsonObject());
+    });
     on(L"media.pause", [](JsonObject const&, Answer const& answer) {
         background([answer] {
             bool paused = false;
+            std::vector<std::wstring> apps;
             try {
                 auto media = GlobalSystemMediaTransportControlsSessionManager::RequestAsync().get();
                 for (auto const& session : media.GetSessions()) {
                     if (session.GetPlaybackInfo().PlaybackStatus() == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing) {
-                        paused = session.TryPauseAsync().get() || paused;
+                        if (session.TryPauseAsync().get()) {
+                            paused = true;
+                            apps.push_back(std::wstring(session.SourceAppUserModelId()));
+                        }
+                    }
+                }
+            } catch (...) {
+            }
+            // A second pause that finds nothing playing keeps what the first one paused.
+            if (paused) {
+                std::lock_guard<std::mutex> lock(pausedLock);
+                pausedApps = apps;
+            }
+            JsonObject o;
+            putFlag(o, L"ok", paused);
+            answer(o);
+        });
+    });
+    on(L"media.play", [](JsonObject const&, Answer const& answer) {
+        background([answer] {
+            std::vector<std::wstring> apps;
+            {
+                std::lock_guard<std::mutex> lock(pausedLock);
+                apps.swap(pausedApps);
+            }
+            bool played = false;
+            try {
+                if (!apps.empty()) {
+                    auto media = GlobalSystemMediaTransportControlsSessionManager::RequestAsync().get();
+                    for (auto const& session : media.GetSessions()) {
+                        std::wstring app(session.SourceAppUserModelId());
+                        if (std::find(apps.begin(), apps.end(), app) == apps.end()) continue;
+                        // Only what is still paused: the person may have played or closed it since.
+                        if (session.GetPlaybackInfo().PlaybackStatus() != GlobalSystemMediaTransportControlsSessionPlaybackStatus::Paused) continue;
+                        played = session.TryPlayAsync().get() || played;
                     }
                 }
             } catch (...) {
             }
             JsonObject o;
-            putFlag(o, L"ok", paused);
+            putFlag(o, L"ok", played);
             answer(o);
         });
     });
@@ -1167,8 +1532,10 @@ void registerEarbuds() {
         });
     });
     atExit([] {
-        // Nothing this did may outlast the app: the speakers sound again, and the beacon stops.
+        // Nothing this did may outlast the app: the speakers sound again, the microphone from before
+        // a call comes back, and the beacon stops.
         quiet(false);
+        if (micForCall) restoreMic();
         stopSaying();
         if (watcher) {
             try {
