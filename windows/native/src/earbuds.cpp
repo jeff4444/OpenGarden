@@ -140,6 +140,8 @@ struct Advert {
     std::optional<std::array<uint8_t, 3>> holder;
     /** How many broadcasts in a row have named [holder]. */
     int sameHolder = 0;
+    /** How many broadcasts in a row have named a device other than this PC, whichever ones. */
+    int notMine = 0;
     /** The broadcast's status byte (which bud is in an ear or the case) and lid byte, as they are, for diagnostics. */
     int flags = 0;
     int lid = 0;
@@ -332,6 +334,7 @@ void heardApple(std::vector<uint8_t> const& d, uint64_t from, int rssi) {
         auto plain = decrypt(encs.front(), d.data() + d.size() - 16);
         heard.holder = std::array<uint8_t, 3>{plain[4], plain[5], plain[6]};
         heard.sameHolder = advert && advert->holder == heard.holder ? advert->sameHolder + 1 : 1;
+        heard.notMine = ownTail && *heard.holder != *ownTail ? (advert ? advert->notMine : 0) + 1 : 0;
     }
     advert = heard;
 }
@@ -595,15 +598,17 @@ bool outputUp() {
  * Whether the AirPods' own broadcast, heard since their output here came up, says another device
  * has them. Windows keeps that output for a long while after another device took them (19 s seen,
  * with a Mac), but the broadcast says so at once; and when they come here, it says this PC a
- * moment before the output shows (0.3 to 1.4 s seen). It must name the same other device twice in
- * a row: during a call here one broadcast named a phone ("d68f93", the Pixel 10 Pro, 2 Dec 2026)
- * for a moment while the call's sound went on here, and one broadcast isn't enough to count them
- * gone. False when it can't say: without their encryption key, or before this PC's own address is
- * known.
+ * moment before the output shows (0.3 to 1.4 s seen). It must name another device twice in a row:
+ * during a call here one broadcast named a phone ("d68f93", the Pixel 10 Pro, 2 Dec 2026) for a
+ * moment while the call's sound went on here, and one broadcast isn't enough to count them gone.
+ * Any other device, not the same one: when a Mac took them from a phone while Windows still kept a
+ * leftover link here, the first broadcast naming the Mac made the PC "here" again for a moment
+ * (rig, 13:40:54 on 2 Dec), and core saw them leave a second time. False when it can't say:
+ * without their encryption key, or before this PC's own address is known.
  */
 bool elsewhere() {
     std::lock_guard<std::mutex> lock(advertLock);
-    return advert && advert->holder && ownTail && advert->at >= outputUpSince && *advert->holder != *ownTail && advert->sameHolder >= 2;
+    return advert && advert->holder && ownTail && advert->at >= outputUpSince && *advert->holder != *ownTail && advert->notMine >= 2;
 }
 
 /** The end of the address of the device their broadcast says has them, "3c:a7:23" (or empty). */
