@@ -428,8 +428,28 @@ def quickreturn(devs):
             time.sleep(6)
 
 
+TAG = {"pc": "f2a706", "6a": "3ca723", "mbp2": "0cc519", "mbp": "256e84", "p10": "d68f93"}
+
+
+def until_named(dev, since, step):
+    """Waits for the earbuds' own broadcast to name [dev] as their device (both Macs can list them
+    as their output at once, so a Mac's output alone doesn't say which Mac they play from)."""
+    while time.time() - since < GIVE_UP:
+        heard = {d: v.get("holder") for d, v in state()["devices"].items() if v.get("holder")}
+        if heard and all(tag == TAG[dev] for tag in heard.values()):
+            took = time.time() - since
+            result(step, "pass" if took <= QUICK[dev] else "slow", f"their broadcast named {NAME[dev]} after {took:.1f} s", took=round(took, 2), to=dev)
+            return True
+        time.sleep(0.25)
+    failed_at[dev] = time.time()
+    heard = {d: v.get("holder") for d, v in state()["devices"].items() if v.get("holder")}
+    result(step, "fail", f"their broadcast didn't name {NAME[dev]} in {GIVE_UP:.0f} s; it names {sorted(set(heard.values())) or 'nobody'}", to=dev)
+    return False
+
+
 def macs(devs):
-    """Between two Macs macOS moves AirPods itself; check it does, both ways."""
+    """Between two Macs, both ways: from an idle Mac, the Mac that plays takes them (core 125e197;
+    macOS doesn't). Judged by the earbuds' broadcast, which names the one Mac they play from."""
     if not {"mbp", "mbp2"} <= set(devs):
         return say("needs both Macs")
     wear()
@@ -437,7 +457,7 @@ def macs(devs):
     for round_ in range(3):
         for a, b in (("mbp2", "mbp"), ("mbp", "mbp2")):
             play(b)
-            until_has(b, time.time(), f"round {round_ + 1}: {a}→{b}")
+            until_named(b, time.time(), f"round {round_ + 1}: {a}→{b}")
             time.sleep(2)
             stop(b)
             time.sleep(6)
