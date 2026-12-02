@@ -974,13 +974,12 @@ void quiet(bool on) {
 // every SHOT_EVERY, until their output is there. Without the link first, the one-shot does nothing
 // at all while another device holds them: it never even reaches them.
 //
-// So a take from a busy device takes 11 to 13 s; the core allows a PC 15 s, and the take stays
-// inside that, unless the link came late: 10.9 s once (17 Nov 2026, the phone playing to them),
-// and the audio's wait after it still has to pass. A take that has its link goes on until
-// LINKED_FOR after it, to TAKE_MOST at most (the core allows a PC 26 s); let go before that, and the
-// AirPods are free and a Mac takes them (seen 7 s later, with OpenGarden not running on it). On 2 Dec
-// 2026 two takes linked within a second still had no sound at 14 s (the health check's repair
-// brought it at 33 and 36 s), so the take now keeps trying for most of what the core allows.
+// So on 14 to 17 Nov a take from a busy device took 11 to 13 s; the link can come late, though
+// (10.9 s once, the phone playing to them), and the audio's wait after it still has to pass. A take
+// that has its link goes on until LINKED_FOR after it, to TAKE_MOST at most (the core allows a PC
+// 42 s); let go before that, and the AirPods are free and a Mac takes them (seen 7 s later, with
+// OpenGarden not running on it). On 2 Dec 2026 two takes linked within a second still had no sound
+// at 14 s (the health check's repair brought it at 33 and 36 s): see below for why.
 //
 // What the repair does that the take didn't (the test rig, 2 Dec 2026): a take whose 10 one-shots,
 // 1.5 s apart, got nothing in 22 s, while the health check's one connect, 4 s later, brought the
@@ -991,13 +990,29 @@ void quiet(bool on) {
 // one-shot now looks them up afresh first, goes only to their stereo output while it is there
 // (waiting while Windows rebuilds it), and the next waits SHOT_EVERY: a single one took 5 to 7 s to
 // land each time it worked. The take's story says how many never reached the driver.
+//
+// What really sets the time on this PC (the rig, 2 Dec 2026, blocks F, F2 and H): its AirPods sound
+// goes through AMD's Bluetooth audio offload. 9 to 15 s after every link Windows takes their
+// classic stereo endpoint away and makes an "AMD Bluetooth Render Audio Device" one for them (the
+// same container), and it connects that one itself 20.0 to 20.9 s later, every time: with no
+// one-shot at all, with one, or with one every 3 s. A one-shot never brought it sooner. So a take
+// holds the link until Windows makes their output again (the swap), then holds nothing and sends
+// nothing, and waits; one backstop one-shot goes BACKSTOP after the swap if their output still
+// isn't there. A PC without the offload has no swap: there, one-shots go from SHOT_FROM after the
+// link, every SHOT_EVERY, as they did before (Sound settings' Connect is what reaches it). A take
+// with its link goes on until LINKED_FOR after it, TAKE_MOST at most; the core allows a PC 42 s.
 constexpr long long TAKE_FOR = 14000;
-constexpr long long LINKED_FOR = 22000;
-constexpr long long TAKE_MOST = 25000;
+constexpr long long LINKED_FOR = 38000;
+constexpr long long TAKE_MOST = 40000;
 constexpr long long LINK_FOR = 4000;
 constexpr long long HOLD_EVERY = 2000;
-constexpr long long SHOT_FROM = 8000;
+constexpr long long SHOT_FROM = 16000;
 constexpr long long SHOT_EVERY = 6000;
+constexpr long long BACKSTOP = 22000;
+long long swapAfter = -1;     // when Windows made their stereo output again, ms after the start of the take (-1: not yet)
+std::wstring stereoAtLink;    // their stereo output when the link came up
+Clock::time_point lastLook{}; // when the take last looked for the swap
+bool backstopSent = false;
 long long firstShotAt = 0; // ms after the start of the take
 Clock::time_point lastHold{};
 
@@ -1097,6 +1112,7 @@ std::wstring secondsText(long long ms) {
 std::wstring takeStory() {
     std::wstring link = linkedAfter >= 0 ? L"linked in " + secondsText(linkedAfter) : L"no Bluetooth link to them";
     if (!linkHow.empty()) link += L" (" + linkHow + L")";
+    if (swapAfter >= 0) link += L", Windows made their output again at " + secondsText(swapAfter);
     std::wstring story = rigNote + link + L", " + std::to_wstring(shots) + (shots == 1 ? L" one-shot" : L" one-shots");
     if (shotsLost > 0) story += L" (" + std::to_wstring(shotsLost) + L" didn't reach the driver)";
     if (shotsWaited > 0) story += L", waited " + secondsText(shotsWaited * 500LL) + L" for Windows to make their stereo output again";
@@ -1157,6 +1173,16 @@ void waitForOutput() {
         linkedAfter = linkSeenAt;
         firstShotAt = linkedAfter + shotFrom;
     }
+    // The swap: their stereo output made again (on this PC, moved to AMD's Bluetooth audio offload).
+    if (linkedAfter >= 0 && swapAfter < 0 && millisSince(lastLook) >= 500) {
+        lastLook = Clock::now();
+        refreshOutputs();
+        if (stereoThere) {
+            std::wstring id = idOf(theirOutputs.front().get());
+            if (stereoAtLink.empty()) stereoAtLink = id;
+            else if (id != stereoAtLink) swapAfter = millisSince(takeStarted);
+        }
+    }
     outputUp();
     // An output Windows still shows after another device took them is not them coming here.
     bool away = elsewhere();
@@ -1172,7 +1198,14 @@ void waitForOutput() {
             // Windows usually switches by itself; if the output is there and it hasn't, switch.
             if (millisSince(activeSince) > 1000) makeDefault(id);
         } else {
-            if (millisSince(takeStarted) >= firstShotAt && millisSince(lastShot) >= shotEvery && !(singleShot && shots > 0)) shoot();
+            bool swapped = swapAfter >= 0;
+            long long since = millisSince(takeStarted);
+            if (swapped) {
+                // Windows connects them itself about 20 s after the swap: one backstop, if it hasn't by then.
+                if (!backstopSent && since >= swapAfter + BACKSTOP && millisSince(lastShot) >= 500) backstopSent = shoot();
+            } else if (since >= firstShotAt && millisSince(lastShot) >= shotEvery && !(singleShot && shots > 0)) {
+                shoot();
+            }
             // Held until the link is up, then as the rig says (the built-in value holds it all along).
             if (releaseAtShot && shots > 0 && linking) {
                 try {
@@ -1181,7 +1214,8 @@ void waitForOutput() {
                 }
                 linking = nullptr; // holds stop with it
             }
-            bool holding = linkedAfter < 0 || (holdUntilShot ? shots == 0 : holdEvery > 0);
+            // Held until the swap (after it they keep the link themselves), or as the rig says.
+            bool holding = linkedAfter < 0 || (!swapped && (holdUntilShot ? shots == 0 : holdEvery > 0));
             if (holding && millisSince(lastHold) >= (holdEvery > 0 ? holdEvery : HOLD_EVERY)) holdLink();
         }
     }
@@ -1210,11 +1244,13 @@ void afterLink(BluetoothDevice const& device, winrt::event_token watch, bool up,
         long long seen = linkSeenAt.load();
         linkedAfter = seen >= 0 ? seen : millisSince(takeStarted);
     }
-    // Windows won't connect their audio until about 10 s after a fresh link; until then, only hold it.
+    // No one-shot before SHOT_FROM after the link (and none at all if Windows makes their output
+    // again first, but a backstop BACKSTOP after that): until then, only hold it.
     firstShotAt = (linkedAfter >= 0 ? linkedAfter : millisSince(takeStarted)) + shotFrom;
     lastShot = {};
     lastHold = Clock::now();
     refreshOutputs();
+    stereoAtLink = stereoThere ? idOf(theirOutputs.front().get()) : L"";
     waitForOutput();
 }
 
@@ -1230,6 +1266,10 @@ void take() {
     shots = 0;
     shotsLost = 0;
     shotsWaited = 0;
+    swapAfter = -1;
+    stereoAtLink.clear();
+    lastLook = {};
+    backstopSent = false;
     activeSince = {};
     firstShotAt = 0;
     lastShot = {};

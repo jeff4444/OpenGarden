@@ -120,16 +120,19 @@ instead.) Uninstalling leaves the two registry keys behind, like the Send to ent
 - *Taking*: first a Bluetooth link to them (an uncached service query makes Windows open one). The
   AirPods drop the device that had them about half a second later, and the link counts as a
   source, so a Mac's Smart Routing leaves them alone; a query every 2 s keeps Windows from closing
-  it. Then the Bluetooth audio driver's own one-shot connect (what the Connect button in Sound
-  settings does). Windows ignores that until about 10 s after a fresh link, so the one-shots start
-  8 s after it, every 1.5 s. A take from a busy device takes 11 to 13 s, with no sound anywhere
-  meanwhile; the core allows a PC 26 s. The link can come late, though (10.9 s once, with a
-  phone playing to them), and the sound later still (two takes on 2 Dec 2026 linked within a second
-  had none at 14 s), so a take that has its link goes on until 22 s after it, 25 s at most:
-  given up sooner, the link closes, the AirPods are free, and a Mac takes them. Without the link
-  first, the one-shot does nothing while another device holds them. Each take's stages and timings
-  go into `handoff.log`; one that failed while the broadcasts name another device says so, with
-  the end of that device's address.
+  it. Then their sound. On a PC whose Bluetooth audio goes through AMD's offload (this Zephyrus),
+  Windows takes their classic stereo output away 9 to 15 s after the link and makes an "AMD
+  Bluetooth Render Audio Device" one for them, and connects it by itself 20 s after that (measured
+  on the test rig on 2 Dec 2026: 20.0 to 20.9 s, every time, whatever the PC sent). The Bluetooth
+  audio driver's one-shot connect (what the Connect button in Sound settings does) never brought
+  it sooner. So the take holds the link until that swap, then waits, with one backstop one-shot
+  22 s after the swap if the sound still isn't there. A take there lasts about 30 s; it may go on
+  until 38 s after the link, 40 s at most, and the core allows a PC 42 s. On a PC without the
+  offload there is no swap, and one-shots go from 16 s after the link, every 6 s. Given up
+  sooner, the link closes, the AirPods are free, and a Mac takes them. Without the link first,
+  the one-shot does nothing while another device holds them. Each take's stages and timings go into
+  `handoff.log` (with the swap's time); one that failed while the broadcasts name another device
+  says so, with the end of that device's address.
 - *Letting go*: the driver's one-shot disconnect. While stereo audio is streaming, Windows accepts
   it but keeps the stereo connection (only the hands-free one goes), so a person sending them away
   mid-song doesn't work yet. Hand-off doesn't need it: the AirPods drop the PC themselves when
