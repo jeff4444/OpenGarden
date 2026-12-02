@@ -37,6 +37,12 @@ MACS = {"mbp", "mbp2"}
 # 2.1 s; the PC's own goal 6 s), and the watchers see it up to a second late.
 QUICK = {"6a": 4.5, "p10": 4.5, "mbp2": 4.5, "mbp": 4.5, "pc": 8.0}
 GIVE_UP = 45.0  # a PC take lands 30–40 s after it starts (AMD offload), and core waits 42 s
+PC_GIVE_UP = 62.0  # once the earbuds go to the PC late, core waits up to 60 s from the take's start
+
+
+def give_up(dev):
+    """How long [dev] gets to take them: a PC's take can run a minute when the earbuds come late."""
+    return max(GIVE_UP, PC_GIVE_UP) if dev == "pc" else GIVE_UP
 
 args = None
 results = []
@@ -134,7 +140,7 @@ def result(step, outcome, detail, **extra):
 def until_has(dev, since, step):
     """Waits for the earbuds to be [dev]'s output and nobody else's; says how long it took, and who else had them meanwhile."""
     others, seen_at = set(), None
-    while time.time() - since < GIVE_UP:
+    while time.time() - since < give_up(dev):
         now = holders()
         others |= others_than(dev, now)
         if got(dev, now):
@@ -149,7 +155,7 @@ def until_has(dev, since, step):
             seen_at = None
         time.sleep(0.25)
     failed_at[dev] = time.time()
-    result(step, "fail", f"{NAME[dev]} didn't get them in {GIVE_UP:.0f} s; with: {', '.join(sorted(holders())) or 'nobody'}"
+    result(step, "fail", f"{NAME[dev]} didn't get them in {give_up(dev):.0f} s; with: {', '.join(sorted(holders())) or 'nobody'}"
            + (f"; also seen with {', '.join(sorted(others))}" if others else ""), to=dev, others=sorted(others))
     return False
 

@@ -26,6 +26,10 @@ class HandoffEngineTest {
         var media = true
         /** Who the earbuds' broadcast says has them ([HandoffEngine.Seen.holder]); null if unread. */
         var holder: String? = null
+        /** The platform knows [holder] is this device (a Mac or a PC); null if it can't tell. */
+        var holderIsMe: Boolean? = null
+        var linkUp: Boolean? = null
+        var audioUp: Boolean? = null
         val engine = HandoffEngine(kind, this, settings)
 
         override fun take() { did += "take" }
@@ -41,7 +45,7 @@ class HandoffEngineTest {
             repeat((ms / 100).toInt()) {
                 now += 100
                 during()
-                engine.tick(HandoffEngine.Seen(here, if (heardEarbuds) 100 else null, worn, host, playing, now - touchedAt, callHere, media = playing && media, holder = holder), now)
+                engine.tick(HandoffEngine.Seen(here, if (heardEarbuds) 100 else null, worn, host, playing, now - touchedAt, callHere, media = playing && media, holder = holder, linkUp = linkUp, audioUp = audioUp, holderIsMe = holderIsMe), now)
             }
         }
         fun touch() { touchedAt = now }
@@ -775,6 +779,65 @@ class HandoffEngineTest {
             assertFalse("resume" in did, "a phone giving way to a PC keeps its song paused while Windows connects")
             pass(500, during = { engine.heard("pc", DeviceKind.PC, Beacon.State.BUSY, now) })
             assertTrue("release" in did)
+        }
+    }
+
+    @Test
+    fun `a PC's take whose earbuds come late waits for their sound from when they come, up to a minute`() {
+        // The rig, 2 Dec 14:47: the earbuds dropped the PC's new link and came back 13.5 s into
+        // its take; Windows brought their sound up 30 s after that, 5 s after the take gave up.
+        val pcTakes = { device: Device ->
+            with(device) {
+                pass(1_000)
+                touch(); play()
+                pass(300)
+                assertTrue(took())
+                linkUp = true; audioUp = false
+            }
+        }
+        val named = { device: Device -> with(device) { holder = "f2a706"; holderIsMe = true } }
+        with(Device(DeviceKind.PC)) {
+            pcTakes(this)
+            pass(13_000)
+            named(this)
+            pass(30_000)
+            assertNotEquals("Couldn't connect", engine.last, "43 s in, 30 s after they came")
+            pass(9_000)
+            assertEquals("Couldn't connect", engine.last, "38 s after they came")
+        }
+        with(Device(DeviceKind.PC)) {
+            pcTakes(this)
+            pass(30_000)
+            named(this)
+            pass(29_000)
+            assertNotEquals("Couldn't connect", engine.last)
+            pass(2_000)
+            assertEquals("Couldn't connect", engine.last, "a minute at most")
+        }
+        with(Device(DeviceKind.PC)) {
+            pcTakes(this)
+            named(this)
+            pass(41_000)
+            assertNotEquals("Couldn't connect", engine.last)
+            pass(2_000)
+            assertEquals("Couldn't connect", engine.last, "named at once: the usual 42 s")
+        }
+        // A phone giving way waits while the PC still says it's taking, and not once it has gone quiet.
+        with(Device(DeviceKind.PHONE)) {
+            here = true; playing = true
+            pass(1_000)
+            pass(55_000, during = { engine.heard("pc", DeviceKind.PC, Beacon.State.TAKING, now) })
+            assertFalse("resume" in did)
+            pass(500, during = { engine.heard("pc", DeviceKind.PC, Beacon.State.BUSY, now) })
+            assertTrue("release" in did)
+        }
+        with(Device(DeviceKind.PHONE)) {
+            here = true; playing = true
+            pass(1_000)
+            pass(42_000, during = { engine.heard("pc", DeviceKind.PC, Beacon.State.TAKING, now) })
+            pass(5_000)
+            assertTrue("resume" in did, "a PC that has stopped saying it's taking has given up")
+            assertFalse("release" in did)
         }
     }
 
