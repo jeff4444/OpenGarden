@@ -83,11 +83,29 @@ final class Earbuds: NSObject {
         Audio.callingApps().contains { !ignoredApps.contains($0) && !$0.hasPrefix("dev.opengarden") }
     }
 
+    /// When each app playing now was first seen playing.
+    private static var playingSince: [String: Date] = [:]
+
+    /// How long macOS keeps an app's output running after its sound ends: on the rig (2 Dec) a
+    /// 1 s tone from afplay read as 1.5 s of sound, which reaches the hand-off's 1.5 s, so a short
+    /// sound from any app moved the AirPods to this Mac. An app that isn't media counts as
+    /// playing only once it has played this long, which takes that half second back off.
+    private static let outputTail: TimeInterval = 0.5
+
+    private static func isMedia(_ app: String) -> Bool {
+        mediaApps.contains { app == $0 || app.hasPrefix($0 + ".") || app.hasPrefix($0) }
+    }
+
     /// What plays here: whether anything the person might be playing, and whether it is media.
     static func sounding() -> (playing: Bool, media: Bool) {
         let apps = Audio.playingApps().filter { !ignoredApps.contains($0) }
-        let media = apps.contains { app in mediaApps.contains { app == $0 || app.hasPrefix($0 + ".") || app.hasPrefix($0) } }
-        return (!apps.isEmpty, media)
+        let now = Date()
+        var since: [String: Date] = [:]
+        for app in apps { since[app] = since[app] ?? playingSince[app] ?? now }
+        playingSince = since
+        let media = apps.contains(where: isMedia)
+        let playing = apps.contains { isMedia($0) || now.timeIntervalSince(since[$0] ?? now) >= outputTail }
+        return (playing, media)
     }
 
     static func register() {
