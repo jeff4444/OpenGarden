@@ -93,6 +93,7 @@
 #include <mutex>
 #include <optional>
 #include <set>
+#include <thread>
 
 using namespace bridge;
 using namespace winrt::Windows::Devices::Bluetooth;
@@ -858,6 +859,34 @@ std::vector<std::wstring> readMicFile() {
     return lines;
 }
 
+/**
+ * The PC's own microphone, to go back to after a call when the one from before it was already
+ * theirs (Windows makes their hands-free microphone the communications default by itself when it
+ * comes up with the call): the first one up that isn't theirs, a microphone before anything else.
+ */
+std::wstring micToGoBackTo() {
+    winrt::com_ptr<IMMDeviceCollection> captures;
+    if (!sound || FAILED(sound->EnumAudioEndpoints(eCapture, DEVICE_STATE_ACTIVE, captures.put()))) return L"";
+    UINT count = 0;
+    captures->GetCount(&count);
+    std::wstring any;
+    for (UINT i = 0; i < count; i++) {
+        winrt::com_ptr<IMMDevice> device;
+        if (FAILED(captures->Item(i, device.put())) || belongsToThem(device.get())) continue;
+        winrt::com_ptr<IPropertyStore> store;
+        int form = 0;
+        if (SUCCEEDED(device->OpenPropertyStore(STGM_READ, store.put()))) {
+            PROPVARIANT value;
+            PropVariantInit(&value);
+            if (SUCCEEDED(store->GetValue(PKEY_AudioEndpoint_FormFactor, &value)) && value.vt == VT_UI4) form = static_cast<int>(value.ulVal);
+            PropVariantClear(&value);
+        }
+        if (form == Microphone) return idOf(device.get());
+        if (any.empty()) any = idOf(device.get());
+    }
+    return any;
+}
+
 void writeMicFile(std::wstring const& console, std::wstring const& communications, std::wstring const& theirs) {
     std::wstring path = micFile();
     if (path.empty()) return;
@@ -883,13 +912,16 @@ void restoreMic() {
     if (!path.empty()) DeleteFileW(path.c_str());
     if (lines.size() < 3) return;
     std::wstring const& theirs = lines[2];
+    // A file from before this was fixed may have kept theirs as the one to go back to.
+    std::wstring console = lines[0] == theirs ? micToGoBackTo() : lines[0];
+    std::wstring communications = lines[1] == theirs ? micToGoBackTo() : lines[1];
     bool restored = false;
-    if (!lines[0].empty() && defaultInput(eConsole) == theirs) {
-        makeDefaultFor(lines[0], {eConsole, eMultimedia});
+    if (!console.empty() && defaultInput(eConsole) == theirs) {
+        makeDefaultFor(console, {eConsole, eMultimedia});
         restored = true;
     }
-    if (!lines[1].empty() && defaultInput(eCommunications) == theirs) {
-        makeDefaultFor(lines[1], {eCommunications});
+    if (!communications.empty() && defaultInput(eCommunications) == theirs) {
+        makeDefaultFor(communications, {eCommunications});
         restored = true;
     }
     if (restored) note(L"the call ended: the microphone from before it is the default again");
@@ -912,6 +944,19 @@ winrt::com_ptr<IMMDevice> theirSleepingMic() {
         if (SUCCEEDED(captures->Item(i, device.put())) && belongsToThem(device.get())) return device;
     }
     return nullptr;
+}
+
+/** Whether their hands-free microphone is up (their hands-free link is), as Windows says now. */
+bool theirMicUp() {
+    winrt::com_ptr<IMMDeviceCollection> captures;
+    if (!sound || FAILED(sound->EnumAudioEndpoints(eCapture, DEVICE_STATE_ACTIVE, captures.put()))) return false;
+    UINT count = 0;
+    captures->GetCount(&count);
+    for (UINT i = 0; i < count; i++) {
+        winrt::com_ptr<IMMDevice> device;
+        if (SUCCEEDED(captures->Item(i, device.put())) && belongsToThem(device.get())) return true;
+    }
+    return false;
 }
 
 /** Their output for a call: their hands-free one if it is up, else their stereo one; empty if neither. */
@@ -963,7 +1008,10 @@ void followCall(bool call, bool isHere) {
                 std::wstring theirs = idOf(theirMic.get());
                 std::wstring console = defaultInput(eConsole);
                 std::wstring communications = defaultInput(eCommunications);
-                if (console == theirs && communications == theirs) return;
+                // Already theirs (Windows switched it as their hands-free microphone came up with
+                // the call, on the rig at 15:26 on 2 Dec): what goes back after is the PC's own.
+                if (console == theirs) console = micToGoBackTo();
+                if (communications == theirs) communications = micToGoBackTo();
                 writeMicFile(console, communications, theirs);
                 makeDefaultFor(theirs, {eConsole, eMultimedia, eCommunications});
                 note(L"a call: their microphone is the default now");
@@ -1201,6 +1249,11 @@ bool holdUntilShot = false;
 long long takeMost = TAKE_MOST;
 bool releaseAtShot = false;
 bool queryViaWatch = false; // the take queries through the app's long-lived device, not one of its own
+// For the rig only, "hfpAtSwap": with a call going on here, Windows connected their sound the moment
+// it made their output again, not 20 s after (11.8 s in all, on the rig at 15:26 on 2 Dec). "shot":
+// the one-shot connect to their hands-free microphone at the swap; "call": a silent call (the
+// communications output and microphone running) through the take, as the rig's call does.
+std::wstring hfpAtSwap;
 long long linkedFor = LINKED_FOR;
 bool singleShot = false;
 std::wstring rigNote; // what the rig set, at the start of the take's story
@@ -1216,6 +1269,7 @@ void readRig() {
     takeMost = TAKE_MOST;
     releaseAtShot = false;
     queryViaWatch = false;
+    hfpAtSwap.clear();
     linkedFor = LINKED_FOR;
     singleShot = false;
     rigNote.clear();
@@ -1239,6 +1293,13 @@ void readRig() {
     if (rig.HasKey(L"queryVia")) {
         queryViaWatch = text(rig, L"queryVia") == L"watch";
         set = true;
+    }
+    if (rig.HasKey(L"hfpAtSwap")) {
+        auto value = rig.GetNamedValue(L"hfpAtSwap");
+        if (value.ValueType() == winrt::Windows::Data::Json::JsonValueType::String) hfpAtSwap = std::wstring(value.GetString());
+        else if (value.ValueType() == winrt::Windows::Data::Json::JsonValueType::Boolean && value.GetBoolean()) hfpAtSwap = L"shot";
+        if (hfpAtSwap != L"shot" && hfpAtSwap != L"call") hfpAtSwap.clear();
+        set = set || !hfpAtSwap.empty();
     }
     if (rig.HasKey(L"release")) {
         releaseAtShot = flag(rig, L"release");
@@ -1268,7 +1329,8 @@ void readRig() {
         rigNote = L"rig: " + (singleShot ? std::wstring(L"one one-shot") : L"a one-shot every " + secondsText(shotEvery)) + L" from " + secondsText(shotFrom) +
                   L", the link held " + (holdUntilShot ? std::wstring(L"until the first one-shot") : holdEvery > 0 ? L"every " + secondsText(holdEvery) : std::wstring(L"only until it is up")) + L", until " + secondsText(linkedFor) +
                   L" after the link (" + secondsText(takeMost) + L" at most)" + (releaseAtShot ? std::wstring(L", the take's own device let go at the first one-shot") : std::wstring()) +
-                  (queryViaWatch ? std::wstring(L", queried through the app's long-lived device") : std::wstring()) + L"; ";
+                  (queryViaWatch ? std::wstring(L", queried through the app's long-lived device") : std::wstring()) +
+                  (hfpAtSwap.empty() ? std::wstring() : L", hands-free at the swap: " + hfpAtSwap) + L"; ";
     }
 }
 
@@ -1291,9 +1353,86 @@ std::wstring takeStory() {
     return story;
 }
 
+std::atomic<bool> fakeCallStop{false};
+std::thread& fakeCall = *new std::thread(); // never destroyed: an exit during such a take ends the process cleanly
+
+/**
+ * For the rig only ("hfpAtSwap": "call"): the default communications output and microphone
+ * running, as a call keeps them, on a thread of its own until stopped. The output plays silence;
+ * what the microphone hears is thrown away at once (never kept or sent). This process's own
+ * sessions aren't counted as a call here.
+ */
+void startFakeCall() {
+    if (fakeCall.joinable()) return;
+    fakeCallStop = false;
+    fakeCall = std::thread([] {
+        if (FAILED(CoInitializeEx(nullptr, COINIT_MULTITHREADED))) return;
+        {
+            winrt::com_ptr<IMMDeviceEnumerator> devices;
+            if (SUCCEEDED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, __uuidof(IMMDeviceEnumerator), devices.put_void()))) {
+                auto open = [&](EDataFlow flow) {
+                    winrt::com_ptr<IAudioClient> client;
+                    winrt::com_ptr<IMMDevice> device;
+                    if (FAILED(devices->GetDefaultAudioEndpoint(flow, eCommunications, device.put()))) return client;
+                    if (FAILED(device->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr, client.put_void()))) return client;
+                    WAVEFORMATEX* format = nullptr;
+                    if (FAILED(client->GetMixFormat(&format))) return winrt::com_ptr<IAudioClient>{};
+                    HRESULT made = client->Initialize(AUDCLNT_SHAREMODE_SHARED, 0, 10000000, 0, format, nullptr);
+                    CoTaskMemFree(format);
+                    return SUCCEEDED(made) ? client : winrt::com_ptr<IAudioClient>{};
+                };
+                auto output = open(eRender);
+                auto input = open(eCapture);
+                winrt::com_ptr<IAudioRenderClient> render;
+                winrt::com_ptr<IAudioCaptureClient> capture;
+                UINT32 size = 0;
+                if (output && SUCCEEDED(output->GetService(__uuidof(IAudioRenderClient), render.put_void()))) {
+                    output->GetBufferSize(&size);
+                    output->Start();
+                }
+                if (input && SUCCEEDED(input->GetService(__uuidof(IAudioCaptureClient), capture.put_void()))) input->Start();
+                while (!fakeCallStop) {
+                    if (render) {
+                        UINT32 padding = 0;
+                        output->GetCurrentPadding(&padding);
+                        BYTE* data = nullptr;
+                        if (size > padding && SUCCEEDED(render->GetBuffer(size - padding, &data))) render->ReleaseBuffer(size - padding, AUDCLNT_BUFFERFLAGS_SILENT);
+                    }
+                    if (capture) {
+                        UINT32 packet = 0;
+                        capture->GetNextPacketSize(&packet);
+                        while (packet > 0) {
+                            BYTE* data = nullptr;
+                            UINT32 frames = 0;
+                            DWORD flags = 0;
+                            if (FAILED(capture->GetBuffer(&data, &frames, &flags, nullptr, nullptr))) break;
+                            capture->ReleaseBuffer(frames);
+                            capture->GetNextPacketSize(&packet);
+                        }
+                    }
+                    Sleep(50);
+                }
+                if (render) output->Stop();
+                if (capture) input->Stop();
+            }
+        }
+        CoUninitialize();
+    });
+}
+
+void stopFakeCall() {
+    if (!fakeCall.joinable()) return;
+    fakeCallStop = true;
+    fakeCall.join();
+}
+
 /** The take is over: [calledOff], it was called off before it began (not a failure: the sound it was for had stopped). */
 void finishTake(bool ok, std::wstring const& why, bool calledOff = false) {
     taking = false;
+    if (fakeCall.joinable()) {
+        stopFakeCall();
+        note(L"take: the silent call for hands-free ended (rig)");
+    }
     if (linking) {
         try {
             linking.ConnectionStatusChanged(linkWatch);
@@ -1377,6 +1516,12 @@ void waitForOutput() {
         } else if (std::any_of(stereoAtLink.begin(), stereoAtLink.end(),
                                [](std::wstring const& id) { return std::find(stereoIds.begin(), stereoIds.end(), id) == stereoIds.end(); })) {
             swapAfter = millisSince(takeStarted);
+            if (hfpAtSwap == L"shot") {
+                auto mic = theirSleepingMic();
+                bool sent = mic && oneShot(mic.get(), KSPROPERTY_ONESHOT_RECONNECT);
+                note(mic ? (sent ? L"take: the one-shot to their hands-free microphone at the swap (rig)" : L"take: their hands-free microphone didn't take the one-shot at the swap (rig)")
+                         : L"take: no hands-free microphone of theirs listed at the swap (rig)");
+            }
         }
     }
     outputUp();
@@ -1488,6 +1633,10 @@ void take() {
         return;
     }
     taking = true;
+    if (hfpAtSwap == L"call") {
+        startFakeCall();
+        note(L"take: a silent call for hands-free, through the take (rig)");
+    }
     if (here()) {
         // Already connected here: only the output to choose.
         linkedAfter = 0;
@@ -1808,6 +1957,24 @@ void report() {
         // broadcast says they've gone at once); and with their sound already down it kept them the
         // default for about 20 s too (on the rig, 2 Dec, as a phone took them). Sound down counts
         // once it has been down a second; looked at until Windows would have moved it itself.
+        // Their hands-free link coming and going (on a call, or the rig's hands-free at the swap):
+        // how long they sit in hands-free, and when their stereo audio has it again.
+        static Clock::time_point micLook{};
+        static int micWasUp = -1;
+        static Clock::time_point micUpAt{};
+        if (micLook == Clock::time_point{} || millisSince(micLook) >= 1000) {
+            micLook = Clock::now();
+            bool up = theirMicUp();
+            if (micWasUp >= 0 && up != (micWasUp == 1)) {
+                if (up) {
+                    micUpAt = Clock::now();
+                    note(L"their hands-free microphone is up");
+                } else {
+                    note(L"their hands-free microphone went down" + (micUpAt == Clock::time_point{} ? std::wstring() : L" (up " + secondsText(millisSince(micUpAt)) + L")"));
+                }
+            }
+            micWasUp = up ? 1 : 0;
+        }
         static bool wasHere = false;
         static Clock::time_point leftAt{};
         static Clock::time_point dropFor{}; // since they left, while the link they left behind may still go
