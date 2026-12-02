@@ -29,9 +29,13 @@ import urllib.request
 NOTE = {"6a": 523, "p10": 659, "mbp2": 784, "mbp": 880, "pc": 1047}
 NAME = {"6a": "the Pixel 6a", "p10": "the Pixel 10 Pro", "mbp2": "MacBook Pro (2)", "mbp": "the other MacBook Pro", "pc": "the PC"}
 PHONES = {"6a", "p10"}
-# How fast a take should be (what was measured when hand-off worked: a Mac 1.3 s, a phone 2.1 s;
-# the PC's own goal 6 s), and how long before a step counts as failed.
-QUICK = {"6a": 3.5, "p10": 3.5, "mbp2": 3.0, "mbp": 3.0, "pc": 6.0}
+# AirPods keep links to every Apple device on the person's account, and each such Mac lists them as
+# its output: two Macs "having" them at once is normal, and macOS moves the sound between them.
+MACS = {"mbp", "mbp2"}
+# How fast a take should be, counted from the note starting: the note isn't touched, so it must
+# last 1.5 s first (rung 2), then the take (measured when hand-off worked: a Mac 1.3 s, a phone
+# 2.1 s; the PC's own goal 6 s), and the watchers see it up to a second late.
+QUICK = {"6a": 4.5, "p10": 4.5, "mbp2": 4.5, "mbp": 4.5, "pc": 8.0}
 GIVE_UP = 25.0
 
 args = None
@@ -53,6 +57,15 @@ def state():
 def holders(s=None):
     s = s or state()
     return {d for d, v in s["devices"].items() if v.get("has")}
+
+
+def got(dev, now):
+    """[dev] has them: alone, or (a Mac) beside the other Mac."""
+    return dev in now and (now <= MACS if dev in MACS else now == {dev})
+
+
+def others_than(dev, now):
+    return now - {dev} - (MACS if dev in MACS else set())
 
 
 def fresh_devices():
@@ -112,8 +125,8 @@ def until_has(dev, since, step):
     others, seen_at = set(), None
     while time.time() - since < GIVE_UP:
         now = holders()
-        others |= now - {dev}
-        if now == {dev}:
+        others |= others_than(dev, now)
+        if got(dev, now):
             seen_at = seen_at or time.time()
             if time.time() - seen_at >= 1.0:
                 took = seen_at - since
@@ -136,7 +149,8 @@ def stays(dev, seconds, step):
     moved = []
     while time.time() - start < seconds:
         now = holders()
-        if now != keep and (not moved or moved[-1][1] != now):
+        fine = got(dev, now) if dev else (now == keep or (now and now <= MACS and keep <= MACS))
+        if not fine and (not moved or moved[-1][1] != now):
             moved.append((round(time.time() - start, 1), now))
         time.sleep(0.25)
     if moved:
@@ -148,7 +162,7 @@ def stays(dev, seconds, step):
 
 def bring(dev, step):
     """Gets the earbuds to [dev] the usual way (it plays), then lets it go quiet."""
-    if holders() == {dev}:
+    if got(dev, holders()):
         return True
     play(dev)
     ok = until_has(dev, time.time(), step)
@@ -163,6 +177,8 @@ worn = False
 def wear():
     """Once a run: the person puts the earbuds in (the first time, they may take a while to come)."""
     global worn
+    if args.worn:
+        worn = True
     if not worn:
         person("Put both AirPods in your ears, stop anything playing on every device, and keep this page open on any device. "
                "Then press Done and leave the devices alone: the rig plays a soft note on each in turn.", "wear", wait=args.wait)
@@ -174,7 +190,9 @@ def wear():
 def ring(devs):
     """Every device takes the earbuds from every other, idle to playing: all ordered pairs, once each."""
     wear()
-    edges = {a: [b for b in devs if b != a] for a in devs}
+    # Not Mac to Mac: both Macs list the earbuds as their output at once (Apple's own links), so
+    # the rig can't tell which of them has the sound; the macs scenario covers that by ear.
+    edges = {a: [b for b in devs if b != a and not {a, b} <= MACS] for a in devs}
     circuit, stack = [], [devs[0]]
     while stack:  # Hierholzer: a walk that uses every ordered pair once
         if edges[stack[-1]]:
@@ -353,6 +371,7 @@ def main():
     parser.add_argument("--list", action="store_true")
     parser.add_argument("--only", help="devices to use, comma-separated (default: every device the collector hears)")
     parser.add_argument("--repeat", type=int, default=1)
+    parser.add_argument("--worn", action="store_true", help="the person already has them in and said so: don't ask first")
     parser.add_argument("--wait", type=int, default=900, help="how long to wait for the person to start, in seconds")
     parser.add_argument("--url", default=os.environ.get("RIG_URL", "http://127.0.0.1:8787"))
     parser.add_argument("--token", default=os.environ.get("RIG_TOKEN"))

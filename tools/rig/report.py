@@ -65,6 +65,40 @@ def main():
     start, end = events[0]["rx"], events[-1]["rx"]
     out = [f"# Run {os.path.basename(folder)}", "", f"{len(events)} events over {seconds(end - start)}.", ""]
 
+    # Who the earbuds themselves say has them: their broadcast names their host by the end of an
+    # address, which any watcher that reads it (the PC's) reports as "holder". runs/tails.json maps
+    # those ends to devices, kept out of git; the two Macs can only be told apart this way, and it
+    # isn't fooled by a device that keeps a stale link or output after they've left.
+    try:
+        with open(os.path.join(RUNS, "tails.json")) as f:
+            tails = json.load(f)
+    except (OSError, ValueError):
+        tails = {}
+    said_by_them, last = [], None
+    for e in events:
+        if e.get("src") == "air" and "holder" in e:
+            now = (e.get("holder"), e.get("host"))
+            if now != last:
+                said_by_them.append((e["rx"], now))
+                last = now
+
+    def earbuds_moved(dev, since, until):
+        """When, after [since], the earbuds' broadcast first named [dev] their host (seconds), or None."""
+        for rx, (holder, _) in said_by_them:
+            if since <= rx <= until and tails.get(holder or "") == dev:
+                return (rx - since) / 1000
+        return None
+
+    def asked_at(dev, before):
+        """When the step's sound (tone, play or call) was asked of [dev], the last time before [before]."""
+        at = None
+        for e in events:
+            if e["rx"] > before:
+                break
+            if e.get("src") == "cmd" and e.get("dev") == dev and e.get("do") in ("tone", "play", "call"):
+                at = e["rx"]
+        return at
+
     # The steps drive.py checked.
     steps = [e for e in events if e.get("src") == "mark" and e.get("result")]
     scenario = [e.get("text") for e in events if e.get("src") == "mark" and e.get("scenario")]
@@ -72,10 +106,16 @@ def main():
         out += [f"Scenario: {scenario[0]}", ""]
     if steps:
         counts = Counter(e["result"] for e in steps)
-        out += ["## Steps", "", f"{counts['pass']} passed, {counts['slow']} slow, {counts['fail']} failed.", "",
-                "| at | result | step |", "|---|---|---|"]
+        out += ["## Steps", "", f"{counts['pass']} passed, {counts['slow']} slow, {counts['fail']} failed.",
+                "\"Earbuds said\" is when their own broadcast first named that device their host, counted from asking.", "",
+                "| at | result | step | earbuds said |", "|---|---|---|---|"]
         for e in steps:
-            out.append(f"| +{seconds(e['rx'] - start)} | {e['result']} | {e.get('text', '').replace('|', '/')} |")
+            said = ""
+            if e.get("to") and said_by_them:
+                since = asked_at(e["to"], e["rx"])
+                moved = earbuds_moved(e["to"], since, e["rx"] + 5000) if since else None
+                said = "—" if since is None else f"{moved:.1f} s" if moved is not None else "never"
+            out.append(f"| +{seconds(e['rx'] - start)} | {e['result']} | {e.get('text', '').replace('|', '/')} | {said} |")
         out.append("")
         took = defaultdict(list)
         for e in steps:
@@ -144,7 +184,7 @@ def main():
         if e.get("src") != "state":
             continue
         dt = e["rx"] - last_rx
-        if len(have) > 1:
+        if len(have) > 1 and not have <= {"mbp", "mbp2"}:  # two Macs at once is Apple's own multipoint
             two_at_once += dt
         for dev, s in seen.items():
             if s.get("bt") == "connected" and not has_them(s):
@@ -157,7 +197,7 @@ def main():
             changes.append((e["rx"], sorted(now)))
             have = now
     out += ["## Who had the earbuds' sound", ""]
-    out.append(f"{len(changes)} changes; two devices at once for {seconds(two_at_once)} in all.")
+    out.append(f"{len(changes)} changes; two devices at once (not counting the two Macs together) for {seconds(two_at_once)} in all.")
     if linked_idle:
         out.append("Linked without being the output (a link held for nothing, or on its way): "
                    + ", ".join(f"{d} {seconds(ms)}" for d, ms in sorted(linked_idle.items()) if ms > 0))
@@ -165,6 +205,19 @@ def main():
     for rx, now in changes[:200]:
         out.append(f"- +{seconds(rx - start)}: {', '.join(now) or 'nobody'}")
     out.append("")
+
+    if said_by_them:
+        out += ["## Who the earbuds said had them (their own broadcast)", ""]
+        out.append("Host byte: 00 nobody, 04/08/0c idle, odd = playing, 06/07/0a = on a call.")
+        out.append("")
+        for rx, (holder, host) in said_by_them[:300]:
+            name = tails.get(holder or "", holder or "nobody")
+            out.append(f"- +{seconds(rx - start)}: {name} (host {host})")
+        unknown = sorted({h for _, (h, _) in said_by_them if h and h not in tails})
+        if unknown:
+            out.append("")
+            out.append("Ends not in runs/tails.json yet: " + ", ".join(unknown))
+        out.append("")
 
     # Each device's clock against the collector's (rx - t, which includes the trip).
     skew = defaultdict(list)
