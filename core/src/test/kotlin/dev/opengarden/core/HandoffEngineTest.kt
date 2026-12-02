@@ -870,6 +870,72 @@ class HandoffEngineTest {
     }
 
     @Test
+    fun `a PC whose link they don't take from a phone says it is taking them, and an idle phone lets go at once`() {
+        // The rig, 2 Dec 17:31: the 6a's hands-free came up as the PC began its take; the earbuds
+        // stayed with the idle 6a 28 s after the PC's link, and the take took 41 s.
+        val pcTakesFrom = { device: Device, kind: DeviceKind, tag: String ->
+            with(device) {
+                holder = tag; holderIsMe = false; linkUp = false
+                val holderIdle = { engine.heard("holder", kind, Beacon.State.IDLE, now, tag = tag) }
+                pass(1_000, during = holderIdle)
+                touch(); play()
+                pass(2_000, during = holderIdle)
+                assertTrue(took())
+                assertFalse("say TAKING" in did, "from an idle device, not said at first")
+                holderIdle
+            }
+        }
+        with(Device(DeviceKind.PC)) {
+            val phoneIdle = pcTakesFrom(this, DeviceKind.PHONE, "3ca723")
+            pass(3_000, during = phoneIdle)
+            linkUp = true
+            pass(4_900, during = phoneIdle)
+            assertFalse("say TAKING" in did, "counted from its link, not the take")
+            pass(300, during = phoneIdle)
+            assertTrue("say TAKING" in did, "their broadcast still names the phone 5 s after the link")
+        }
+        // Named this PC by then: nothing to say.
+        with(Device(DeviceKind.PC)) {
+            val phoneIdle = pcTakesFrom(this, DeviceKind.PHONE, "3ca723")
+            linkUp = true
+            pass(2_000, during = phoneIdle)
+            holder = "f2a706"; holderIsMe = true
+            pass(10_000, during = phoneIdle)
+            assertFalse("say TAKING" in did)
+        }
+        // From a Mac: the earbuds leave it for the PC's link by themselves.
+        with(Device(DeviceKind.PC)) {
+            val macIdle = pcTakesFrom(this, DeviceKind.MAC, "256e84")
+            linkUp = true
+            pass(20_000, during = macIdle)
+            assertFalse("say TAKING" in did)
+        }
+        // The phone: idle, it lets go as soon as the PC says so.
+        with(Device(DeviceKind.PHONE)) {
+            here = true
+            pass(1_000)
+            pass(300, during = { engine.heard("pc", DeviceKind.PC, Beacon.State.TAKING, now) })
+            assertTrue("release" in did)
+            assertFalse("pause" in did)
+        }
+        // Playing, it pauses, and lets go only once the PC has them.
+        with(Device(DeviceKind.PHONE)) {
+            here = true; playing = true
+            pass(1_000)
+            pass(5_000, during = { engine.heard("pc", DeviceKind.PC, Beacon.State.TAKING, now) })
+            assertTrue("pause" in did)
+            assertFalse("release" in did)
+        }
+        // On a call it doesn't give way at all (a device on a call never does).
+        with(Device(DeviceKind.PHONE)) {
+            here = true; callHere = true
+            pass(1_000)
+            pass(5_000, during = { engine.heard("pc", DeviceKind.PC, Beacon.State.TAKING, now) })
+            assertFalse("release" in did)
+        }
+    }
+
+    @Test
     fun `a flicker of here during its own take isn't them being taken mid-song`() = with(Device(DeviceKind.PC)) {
         // The rig, 2 Dec 15:15: during a PC's take, its leftover endpoint and one broadcast naming
         // it read as here for half a second, then as them leaving while its sound played.

@@ -211,6 +211,8 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
     private var takeStarted = 0L
     /** When, during a PC's take, their broadcast first named this PC ([NONE] until it does). */
     private var takeNamedMeAt = NONE
+    /** When, during a PC's take, its link to them was first seen up ([NONE] until it is). */
+    private var takeLinkUpAt = NONE
     private var releasingUntil = 0L
     private var quietWhileWaiting = false
     private var quietWaitSince = 0L
@@ -232,7 +234,7 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
     /** The last take here didn't bring them, and may have left their link up here with no sound. */
     private var failedTakeLink = false
     private var takeInterrupting = false
-    /** This take says TAKING (from a playing device, by hand, rung 5, a take-back). */
+    /** This take says TAKING (from a playing device, by hand, rung 5, a take-back, or a PC's from a phone that holds on). */
     private var takeAnnounced = false
     /** This take's failure is worth telling the person about. */
     private var takeTells = false
@@ -504,6 +506,13 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
             if (self == DeviceKind.MAC && givingKind == DeviceKind.MAC) {
                 hands.note("letting go now: another Mac gets them only once this one does")
                 hands.release()
+            } else if (self == DeviceKind.PHONE && givingKind == DeviceKind.PC && !seen.playing) {
+                // A PC says it's taking them from an idle phone only once they've stayed with the
+                // phone well after its link came up (see [sayTakingIfAPhoneHoldsOn]): the earbuds
+                // won't leave the phone by themselves for up to 40 s, so it lets go now. Not a phone
+                // that was playing: its song is paused, and it lets go once the PC has them.
+                hands.note("letting go now: a PC whose link they don't take gets them only once this phone lets go")
+                hands.release()
             }
         }
         givingTo?.let { taker ->
@@ -559,6 +568,7 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
                 val limit = takeLimit()
                 if (limit > takeTimeout(self)) hands.note("their broadcast names this device ${(now - takeStarted) / 1000} s into the take; waiting up to ${limit / 1000} s in all for their sound")
             }
+            sayTakingIfAPhoneHoldsOn(raw, now)
             val limit = takeLimit()
             if (now - takeStarted > limit) takeEnded(false, "no answer in ${limit / 1000} s")
             return
@@ -735,6 +745,30 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
         return (takeNamedMeAt - takeStarted + PC_SOUND_AFTER_NAMED).coerceIn(usual, PC_TAKE_MOST)
     }
 
+    /**
+     * A PC's take from an idle phone isn't said aloud, and a phone lets go only once the taker has
+     * them: the earbuds follow the newest link. But not from a phone whose hands-free has just come
+     * up: there they stayed with the phone 6, 12, 28 and about 40 s after the PC's link (the rig, 2 Dec
+     * 17:30–17:33 and 14:55; a take of 41 s), however long the PC waited. So once this PC's link has
+     * been up [PC_SAY_TAKING_AFTER] and their broadcast still names a phone, the take is said aloud,
+     * and an idle phone lets go at once (see giving way). Not a Mac: the earbuds leave a Mac for a
+     * PC's link by themselves (the rig: 13–23 s from the playing Mac, every time).
+     */
+    private fun sayTakingIfAPhoneHoldsOn(raw: Seen, now: Long) {
+        if (self != DeviceKind.PC || takeAnnounced) return
+        // A platform that can't tell its link counts from the take's start.
+        if (takeLinkUpAt == NONE && raw.linkUp != false) takeLinkUpAt = now
+        if (takeLinkUpAt == NONE || now - takeLinkUpAt < PC_SAY_TAKING_AFTER) return
+        val named = namedHolder(raw) ?: return
+        if (namesMe(raw, named) != false) return
+        val holder = said.values.filter { it.tag == named && it.state != Beacon.State.TAKING }.maxByOrNull { it.at } ?: return
+        if (holder.kind != DeviceKind.PHONE) return
+        takeAnnounced = true
+        takingSaidUntil = now + SAY_TAKING_FOR
+        say(Beacon.State.TAKING)
+        hands.note("their broadcast still names a phone ${(now - takeLinkUpAt) / 1000} s after this device's link came up; saying it is taking them, so the phone lets go")
+    }
+
     private fun startTake(
         now: Long,
         interrupting: Boolean,
@@ -755,6 +789,7 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
         verifyingSince = NONE
         takeStarted = now
         takeNamedMeAt = NONE
+        takeLinkUpAt = NONE
         if (interrupting) overrule.tookFromBusy(now)
         if (announce) {
             takingSaidUntil = now + SAY_TAKING_FOR
@@ -1165,6 +1200,7 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
         troubleAt = now
         if (taking) takeStarted = now
         if (takeNamedMeAt != NONE) takeNamedMeAt = now
+        if (takeLinkUpAt != NONE) takeLinkUpAt = now
         if (verifyingSince != NONE) verifyingSince = now
         otherNamedSince = NONE
         meNamedSince = NONE
@@ -1285,6 +1321,8 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
         const val PC_SOUND_AFTER_NAMED = 38_000L
         /** The longest a PC's take runs, however late they came. */
         const val PC_TAKE_MOST = 60_000L
+        /** How long a PC's link to them is up, with their broadcast still naming a phone, before its take is said aloud. */
+        const val PC_SAY_TAKING_AFTER = 5_000L
 
         /** How long a take by a device of [kind] runs when the earbuds come at once. */
         fun takeTimeout(kind: DeviceKind?): Long = if (kind == DeviceKind.PC) PC_TAKE_TIMEOUT else TAKE_TIMEOUT
