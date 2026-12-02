@@ -130,6 +130,8 @@ object Handoff {
         TAKE_BACK,
         /** Their broadcast hasn't been heard lately, so nothing is known of where they are. */
         NOT_HEARD,
+        /** Another Mac is playing them: between two Macs that's macOS's to decide. */
+        MACOS_DECIDES,
     }
 
     sealed interface Decision {

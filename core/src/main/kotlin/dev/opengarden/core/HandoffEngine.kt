@@ -541,12 +541,16 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
         }
 
         val fresh = seen.heardEarbudsAgo != null && seen.heardEarbudsAgo <= EARBUDS_HEARD_FOR
-        // Between two Macs, macOS decides, but not for a call: macOS doesn't move them to a Mac in
-        // the middle of one (Jeff, 2 Dec: on a Meet call on one MacBook, the AirPods stayed on the
-        // other, idle), so a call here takes them from a Mac as from any device.
-        val applesBusiness = self == DeviceKind.MAC && holder?.kind == DeviceKind.MAC && !seen.callHere
+        // Between two Macs, macOS decides while the other Mac is playing them. Not from an idle Mac:
+        // there macOS doesn't move them for a sound here (the rig, 2 Dec: a 30 s tone never did, from
+        // either MacBook; a Now Playing app got them linked only after 28 s), so this Mac takes them
+        // as any device does. Nor for a call: macOS doesn't move them to a Mac in the middle of one
+        // (Jeff, 2 Dec: on a Meet call on one MacBook, the AirPods stayed on the other, idle).
+        val otherMacPlays = holder?.state == Beacon.State.BUSY || holder?.state == Beacon.State.TAKING
+        val applesBusiness = self == DeviceKind.MAC && holder?.kind == DeviceKind.MAC && otherMacPlays && !seen.callHere
         val decision = when {
-            seen.here || applesBusiness -> Handoff.Decision.Leave(Handoff.Why.ALREADY_HERE)
+            seen.here -> Handoff.Decision.Leave(Handoff.Why.ALREADY_HERE)
+            applesBusiness -> Handoff.Decision.Leave(Handoff.Why.MACOS_DECIDES)
             // Their broadcast isn't heard: where they are and whether they're worn is a guess.
             !fresh -> Handoff.Decision.Leave(Handoff.Why.NOT_HEARD)
             // A take ended without them a moment ago (called off, or failed): not again on the next

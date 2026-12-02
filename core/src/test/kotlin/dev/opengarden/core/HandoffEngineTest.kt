@@ -386,11 +386,11 @@ class HandoffEngineTest {
     }
 
     @Test
-    fun `a Mac leaves another Mac's earbuds to macOS, a phone does not`() {
+    fun `a Mac leaves them to macOS while another Mac plays them, a phone does not`() {
         with(Device(DeviceKind.MAC)) {
-            pass(500, during = { holderSays(Beacon.State.IDLE, DeviceKind.MAC) })
+            pass(500, during = { holderSays(Beacon.State.BUSY, DeviceKind.MAC) })
             touch(); play()
-            pass(5_000, during = { holderSays(Beacon.State.IDLE, DeviceKind.MAC) })
+            pass(5_000, during = { holderSays(Beacon.State.BUSY, DeviceKind.MAC) })
             assertFalse(took())
         }
         with(Device(DeviceKind.PHONE)) {
@@ -398,6 +398,20 @@ class HandoffEngineTest {
             touch(); play()
             pass(500, during = { holderSays(Beacon.State.IDLE, DeviceKind.MAC) })
             assertTrue(took())
+        }
+    }
+
+    @Test
+    fun `a Mac takes them from an idle Mac, as macOS doesn't`() {
+        // The rig, 2 Dec 13:37, 13:42 and 14:19: a 30 s tone on one MacBook never brought the
+        // AirPods from the other, idle, MacBook; macOS skipped it ("source activity low").
+        with(Device(DeviceKind.MAC)) {
+            pass(500, during = { holderSays(Beacon.State.IDLE, DeviceKind.MAC) })
+            play()
+            pass(1_000, during = { holderSays(Beacon.State.IDLE, DeviceKind.MAC) })
+            assertFalse(took(), "a short sound doesn't")
+            pass(1_000, during = { holderSays(Beacon.State.IDLE, DeviceKind.MAC) })
+            assertTrue(took(), "a sound that lasts does")
         }
     }
 
@@ -429,13 +443,13 @@ class HandoffEngineTest {
             pass(500, during = { holderSays(Beacon.State.IDLE, DeviceKind.MAC) })
             assertTrue(took())
         }
-        // Between two Macs anything but a call is still macOS's to decide.
+        // From a Mac that's playing them, anything but a call is still macOS's to decide.
         with(Device(DeviceKind.MAC)) {
-            host = IDLE
+            host = PLAYING
             holder = "0cc519"
-            pass(500, during = { holderSays(Beacon.State.IDLE, DeviceKind.MAC) })
+            pass(500, during = { holderSays(Beacon.State.BUSY, DeviceKind.MAC) })
             touch(); play()
-            pass(3_000, during = { holderSays(Beacon.State.IDLE, DeviceKind.MAC) })
+            pass(3_000, during = { holderSays(Beacon.State.BUSY, DeviceKind.MAC) })
             assertFalse(took())
         }
         // But not from a phone the person brought them to by hand during the call: they meant it.
