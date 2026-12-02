@@ -14,6 +14,18 @@
 #   src "air"    whenever their broadcast changes: holder (the end of the address of the device that
 #                has them), host (their host state byte, hex), worn, flags and lid (the broadcast's
 #                status and lid bytes, raw hex)
+#   src "do"     what a command from the rig did: {what, id, result}
+# Every 30 s the whole state goes again, for a collector started since.
+#
+# Commands come from GET /cmd?dev=<dev> (held up to 20 s until there is one), and only these are done:
+#   tone {hz, secs}  a soft note through the default output, played by this process (0.6 s of it
+#                    then 0.4 s of quiet each second, a tenth of full scale; hz 100-2000, secs 1-300);
+#                    a new one replaces the old
+#   stop             ends the note and the call
+#   touch            counts as using the PC: a mouse move of nothing
+#   call {secs}      a made-up call: the default communications microphone and output both running
+#                    for secs (silence out; what the microphone hears is thrown away at once)
+#   play, pause      the current media session's play or pause
 # The broadcast and the link are read by a copy of OpenGarden's own native layer, started with
 # "observe" so it only watches (it never takes them, broadcasts or changes the microphone). The
 # earbuds' keys it needs come from the garden's record on this PC and go to it alone: nothing here
@@ -208,8 +220,196 @@ namespace Rig {
             return now;
         }
     }
+
+    [ComImport, Guid("1CB9AD4C-DBFA-4c32-B178-C2F568A703B2"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IAudioClient {
+        [PreserveSig] int Initialize(int shareMode, int flags, long buffer, long period, IntPtr format, IntPtr session);
+        int GetBufferSize(out uint frames);
+        int GetStreamLatency(out long latency);
+        int GetCurrentPadding(out uint frames);
+        int IsFormatSupported(int shareMode, IntPtr format, out IntPtr closest);
+        int GetMixFormat(out IntPtr format);
+        int GetDevicePeriod(out long period, out long minimum);
+        int Start();
+        int Stop();
+        int Reset();
+        int SetEventHandle(IntPtr handle);
+        int GetService(ref Guid iid, [MarshalAs(UnmanagedType.IUnknown)] out object service);
+    }
+    [ComImport, Guid("F294ACFC-3146-4483-A7BF-ADDCA7C260E2"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IAudioRenderClient { int GetBuffer(uint frames, out IntPtr data); int ReleaseBuffer(uint frames, int flags); }
+    [ComImport, Guid("C8ADBD64-E71E-48a0-A4DE-185C395CD317"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IAudioCaptureClient {
+        int GetBuffer(out IntPtr data, out uint frames, out int flags, out ulong position, out ulong counter);
+        int ReleaseBuffer(uint frames);
+        int GetNextPacketSize(out uint frames);
+    }
+
+    /** The rig's commands: what the collector hands out for this device, read by a thread of its own. */
+    public static class Commands {
+        public static System.Collections.Concurrent.ConcurrentQueue<string> Got = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        public static void Start(string url, string token) {
+            var t = new System.Threading.Thread(() => {
+                while (true) {
+                    try {
+                        var request = (System.Net.HttpWebRequest)System.Net.WebRequest.Create(url);
+                        request.Headers["X-Rig"] = token;
+                        request.Timeout = 30000;
+                        using (var response = request.GetResponse())
+                        using (var reader = new System.IO.StreamReader(response.GetResponseStream())) {
+                            string body = reader.ReadToEnd();
+                            if (body.Trim().Length > 2) Got.Enqueue(body);
+                        }
+                    } catch { System.Threading.Thread.Sleep(5000); }
+                }
+            });
+            t.IsBackground = true;
+            t.Start();
+        }
+    }
+
+    /** The rig's test note: 0.6 s of it, then 0.4 s of quiet, each second, a tenth of full scale. */
+    public static class Tone {
+        static System.Media.SoundPlayer player;
+        static System.Threading.Timer timer;
+        static readonly object gate = new object();
+        public static string Play(double hz, double secs) {
+            hz = Math.Max(100, Math.Min(2000, hz));
+            secs = Math.Max(1, Math.Min(300, secs));
+            const int rate = 48000;
+            var samples = new short[rate];
+            int on = (int)(0.6 * rate), fadeIn = (int)(0.02 * rate), fadeOut = (int)(0.05 * rate);
+            for (int i = 0; i < on; i++) {
+                double gain = Math.Min(1.0, Math.Min(i / (double)fadeIn, (on - i) / (double)fadeOut));
+                samples[i] = (short)(0.1 * 32767 * gain * Math.Sin(2 * Math.PI * hz * i / rate));
+            }
+            var wav = new System.IO.MemoryStream();
+            var w = new System.IO.BinaryWriter(wav);
+            w.Write(System.Text.Encoding.ASCII.GetBytes("RIFF")); w.Write(36 + samples.Length * 2); w.Write(System.Text.Encoding.ASCII.GetBytes("WAVEfmt "));
+            w.Write(16); w.Write((short)1); w.Write((short)1); w.Write(rate); w.Write(rate * 2); w.Write((short)2); w.Write((short)16);
+            w.Write(System.Text.Encoding.ASCII.GetBytes("data")); w.Write(samples.Length * 2);
+            foreach (var s in samples) w.Write(s);
+            wav.Position = 0;
+            lock (gate) {
+                Stop();
+                player = new System.Media.SoundPlayer(wav);
+                player.Load();
+                player.PlayLooping();
+                timer = new System.Threading.Timer(_ => Stop(), null, (int)(secs * 1000), System.Threading.Timeout.Infinite);
+            }
+            return string.Format("tone {0:0} Hz for {1:0} s", hz, secs);
+        }
+        public static void Stop() {
+            lock (gate) {
+                if (timer != null) { timer.Dispose(); timer = null; }
+                if (player != null) { player.Stop(); player.Dispose(); player = null; }
+            }
+        }
+    }
+
+    /**
+     * A made-up call: the default communications microphone and output both running, as a call keeps
+     * them, for a while. The output plays silence; what the microphone hears is thrown away at once
+     * (never kept or sent).
+     */
+    public static class Call {
+        static volatile bool stop;
+        static System.Threading.Thread thread;
+        static string Open(IMMDeviceEnumerator devices, int flow, out IAudioClient client) {
+            client = null;
+            IMMDevice device;
+            if (devices.GetDefaultAudioEndpoint(flow, 2, out device) != 0 || device == null) return flow == 0 ? "no communications output" : "no communications microphone";
+            object made; Guid iid = typeof(IAudioClient).GUID;
+            device.Activate(ref iid, 23, IntPtr.Zero, out made);
+            client = (IAudioClient)made;
+            IntPtr format; client.GetMixFormat(out format);
+            int hr = client.Initialize(0, 0, 10000000, 0, format, IntPtr.Zero);
+            Marshal.FreeCoTaskMem(format);
+            if (hr != 0) { client = null; return string.Format("{0} wouldn't open (0x{1:x8})", flow == 0 ? "output" : "microphone", hr); }
+            return null;
+        }
+        public static string Start(double secs) {
+            secs = Math.Max(1, Math.Min(300, secs));
+            End();
+            stop = false;
+            string result = "call running";
+            var ready = new System.Threading.ManualResetEvent(false);
+            thread = new System.Threading.Thread(() => {
+                IAudioClient output = null, input = null;
+                try {
+                    var devices = (IMMDeviceEnumerator)new MMDeviceEnumerator();
+                    string why = Open(devices, 0, out output) ?? Open(devices, 1, out input);
+                    if (why != null) { result = why; ready.Set(); return; }
+                    object o; Guid renderId = typeof(IAudioRenderClient).GUID, captureId = typeof(IAudioCaptureClient).GUID;
+                    output.GetService(ref renderId, out o); var render = (IAudioRenderClient)o;
+                    input.GetService(ref captureId, out o); var capture = (IAudioCaptureClient)o;
+                    uint size; output.GetBufferSize(out size);
+                    output.Start(); input.Start();
+                    result = string.Format("call running for {0:0} s", secs);
+                    ready.Set();
+                    var until = DateTime.UtcNow.AddSeconds(secs);
+                    while (!stop && DateTime.UtcNow < until) {
+                        uint padding; output.GetCurrentPadding(out padding);
+                        uint room = size - padding;
+                        if (room > 0) { IntPtr data; if (render.GetBuffer(room, out data) == 0) render.ReleaseBuffer(room, 2); }
+                        uint packet; capture.GetNextPacketSize(out packet);
+                        while (packet > 0) {
+                            IntPtr data; uint frames; int flags; ulong a, b;
+                            capture.GetBuffer(out data, out frames, out flags, out a, out b);
+                            capture.ReleaseBuffer(frames);
+                            capture.GetNextPacketSize(out packet);
+                        }
+                        System.Threading.Thread.Sleep(50);
+                    }
+                } catch (Exception e) { result = "call failed: " + e.Message; ready.Set(); }
+                finally {
+                    try { if (output != null) output.Stop(); } catch { }
+                    try { if (input != null) input.Stop(); } catch { }
+                }
+            });
+            thread.IsBackground = true;
+            thread.SetApartmentState(System.Threading.ApartmentState.MTA);
+            thread.Start();
+            ready.WaitOne(5000);
+            return result;
+        }
+        public static void End() {
+            stop = true;
+            if (thread != null) { thread.Join(2000); thread = null; }
+        }
+    }
+
+    /** "In use": a mouse move of nothing, which Windows counts as input. */
+    public static class Touch {
+        [StructLayout(LayoutKind.Sequential)] struct MouseInput { public int dx, dy, data, flags, time; public IntPtr extra; }
+        [StructLayout(LayoutKind.Sequential)] struct Input { public int type; public MouseInput mouse; } // the mouse is the union's largest member
+        [DllImport("user32.dll", SetLastError = true)] static extern uint SendInput(uint count, Input[] inputs, int size);
+        public static string Now() {
+            var input = new Input[1];
+            input[0].type = 0;
+            input[0].mouse.flags = 0x0001; // a move, by nothing
+            uint sent = SendInput(1, input, Marshal.SizeOf(typeof(Input)));
+            return sent == 1 ? "touched" : "SendInput failed (" + Marshal.GetLastWin32Error() + ")";
+        }
+    }
 }
 "@
+Add-Type -AssemblyName System.Runtime.WindowsRuntime
+$null = [Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager, Windows.Media.Control, ContentType = WindowsRuntime]
+$asTask = [System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1' } | Select-Object -First 1
+function Await($operation, [Type]$type) {
+    $task = $asTask.MakeGenericMethod($type).Invoke($null, @($operation))
+    if (-not $task.Wait(5000)) { throw "no answer in 5 s" }
+    $task.Result
+}
+# The current media session's play or pause (not the play/pause key, which toggles).
+function Media([string]$what) {
+    $manager = Await ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager]::RequestAsync()) ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager])
+    $session = $manager.GetCurrentSession()
+    if (-not $session) { return "no media session" }
+    $ok = if ($what -eq "play") { Await ($session.TryPlayAsync()) ([bool]) } else { Await ($session.TryPauseAsync()) ([bool]) }
+    if ($ok) { "$what sent to $($session.SourceAppUserModelId -replace '^.*[\\!]', '')" } else { "$what refused" }
+}
 
 function Now { [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() }
 $pending = New-Object System.Collections.Generic.List[string]
@@ -304,11 +504,40 @@ function ReadLogs {
     }
 }
 
+# The rig's commands (see the top); anything else is left alone.
+function Run($item) {
+    $what = [string]$item.do
+    $result = switch ($what) {
+        "tone" { [Rig.Tone]::Play($(if ($item.hz) { [double]$item.hz } else { 1047 }), $(if ($item.secs) { [double]$item.secs } else { 2 })) }
+        "stop" { [Rig.Tone]::Stop(); [Rig.Call]::End(); "stopped" }
+        "touch" { [Rig.Touch]::Now() }
+        "call" { [Rig.Call]::Start($(if ($item.secs) { [double]$item.secs } else { 30 })) }
+        "play" { Media "play" }
+        "pause" { Media "pause" }
+        default { $null }
+    }
+    if ($null -ne $result) { Emit @{ src = "do"; what = $what; id = $item.id; result = [string]$result } }
+}
+function RunCommands {
+    $body = $null
+    while ([Rig.Commands]::Got.TryDequeue([ref]$body)) {
+        try {
+            foreach ($item in @($body | ConvertFrom-Json)) {
+                try { Run $item } catch { Emit @{ src = "do"; what = [string]$item.do; id = $item.id; result = "failed: $($_.Exception.Message)" } }
+            }
+        } catch { }
+    }
+}
+if (-not $DryRun) { [Rig.Commands]::Start("$Url/cmd?dev=$Dev", $Token) }
+
 $lastState = @{}
 $lastAir = ""
+$lastAirEvent = $null
+$fullAt = [DateTime]::MinValue
 Write-Host "rigwatch: posting to $Url as $Dev (Ctrl+C stops)"
 try {
     while ($true) {
+        RunCommands
         ReadLogs
         $now = @{}
         try { $state = [Rig.Audio]::State(); foreach ($k in $state.Keys) { $now[$k] = $state[$k] } } catch { }
@@ -319,21 +548,26 @@ try {
             if ($null -ne $e.holder -or $null -ne $e.state) {
                 $air = @{ src = "air"; holder = [string]$e.holder; host = "{0:x2}" -f [int]$e.state; worn = if ($e.worn) { "yes" } else { "no" }; flags = "{0:x2}" -f [int]$e.flags; lid = "{0:x2}" -f [int]$e.lid }
                 $key = "$($air.holder)/$($air.host)/$($air.worn)/$($air.flags)/$($air.lid)"
-                if ($key -ne $lastAir) { $lastAir = $key; Emit $air }
+                if ($key -ne $lastAir) { $lastAir = $key; $lastAirEvent = $air.Clone(); Emit $air }
             }
         }
+        # Every 30 s the whole state again, for a collector started since.
+        $full = ((Get-Date) - $fullAt).TotalSeconds -ge 30
+        if ($full) { $fullAt = Get-Date }
         $changed = @{ src = "state" }
         foreach ($k in $now.Keys) {
-            if ($lastState[$k] -ne $now[$k]) {
+            if ($full -or $lastState[$k] -ne $now[$k]) {
                 $changed[$k] = if ($now[$k] -eq "true") { $true } elseif ($now[$k] -eq "false") { $false } else { $now[$k] }
                 $lastState[$k] = $now[$k]
             }
         }
         if ($changed.Count -gt 1) { Emit $changed }
+        if ($full -and $lastAirEvent) { Emit $lastAirEvent.Clone() }
         Flush
         Start-Sleep -Milliseconds 500
     }
 } finally {
+    try { [Rig.Tone]::Stop(); [Rig.Call]::End() } catch { }
     Unregister-Event -SourceIdentifier $reader.Name -ErrorAction SilentlyContinue
     try { $watcher.StandardInput.Close(); if (-not $watcher.WaitForExit(3000)) { $watcher.Kill() } } catch { }
 }
