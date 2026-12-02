@@ -912,6 +912,40 @@ bool oneShot(IMMDevice* output, ULONG what) {
 /** The default output before hand-off made theirs the default (another device's, never theirs), to go back to when they leave. */
 std::wstring outputBefore;
 
+/**
+ * The output to go back to when they leave: the one from before they came; failing that (the app
+ * started with them already here, as on the rig at 12:51 on 2 Dec, when the output stayed theirs
+ * 19 s after they left), another output that is up, speakers first.
+ */
+std::wstring outputToGoBackTo() {
+    if (!sound) return L"";
+    if (!outputBefore.empty()) {
+        winrt::com_ptr<IMMDevice> before;
+        if (SUCCEEDED(sound->GetDevice(outputBefore.c_str(), before.put())) && stateOf(before.get()) == DEVICE_STATE_ACTIVE) return outputBefore;
+    }
+    winrt::com_ptr<IMMDeviceCollection> all;
+    if (FAILED(sound->EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE, all.put()))) return L"";
+    UINT count = 0;
+    all->GetCount(&count);
+    std::wstring any;
+    for (UINT i = 0; i < count; i++) {
+        winrt::com_ptr<IMMDevice> device;
+        if (FAILED(all->Item(i, device.put())) || belongsToThem(device.get())) continue;
+        std::wstring id = idOf(device.get());
+        winrt::com_ptr<IPropertyStore> store;
+        int form = 0;
+        if (SUCCEEDED(device->OpenPropertyStore(STGM_READ, store.put()))) {
+            PROPVARIANT value;
+            PropVariantInit(&value);
+            if (SUCCEEDED(store->GetValue(PKEY_AudioEndpoint_FormFactor, &value)) && value.vt == VT_UI4) form = static_cast<int>(value.ulVal);
+            PropVariantClear(&value);
+        }
+        if (form == Speakers) return id;
+        if (any.empty()) any = id;
+    }
+    return any;
+}
+
 void makeDefault(std::wstring const& id) {
     std::wstring now = defaultOutput();
     if (!now.empty() && now != id && !isTheirs(now)) outputBefore = now;
@@ -1020,6 +1054,8 @@ long long swapAfter = -1;     // when Windows made their stereo output again, ms
 std::vector<std::wstring> stereoAtLink; // their stereo outputs when the link came up (the set, sorted)
 Clock::time_point lastLook{}; // when the take last looked for the swap
 bool backstopSent = false;
+Clock::time_point linkDownSince{}; // while a take's link is down after it was up
+int relinks = 0;                   // times a take linked again after its link dropped
 long long firstShotAt = 0; // ms after the start of the take
 Clock::time_point lastHold{};
 
@@ -1119,6 +1155,7 @@ std::wstring secondsText(long long ms) {
 std::wstring takeStory() {
     std::wstring link = linkedAfter >= 0 ? L"linked in " + secondsText(linkedAfter) : L"no Bluetooth link to them";
     if (!linkHow.empty()) link += L" (" + linkHow + L")";
+    if (relinks > 0) link += L", linked again " + std::to_wstring(relinks) + (relinks == 1 ? L" time" : L" times") + L" after it dropped";
     if (swapAfter >= 0) link += L", Windows made their output again at " + secondsText(swapAfter);
     std::wstring story = rigNote + link + L", " + std::to_wstring(shots) + (shots == 1 ? L" one-shot" : L" one-shots");
     if (shotsLost > 0) story += L" (" + std::to_wstring(shotsLost) + L" didn't reach the driver)";
@@ -1180,14 +1217,39 @@ void waitForOutput() {
         linkedAfter = linkSeenAt;
         firstShotAt = linkedAfter + shotFrom;
     }
+    // A link that dropped before the sound came (seen on the rig: they came, then the link went 4 s
+    // later with nothing holding it): linked again, held as at the start, and the swap waited for
+    // anew. Only once it has been down a moment, as Windows may flicker it.
+    if (linkedAfter >= 0 && linkState == 0 && !outputUp()) {
+        if (linkDownSince == Clock::time_point{}) linkDownSince = Clock::now();
+        if (millisSince(linkDownSince) >= 1000 && swapAfter != -2) {
+            relinks++;
+            swapAfter = -2; // waiting for the link again
+            backstopSent = false;
+            stereoAtLink.clear();
+            lastHold = {};
+        }
+    } else {
+        linkDownSince = {};
+        if (swapAfter == -2 && linkState == 1) {
+            swapAfter = -1;
+            firstShotAt = millisSince(takeStarted) + shotFrom; // on a PC without the swap, one-shots from the new link
+        }
+    }
     // The swap: their stereo output made again (on this PC, moved to AMD's Bluetooth audio offload).
-    if (linkedAfter >= 0 && swapAfter < 0 && millisSince(lastLook) >= 500) {
+    if (linkedAfter >= 0 && swapAfter == -1 && millisSince(lastLook) >= 500) {
         lastLook = Clock::now();
         refreshOutputs();
-        // Any change to the set: the classic one taken away, or a new one made (both, on this PC,
-        // where the new one may already be listed, unplugged, from before).
-        if (stereoAtLink.empty()) stereoAtLink = stereoIds;
-        else if (stereoIds != stereoAtLink) swapAfter = millisSince(takeStarted);
+        // One that was there at the link taken away (the classic one, on this PC; the new one may
+        // already be listed, unplugged, from before). One coming back, as Windows does a while after
+        // another device took them, isn't the swap (seen on the rig: a take that began 12 s after a
+        // Mac took them).
+        if (stereoAtLink.empty()) {
+            stereoAtLink = stereoIds;
+        } else if (std::any_of(stereoAtLink.begin(), stereoAtLink.end(),
+                               [](std::wstring const& id) { return std::find(stereoIds.begin(), stereoIds.end(), id) == stereoIds.end(); })) {
+            swapAfter = millisSince(takeStarted);
+        }
     }
     outputUp();
     // An output Windows still shows after another device took them is not them coming here.
@@ -1205,11 +1267,12 @@ void waitForOutput() {
             if (millisSince(activeSince) > 1000) makeDefault(id);
         } else {
             bool swapped = swapAfter >= 0;
+            bool relinking = swapAfter == -2;
             long long since = millisSince(takeStarted);
             if (swapped) {
                 // Windows connects them itself about 20 s after the swap: one backstop, if it hasn't by then.
                 if (!backstopSent && since >= swapAfter + BACKSTOP && millisSince(lastShot) >= 500) backstopSent = shoot();
-            } else if (since >= firstShotAt && millisSince(lastShot) >= shotEvery && !(singleShot && shots > 0)) {
+            } else if (!relinking && since >= firstShotAt && millisSince(lastShot) >= shotEvery && !(singleShot && shots > 0)) {
                 shoot();
             }
             // Held until the link is up, then as the rig says (the built-in value holds it all along).
@@ -1221,7 +1284,7 @@ void waitForOutput() {
                 linking = nullptr; // holds stop with it
             }
             // Held until the swap (after it they keep the link themselves), or as the rig says.
-            bool holding = linkedAfter < 0 || (!swapped && (holdUntilShot ? shots == 0 : holdEvery > 0));
+            bool holding = linkedAfter < 0 || relinking || (!swapped && (holdUntilShot ? shots == 0 : holdEvery > 0));
             if (holding && millisSince(lastHold) >= (holdEvery > 0 ? holdEvery : HOLD_EVERY)) holdLink();
         }
     }
@@ -1276,6 +1339,8 @@ void take() {
     stereoAtLink.clear();
     lastLook = {};
     backstopSent = false;
+    linkDownSince = {};
+    relinks = 0;
     activeSince = {};
     firstShotAt = 0;
     lastShot = {};
@@ -1316,10 +1381,10 @@ void take() {
                     long long none = -1;
                     linkSeenAt.compare_exchange_strong(none, millisSince(takeStarted));
                 });
-                up = device.ConnectionStatus() == BluetoothConnectionStatus::Connected;
-                if (up) {
-                    how = L"already linked";
-                } else {
+                // A link Windows still shows may be a leftover while another device has them (seen on
+                // the rig: 12 s after a Mac took them): the query runs anyway, as it is what brings them.
+                bool already = device.ConnectionStatus() == BluetoothConnectionStatus::Connected;
+                {
                     auto start = Clock::now();
                     auto query = device.GetRfcommServicesAsync(BluetoothCacheMode::Uncached);
                     AsyncStatus status = query.wait_for(std::chrono::milliseconds(LINK_FOR));
@@ -1339,6 +1404,7 @@ void take() {
                     // The link shows a moment after the query is answered.
                     while (!up && device.ConnectionStatus() != BluetoothConnectionStatus::Connected && millisSince(start) < LINK_FOR) Sleep(20);
                     up = up || device.ConnectionStatus() == BluetoothConnectionStatus::Connected || linkSeenAt >= 0;
+                    if (already) how = L"already linked, " + how;
                 }
             }
         } catch (winrt::hresult_error const& e) {
@@ -1357,15 +1423,19 @@ void take() {
  * output is still theirs, the one from before they came is the default again, as on a Mac, so
  * nothing plays into an output that is leaving.
  */
-void release() {
+/** The one-shot disconnect at each of their outputs that is up, looked up afresh. */
+void disconnectOutputs() {
     refreshOutputs();
     for (auto const& output : theirOutputs) {
         if (stateOf(output.get()) == DEVICE_STATE_ACTIVE) oneShot(output.get(), KSPROPERTY_ONESHOT_DISCONNECT);
     }
-    if (!outputBefore.empty() && isTheirs(defaultOutput())) {
-        winrt::com_ptr<IMMDevice> before;
-        if (sound && SUCCEEDED(sound->GetDevice(outputBefore.c_str(), before.put())) && stateOf(before.get()) == DEVICE_STATE_ACTIVE) {
-            makeDefault(outputBefore);
+}
+
+void release() {
+    disconnectOutputs();
+    if (isTheirs(defaultOutput())) {
+        if (std::wstring back = outputToGoBackTo(); !back.empty()) {
+            makeDefault(back);
             log(L"let go: the output from before them is the default again");
         }
     }
@@ -1536,10 +1606,9 @@ void report() {
         // and the default with it): the output from before they came is the default again at once,
         // so nothing plays into an output that has left.
         static bool wasHere = false;
-        if (wasHere && !isHere && outputUp() && elsewhere() && !outputBefore.empty() && isTheirs(defaultOutput())) {
-            winrt::com_ptr<IMMDevice> before;
-            if (sound && SUCCEEDED(sound->GetDevice(outputBefore.c_str(), before.put())) && stateOf(before.get()) == DEVICE_STATE_ACTIVE) {
-                makeDefault(outputBefore);
+        if (wasHere && !isHere && outputUp() && elsewhere() && isTheirs(defaultOutput())) {
+            if (std::wstring back = outputToGoBackTo(); !back.empty()) {
+                makeDefault(back);
                 log(L"they went to another device: the output from before them is the default again");
             }
         }

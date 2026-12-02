@@ -120,12 +120,17 @@ instead.) Uninstalling leaves the two registry keys behind, like the Send to ent
 - *Taking*: first a Bluetooth link to them (an uncached service query makes Windows open one). The
   AirPods drop the device that had them about half a second later, and the link counts as a
   source, so a Mac's Smart Routing leaves them alone; a query every 2 s keeps Windows from closing
-  it. Then their sound. On a PC whose Bluetooth audio goes through AMD's offload (this Zephyrus),
+  it. The query goes even when Windows says the link is already up: that can be a stale one, kept
+  from before another device took them, which dropped under a take on the rig. If the link drops
+  before their sound comes, the take links again, holds it as at the start, and waits for the swap
+  anew. Then their sound. On a PC whose Bluetooth audio goes through AMD's offload (this Zephyrus),
   Windows takes their classic stereo output away 9 to 15 s after the link and makes an "AMD
   Bluetooth Render Audio Device" one for them, and connects it by itself 20 s after that (measured
   on the test rig on 2 Dec 2026: 20.0 to 20.9 s, every time, whatever the PC sent). The Bluetooth
   audio driver's one-shot connect (what the Connect button in Sound settings does) never brought
-  it sooner. So the take holds the link until that swap, then waits, with one backstop one-shot
+  it sooner. So the take holds the link until that swap (a stereo output that was there at the
+  link going away; one coming back, as Windows does a while after another device took them,
+  isn't it), then waits, with one backstop one-shot
   22 s after the swap if the sound still isn't there. A take there lasts about 30 s; it may go on
   until 38 s after the link, 40 s at most, and the core allows a PC 42 s. On a PC without the
   offload there is no swap, and one-shots go from 16 s after the link, every 6 s. Given up
@@ -135,8 +140,9 @@ instead.) Uninstalling leaves the two registry keys behind, like the Send to ent
   says so, with the end of that device's address.
 - *Letting go*: the driver's one-shot disconnect. While stereo audio is streaming, Windows accepts
   it but keeps the stereo connection (only the hands-free one goes), so a person sending them away
-  mid-song doesn't work yet. Hand-off doesn't need it: the AirPods drop the PC themselves when
-  another device takes them.
+  mid-song doesn't work yet. Then, if their output is still the default, the one from before they
+  came is the default again; if there was none (the app started with them already here), another
+  output that is up, the speakers first.
 - *What plays*: an app's sound session that isn't system sounds and isn't silent. Pausing is the
   system media controls, the ones the media keys drive.
 - *Beacons*: Windows doesn't let an app broadcast a bare service UUID, so the PC advertises a
