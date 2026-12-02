@@ -2,6 +2,7 @@ package dev.opengarden.core
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
@@ -30,6 +31,7 @@ class HandoffEngineTest {
         override fun take() { did += "take" }
         override fun release() { did += "release"; here = false }
         override fun pause() { did += "pause"; playing = false }
+        override fun resume() { did += "resume"; playing = true }
         override fun quiet(on: Boolean) { did += if (on) "quiet" else "unquiet" }
         override fun say(state: Beacon.State?) { did += "say ${state ?: "nothing"}" }
 
@@ -641,22 +643,34 @@ class HandoffEngineTest {
 
     @Test
     fun `a PC's take has longer, and a device giving way to a PC waits as long`() {
-        // Windows connects the sound about 10 s after it first asks.
+        // The rig's PC, 2 Dec (AMD Bluetooth audio offload): Windows connects the sound 31–36 s
+        // after the link, 20 s after it swaps in its offload endpoint, whatever the app asks.
         with(Device(DeviceKind.PC)) {
             pass(1_000)
             touch(); play()
             pass(300)
             assertTrue(took())
-            pass(12_000)
+            pass(36_000)
             assertFalse("take ended" in engine.last)
             connected()
             assertEquals("Connected", engine.last)
         }
+        with(Device(DeviceKind.PC)) {
+            pass(1_000)
+            touch(); play()
+            pass(300)
+            assertTrue(took())
+            pass(41_000)
+            assertNotEquals("Couldn't connect", engine.last)
+            pass(2_000)
+            assertEquals("Couldn't connect", engine.last)
+        }
         with(Device(DeviceKind.PHONE)) {
             here = true; playing = true
             pass(1_000)
-            pass(12_000, during = { engine.heard("pc", DeviceKind.PC, Beacon.State.TAKING, now) })
+            pass(36_000, during = { engine.heard("pc", DeviceKind.PC, Beacon.State.TAKING, now) })
             assertFalse("release" in did)
+            assertFalse("resume" in did, "a phone giving way to a PC keeps its song paused while Windows connects")
             pass(500, during = { engine.heard("pc", DeviceKind.PC, Beacon.State.BUSY, now) })
             assertTrue("release" in did)
         }
