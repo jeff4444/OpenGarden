@@ -517,6 +517,8 @@ winrt::com_ptr<IMMDevice> theirMic;
 
 /** Whether Windows has their stereo output (present, connected or not) just now: it takes it away while it rebuilds it. */
 bool stereoThere = false;
+/** The ids of all their stereo outputs Windows has just now (sorted): the set changes when Windows rebuilds them. */
+std::vector<std::wstring> stereoIds;
 
 /** Every 2 s on the main thread: which outputs are the AirPods', and which outputs are in use. */
 void refreshOutputs() {
@@ -552,6 +554,11 @@ void refreshOutputs() {
     theirOutputs.clear();
     for (auto& [rank, device] : theirs) theirOutputs.push_back(device);
     stereoThere = !theirs.empty() && theirs.front().first == 0;
+    stereoIds.clear();
+    for (auto& [rank, device] : theirs) {
+        if (rank == 0) stereoIds.push_back(idOf(device.get()));
+    }
+    std::sort(stereoIds.begin(), stereoIds.end());
     activeOutputs = active;
     // The microphones (any of them: a call may use the PC's own, or theirs), for telling a call; and theirs.
     std::vector<winrt::com_ptr<IAudioSessionManager2>> inputs;
@@ -1010,7 +1017,7 @@ constexpr long long SHOT_FROM = 16000;
 constexpr long long SHOT_EVERY = 6000;
 constexpr long long BACKSTOP = 22000;
 long long swapAfter = -1;     // when Windows made their stereo output again, ms after the start of the take (-1: not yet)
-std::wstring stereoAtLink;    // their stereo output when the link came up
+std::vector<std::wstring> stereoAtLink; // their stereo outputs when the link came up (the set, sorted)
 Clock::time_point lastLook{}; // when the take last looked for the swap
 bool backstopSent = false;
 long long firstShotAt = 0; // ms after the start of the take
@@ -1177,11 +1184,10 @@ void waitForOutput() {
     if (linkedAfter >= 0 && swapAfter < 0 && millisSince(lastLook) >= 500) {
         lastLook = Clock::now();
         refreshOutputs();
-        if (stereoThere) {
-            std::wstring id = idOf(theirOutputs.front().get());
-            if (stereoAtLink.empty()) stereoAtLink = id;
-            else if (id != stereoAtLink) swapAfter = millisSince(takeStarted);
-        }
+        // Any change to the set: the classic one taken away, or a new one made (both, on this PC,
+        // where the new one may already be listed, unplugged, from before).
+        if (stereoAtLink.empty()) stereoAtLink = stereoIds;
+        else if (stereoIds != stereoAtLink) swapAfter = millisSince(takeStarted);
     }
     outputUp();
     // An output Windows still shows after another device took them is not them coming here.
@@ -1250,7 +1256,7 @@ void afterLink(BluetoothDevice const& device, winrt::event_token watch, bool up,
     lastShot = {};
     lastHold = Clock::now();
     refreshOutputs();
-    stereoAtLink = stereoThere ? idOf(theirOutputs.front().get()) : L"";
+    stereoAtLink = stereoIds;
     waitForOutput();
 }
 
