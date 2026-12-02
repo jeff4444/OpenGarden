@@ -142,7 +142,10 @@ instead.) Uninstalling leaves the two registry keys behind, like the Send to ent
   it but keeps the stereo connection (only the hands-free one goes), so a person sending them away
   mid-song doesn't work yet. Then, if their output is still the default, the one from before they
   came is the default again; if there was none (the app started with them already here), another
-  output that is up, the speakers first.
+  output that is up, the speakers first. When another device takes them, Windows may keep their
+  link and stereo audio up here (seen after a Mac took them), and the next take here began on
+  that stale link; so when the broadcasts name another device, the PC sends the one-shot
+  disconnect itself (not during a take), as well as putting the output back.
 - *What plays*: an app's sound session that isn't system sounds and isn't silent. Pausing is the
   system media controls, the ones the media keys drive.
 - *Beacons*: Windows doesn't let an app broadcast a bare service UUID, so the PC advertises a
