@@ -573,4 +573,57 @@ class HandoffEngineTest {
             assertTrue("release" in did)
         }
     }
+
+    @Test
+    fun `a call the earbuds report is believed unless the device they're with says it isn't on one`() {
+        // The rig, 2 Dec: WhatsApp for Mac brings their hands-free sound up for anything that plays,
+        // so the other MacBook's test tones read as a call, and the PC never took them.
+        val mac = { call: Boolean? -> { engine: HandoffEngine, now: Long -> engine.heard("mac", DeviceKind.MAC, Beacon.State.BUSY, now, call = call) } }
+        with(Device(DeviceKind.PC)) {
+            host = CALL
+            val says = mac(false)
+            pass(500, during = { says(engine, now) })
+            touch(); play()
+            pass(3_000, during = { says(engine, now); touch() })
+            assertTrue(took(), "a Mac that says it isn't on a call is only playing")
+        }
+        for (call in listOf(true, null)) with(Device(DeviceKind.PC)) {
+            host = CALL
+            val says = mac(call)
+            pass(500, during = { says(engine, now) })
+            touch(); play()
+            pass(3_000, during = { says(engine, now); touch() })
+            assertFalse(took(), "call = $call")
+        }
+    }
+
+    @Test
+    fun `a device holding them for a call says so, and not for a song`() = with(Device()) {
+        here = true
+        touch(); play()
+        pass(500)
+        assertFalse(engine.onCall)
+        callHere = true
+        pass(500)
+        assertTrue(engine.onCall)
+        callHere = false
+        pass(500)
+        assertFalse(engine.onCall)
+    }
+
+    @Test
+    fun `a take called off because its sound had stopped doesn't hold off the next one`() = with(Device(DeviceKind.PC)) {
+        // The rig, 2 Dec: a PC began a take a second after its sound stopped; with the take called
+        // off, the next sound must still take them at once.
+        pass(60_000)
+        play()
+        pass(1_700)
+        assertEquals(1, did.count { it == "take" })
+        engine.takeCalledOff("the sound here had stopped before the take began")
+        playing = false
+        pass(1_000)
+        play()
+        pass(1_700)
+        assertEquals(2, did.count { it == "take" })
+    }
 }

@@ -128,6 +128,8 @@ object Handoff {
         NOBODY_HAS_THEM,
         /** Taken from this device mid-song by one that then did nothing with them. */
         TAKE_BACK,
+        /** Their broadcast hasn't been heard lately, so nothing is known of where they are. */
+        NOT_HEARD,
     }
 
     sealed interface Decision {

@@ -616,4 +616,33 @@ class HandoffHealthTest {
         assertEquals(emptyList(), run(false, HealthCheck.FORGIVE_AFTER))
         assertEquals(listOf(HealthCheck.Step.ACT), run(true, 600))
     }
+
+    @Test
+    fun `a failed take's leftover link is let go once nothing plays here, not filled with sound`() = with(Device("pc-1", DeviceKind.PC)) {
+        // The rig, 2 Dec: a PC's take for a sound linked them but got no sound output. 4 s after it
+        // gave up, the check connected their sound, though the PC's sound was over and a Mac was
+        // playing, and the Mac never got them back.
+        pass(60_000)
+        play()
+        pass(2_000)
+        assertEquals(1, took())
+        here = true; linkUp = true; audioUp = false; outputHere = false
+        playing = false
+        engine.takeEnded(false, "no sound output appeared")
+        pass(10_000)
+        assertEquals(0, repairs(Repair.AUDIO))
+        assertTrue("release" in did)
+    }
+
+    @Test
+    fun `a failed take's link still gets its sound while the sound here goes on`() = with(Device("pc-1", DeviceKind.PC)) {
+        pass(60_000)
+        play()
+        pass(2_000)
+        here = true; linkUp = true; audioUp = false; outputHere = false
+        engine.takeEnded(false, "no sound output appeared")
+        pass(10_000)
+        assertTrue(repairs(Repair.AUDIO) >= 1, "$did\n${notes.joinToString("\n")}")
+        assertFalse("release" in did)
+    }
 }

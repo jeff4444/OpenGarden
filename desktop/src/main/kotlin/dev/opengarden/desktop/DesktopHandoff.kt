@@ -78,12 +78,14 @@ class DesktopHandoff(
 
     private val hands: HandoffEngine.Hands = object : HandoffEngine.Hands {
         override fun take() { native.tell("earbuds.take") }
+        // A native layer that doesn't know forSound takes them as usual (the Mac's, today).
+        override fun takeForSound() { native.tell("earbuds.take") { put("forSound", true) } }
         override fun release() { native.tell("earbuds.release") }
         override fun pause() { native.tell("media.pause") }
         override fun quiet(on: Boolean) { native.tell("speakers.quiet") { put("on", on) } }
         override fun say(state: Beacon.State?) {
             val earbuds = earbuds ?: return
-            channel.say(earbuds, state, engine.ownTag, engine.chosen)
+            channel.say(earbuds, state, engine.ownTag, engine.chosen, engine.onCall)
             native.tell("beacon.say") { state?.let { member.beacon(earbuds, it) }?.let { put("uuid", it.toString()) } }
         }
         override fun note(text: String) {
@@ -109,8 +111,8 @@ class DesktopHandoff(
     /** What the native layer was last told of the garden's AirPods. */
     private var described: List<Triple<String, String?, String?>>? = null
 
-    private val channel: HandoffChannel = HandoffChannel(member) { from, kind, about, state, tag, chosen ->
-        if (about == earbuds) engine.heard(from, kind, state, System.currentTimeMillis(), tag, chosen)
+    private val channel: HandoffChannel = HandoffChannel(member) { from, kind, about, state, tag, chosen, call ->
+        if (about == earbuds) engine.heard(from, kind, state, System.currentTimeMillis(), tag, chosen, call)
     }
 
     init {
@@ -121,7 +123,9 @@ class DesktopHandoff(
             val why = took["why"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
             val seconds = took["seconds"]?.jsonPrimitive?.doubleOrNull
             val detail = listOfNotNull(why, seconds?.let { "%.1f s".format(java.util.Locale.ROOT, it) }).joinToString(", ").ifEmpty { null }
-            engine.takeEnded(took["ok"]?.jsonPrimitive?.boolean == true, detail)
+            // A take for a sound that had stopped before it began (forSound): not a failure.
+            if (took["calledOff"]?.jsonPrimitive?.booleanOrNull == true) engine.takeCalledOff(why)
+            else engine.takeEnded(took["ok"]?.jsonPrimitive?.boolean == true, detail)
         }
         native.on("beacon.heard") { message ->
             val uuid = runCatching { UUID.fromString(message["uuid"]!!.jsonPrimitive.content) }.getOrNull() ?: return@on

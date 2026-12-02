@@ -48,6 +48,13 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
         /** Connect the earbuds to this device and make them its sound output. */
         fun take()
 
+        /**
+         * Like [take], for a sound here that the decision may have read a moment late: the
+         * platform may call the take off at once ([takeCalledOff]) if that sound has already
+         * stopped. The same as [take] by default.
+         */
+        fun takeForSound() = take()
+
         /** Let the earbuds go (disconnect them from this device). */
         fun release()
 
@@ -132,7 +139,7 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
      * What a member says; [tag] is how the earbuds name it when it has them ([Seen.holder]), if it
      * told us; [chosen]: the person chose it for them by hand.
      */
-    private class Said(val kind: DeviceKind, val state: Beacon.State, var at: Long, val since: Long, var tag: String? = null, var chosen: Boolean = false)
+    private class Said(val kind: DeviceKind, val state: Beacon.State, var at: Long, val since: Long, var tag: String? = null, var chosen: Boolean = false, var call: Boolean? = null)
 
     /**
      * How the earbuds name this device when it has them ([Seen.holder] while they're here), learnt
@@ -152,6 +159,15 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
      * Said with every word ([HandoffChannel]), so no other device takes them back.
      */
     @Volatile var chosen: Boolean = false
+        private set
+
+    /**
+     * This device holds the earbuds for a call (not only something playing). Said with every word
+     * ([HandoffChannel]): the earbuds' own broadcast says "call" whenever their hands-free sound is
+     * up, which apps like WhatsApp for Mac bring up for plain sound too, so the holder's word on it
+     * counts for more.
+     */
+    @Volatile var onCall: Boolean = false
         private set
 
     /** What the person is being told it couldn't fix ([Hands.trouble]), if anything. */
@@ -203,6 +219,8 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
     /** What was playing here was paused to give way: carried on if the other device never takes them. */
     private var pausedForGiving = false
     private var takeForSound = false
+    /** The last take here didn't bring them, and may have left their link up here with no sound. */
+    private var failedTakeLink = false
     private var takeInterrupting = false
     /** This take says TAKING (from a playing device, by hand, rung 5, a take-back). */
     private var takeAnnounced = false
@@ -257,7 +275,7 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
      * [chosen]: it says the person chose it for them by hand; null when the word doesn't say.
      */
     @Synchronized
-    fun heard(member: String, kind: DeviceKind, state: Beacon.State?, now: Long, tag: String? = null, chosen: Boolean? = null) {
+    fun heard(member: String, kind: DeviceKind, state: Beacon.State?, now: Long, tag: String? = null, chosen: Boolean? = null, call: Boolean? = null) {
         if (state == null) {
             said.remove(member)
             return
@@ -278,7 +296,8 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
             before.at = now
             if (tag != null) before.tag = tag
             if (chosen != null) before.chosen = chosen
-        } else said[member] = Said(kind, state, now, now, tag ?: before?.tag, chosen ?: (before?.chosen == true && state != Beacon.State.TAKING))
+            if (call != null) before.call = call
+        } else said[member] = Said(kind, state, now, now, tag ?: before?.tag, chosen ?: (before?.chosen == true && state != Beacon.State.TAKING), call ?: before?.call)
     }
 
     /** The member that says it holds the earbuds right now, and what it says; null if nobody does. */
@@ -334,6 +353,26 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
         if (was?.here != true) takeNow(now)
     }
 
+    /**
+     * The take the engine asked for didn't begin: the sound it was for had already stopped
+     * ([Hands.takeForSound]). Not a failure: nothing holds off the next take, nobody is told.
+     */
+    @Synchronized
+    fun takeCalledOff(detail: String? = null) {
+        if (!taking) return
+        taking = false
+        takingSaidUntil = 0L
+        if (quietWhileWaiting) {
+            quietWhileWaiting = false
+            hands.quiet(false)
+        }
+        last = "Called off"
+        verifyingSince = NONE
+        chosenHere = false
+        resumeAfterTake = false
+        hands.note("take called off${detail?.let { ": $it" } ?: ""}")
+    }
+
     /** The take the engine asked for has ended. */
     @Synchronized
     fun takeEnded(success: Boolean, detail: String? = null) {
@@ -348,6 +387,7 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
         // a failed follow made the person's own press of play a moment later wait a whole minute.
         if (!success) if (takeForSound) failedAt = ticked else followFailedAt = ticked
         if (success && takeForSound) settlingUntil = ticked + SETTLE_FOR
+        failedTakeLink = !success
         hands.note("take ended: $last${detail?.let { " ($it)" } ?: ""}")
         if (success) {
             // Believed only once it's seen to have landed (see verify).
@@ -469,6 +509,7 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
                 now < takingSaidUntil -> Beacon.State.TAKING
                 else -> null
             },
+            call = seen.here && seen.callHere,
         )
 
         health(raw, seen, holder, someoneTaking, now)
@@ -484,7 +525,9 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
         // other, idle), so a call here takes them from a Mac as from any device.
         val applesBusiness = self == DeviceKind.MAC && holder?.kind == DeviceKind.MAC && !seen.callHere
         val decision = when {
-            seen.here || !fresh || applesBusiness -> Handoff.Decision.Leave(Handoff.Why.ALREADY_HERE)
+            seen.here || applesBusiness -> Handoff.Decision.Leave(Handoff.Why.ALREADY_HERE)
+            // Their broadcast isn't heard: where they are and whether they're worn is a guess.
+            !fresh -> Handoff.Decision.Leave(Handoff.Why.NOT_HEARD)
             // They didn't come a moment ago. Trying again at once would only pause the song again
             // (a take holds what is playing until they arrive); the person can still ask for them.
             now - failedAt < RETRY_AFTER -> Handoff.Decision.Leave(Handoff.Why.DID_NOT_COME)
@@ -512,8 +555,11 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
                     quietWhileWaiting = false
                     hands.quiet(false)
                 }
-                // Say once why a sound isn't bringing them over, for whoever reads the log.
-                if (!seen.here && fresh && seen.worn && armed && !explained && now - playingSince > 500) {
+                // Say once why a sound isn't bringing them over, for whoever reads the log. Not hearing
+                // them at all is said too, once the sound has lasted long enough to have taken them
+                // (seen on the rig, 2 Dec: a Mac played for 27 s and said nothing).
+                val unheard = decision.why == Handoff.Why.NOT_HEARD && seen.heardEarbudsAgo != null && now - playingSince > Handoff.SUSTAIN_OTHERWISE
+                if (!seen.here && (fresh && seen.worn || unheard) && armed && !explained && now - playingSince > 500) {
                     explained = true
                     last = decision.why.name
                     hands.note("leaving them: ${decision.why}; ${situation(now)}")
@@ -525,7 +571,9 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
     private fun decide(seen: Seen, holder: Said?, someoneTaking: Boolean, now: Long): Handoff.Decision {
         // A call here outranks everything but a call there, and a device the person chose by hand
         // ("Bring them here": they moved them there during the call, and meant it).
-        val earbudsSay = Handoff.hostFromAirPods(seen.hostState)
+        val named = seen.holder?.takeIf { Handoff.hostFromAirPods(seen.hostState) != Handoff.Host.NONE && it != ownTag && seen.holderIsMe != true }
+        val realHolder = named?.let { tag -> said.values.filter { it.tag == tag && it.state != Beacon.State.TAKING }.maxByOrNull { it.at } }
+        val earbudsSay = believedHost(seen.hostState, realHolder ?: holder)
         if (seen.callHere && seen.worn && earbudsSay != Handoff.Host.ON_CALL && holder?.chosen != true) return Handoff.Decision.Take(Handoff.Why.PLAY_STARTED, interrupting = earbudsSay == Handoff.Host.PLAYING)
 
         val since = maxOf(playingSince, wornSince)
@@ -536,8 +584,6 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
         // tell the earbuds it's playing. So never treat them as free, and a sound here must win
         // as over a playing device. Seen: a phone that couldn't hear the PC took the AirPods
         // from it mid-song, because the only member it heard (a Mac with a link) said "away".
-        val named = seen.holder?.takeIf { earbudsSay != Handoff.Host.NONE && it != ownTag && seen.holderIsMe != true }
-        val realHolder = named?.let { tag -> said.values.filter { it.tag == tag && it.state != Beacon.State.TAKING }.maxByOrNull { it.at } }
         val unknownHolder = named != null && realHolder == null
         val situation = Handoff.Situation(
             here = false,
@@ -572,6 +618,18 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
      * counts for more: "busy" or "taking" at once, and "idle" over the earbuds' "playing" for
      * the first [TRUST_IDLE_FOR] after it began saying so.
      */
+    /**
+     * What the earbuds' host byte says, except a "call" that the device they're with says isn't
+     * one: their hands-free sound is up, which apps like WhatsApp for Mac bring up for plain sound
+     * (seen on the rig, 2 Dec: the other MacBook's test tones read as a call, so the PC never took
+     * them). Something plays there, so it counts as playing. A device that doesn't say (an older
+     * version, a beacon heard without a link) leaves the earbuds' word as it is.
+     */
+    private fun believedHost(hostState: Int, holder: Said?): Handoff.Host {
+        val earbudsSay = Handoff.hostFromAirPods(hostState)
+        return if (earbudsSay == Handoff.Host.ON_CALL && holder?.call == false) Handoff.Host.PLAYING else earbudsSay
+    }
+
     private fun host(earbudsSay: Handoff.Host, holder: Said?, someoneTaking: Boolean, now: Long): Handoff.Host = when {
         earbudsSay == Handoff.Host.ON_CALL -> Handoff.Host.ON_CALL
         someoneTaking || holder?.state == Beacon.State.BUSY -> Handoff.Host.PLAYING
@@ -635,7 +693,11 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
         }
         last = "Connecting"
         hands.note("taking them: $why${if (interrupting) ", interrupting" else ""}${if (again) ", once more" else ""}; ${situation(now)}")
-        hands.take()
+        // Decided on a sound here, read a moment ago: the platform may find it has stopped since
+        // (seen on the rig, 2 Dec: a PC began a take a second after its sound stopped, and pulled
+        // the earbuds from a Mac that was playing). Not once more: a take holds what plays.
+        val forASound = !again && why in FOR_A_SOUND
+        if (forASound) hands.takeForSound() else hands.take()
     }
 
     /**
@@ -745,8 +807,19 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
         }
 
         // 2. Here and worn, but their sound isn't connected (seen: the phone took their sound down
-        // with both buds in the case, and nothing brought it back when they went in).
-        val audioApplies = calm && seen.here && seen.worn && minded && mine && raw.linkUp != false && raw.audioUp != null
+        // with both buds in the case, and nothing brought it back when they went in). Not when the
+        // link is what's left of a take that didn't bring them and nothing plays here any more: the
+        // sound it was for is over, so it's let go instead (seen on the rig, 2 Dec: a PC connected
+        // their sound that way 4 s after its failed take, taking them from a Mac that was playing).
+        if (raw.audioUp == true || !raw.here) failedTakeLink = false
+        val leftover = failedTakeLink && !seen.playing && !seen.callHere
+        if (calm && leftover && raw.here && raw.audioUp == false) {
+            failedTakeLink = false
+            releasingUntil = now + RELEASING_FOR
+            hands.note("check: a take that didn't bring them left their link up here, and nothing plays here now; letting it go; ${situation(now)}")
+            hands.release()
+        }
+        val audioApplies = calm && seen.here && seen.worn && minded && mine && raw.linkUp != false && raw.audioUp != null && !leftover
         when (audio.step(if (audioApplies) raw.audioUp == false else null, now, AUDIO_AFTER)) {
             HealthCheck.Step.ACT -> {
                 hands.note("check: they're here and worn, but their sound isn't connected; connecting it (try ${audio.tries}); ${situation(now)}")
@@ -912,6 +985,7 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
         last = "Couldn't connect"
         hands.note("check: the take said it worked, but $why; giving up${if (lostRace) " (that device has them)" else ""}")
         if (takeForSound) failedAt = now else followFailedAt = now
+        failedTakeLink = true
         if (takeTells && !lostRace) troubled(Trouble.Kind.NOT_CONNECTED, why, now)
     }
 
@@ -1061,11 +1135,13 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
         }
     }
 
-    private fun say(state: Beacon.State?) {
+    private fun say(state: Beacon.State?, call: Boolean = false) {
         val choosing = chosenHere && state != null && state != Beacon.State.TAKING
-        if (state == saying && choosing == chosen) return
+        val calling = call && state == Beacon.State.BUSY
+        if (state == saying && choosing == chosen && calling == onCall) return
         saying = state
         chosen = choosing
+        onCall = calling
         hands.say(state)
     }
 
@@ -1107,6 +1183,8 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
         fun takeTimeout(kind: DeviceKind?): Long = if (kind == DeviceKind.PC) PC_TAKE_TIMEOUT else TAKE_TIMEOUT
         /** After a take that didn't bring them, a sound doesn't try again for this long. */
         const val RETRY_AFTER = 60_000L
+        /** The takes decided on a sound here ([Hands.takeForSound]). */
+        private val FOR_A_SOUND = setOf(Handoff.Why.PLAY_STARTED.name, Handoff.Why.SOUND_LASTED.name, Handoff.Why.NEWEST_PLAY.name)
         /** The earbuds' name for this device must hold this long while they're here before it's believed. */
         const val OWN_TAG_AFTER = 2_000L
         /** A device about to take the earbuds from one that is playing says so for this long. */
