@@ -26,7 +26,9 @@
 //                                 audio, one of their sound outputs is there; output, the default
 //                                 output is theirs; quieted, this PC's speakers are silenced by
 //                                 hand-off
-//   earbuds.take {}               connect them here and make them the sound output
+//   earbuds.take {forSound?}      connect them here and make them the sound output; forSound: the take is
+//                                 for a sound here, so it ends at once, not taken, if nothing has
+//                                 played for 0.7 s (the decision may have read a moment-old sound)
 //   -> earbuds.took {ok, seconds, why}   why: which stage it got to, and how long each took
 //   earbuds.release {}            let them go
 //   earbuds.repair {what}         put one missing piece right, as hand-off's health check asks (not
@@ -188,6 +190,8 @@ std::atomic<long long> linkSeenAt{-1}; // when Windows said the link was up (ms 
 std::wstring linkHow;                  // how the link step went, for the log
 long long linkedAfter = -1;
 int shots = 0;
+int shotsLost = 0;   // one-shots the driver never got (no filter behind the endpoint, or it said no)
+int shotsWaited = 0; // half seconds a one-shot waited because Windows had no stereo output for them just then
 Clock::time_point lastShot{};
 Clock::time_point activeSince{};
 bool reporting = false;
@@ -510,6 +514,9 @@ bool belongsToThem(IMMDevice* device) {
 /** Their microphone (the hands-free one), refreshed with the outputs. */
 winrt::com_ptr<IMMDevice> theirMic;
 
+/** Whether Windows has their stereo output (present, connected or not) just now: it takes it away while it rebuilds it. */
+bool stereoThere = false;
+
 /** Every 2 s on the main thread: which outputs are the AirPods', and which outputs are in use. */
 void refreshOutputs() {
     if (!sound) {
@@ -543,6 +550,7 @@ void refreshOutputs() {
     std::stable_sort(theirs.begin(), theirs.end(), [](auto const& a, auto const& b) { return a.first < b.first; });
     theirOutputs.clear();
     for (auto& [rank, device] : theirs) theirOutputs.push_back(device);
+    stereoThere = !theirs.empty() && theirs.front().first == 0;
     activeOutputs = active;
     // The microphones (any of them: a call may use the PC's own, or theirs), for telling a call; and theirs.
     std::vector<winrt::com_ptr<IAudioSessionManager2>> inputs;
@@ -892,7 +900,12 @@ bool oneShot(IMMDevice* output, ULONG what) {
     }
 }
 
+/** The default output before hand-off made theirs the default (another device's, never theirs), to go back to when they leave. */
+std::wstring outputBefore;
+
 void makeDefault(std::wstring const& id) {
+    std::wstring now = defaultOutput();
+    if (!now.empty() && now != id && !isTheirs(now)) outputBefore = now;
     winrt::com_ptr<IPolicyConfig> policy;
     if (FAILED(CoCreateInstance(__uuidof(CPolicyConfigClient), nullptr, CLSCTX_ALL, __uuidof(IPolicyConfig), policy.put_void()))) return;
     policy->SetDefaultEndpoint(id.c_str(), eConsole);
@@ -966,15 +979,66 @@ void quiet(bool on) {
 // AirPods are free and a Mac takes them (seen 7 s later, with OpenGarden not running on it). On 2 Dec
 // 2026 two takes linked within a second still had no sound at 14 s (the health check's repair
 // brought it at 33 and 36 s), so the take now keeps trying for most of what the core allows.
+//
+// What the repair does that the take didn't (the test rig, 2 Dec 2026): a take whose 10 one-shots,
+// 1.5 s apart, got nothing in 22 s, while the health check's one connect, 4 s later, brought the
+// sound 6 s after it was sent. During the take Windows took their stereo output away ("notpresent",
+// 11 s in) and made it again: a connect makes Windows rebuild their sound endpoints, and a one-shot
+// sent at an endpoint that is gone, or through a handle from before it was rebuilt, never reaches
+// the driver. The repair looks the endpoints up afresh, sends one, and leaves it time. So each
+// one-shot now looks them up afresh first, goes only to their stereo output while it is there
+// (waiting while Windows rebuilds it), and the next waits SHOT_EVERY: a single one took 5 to 7 s to
+// land each time it worked. The take's story says how many never reached the driver.
 constexpr long long TAKE_FOR = 14000;
 constexpr long long LINKED_FOR = 22000;
 constexpr long long TAKE_MOST = 25000;
 constexpr long long LINK_FOR = 4000;
 constexpr long long HOLD_EVERY = 2000;
 constexpr long long SHOT_FROM = 8000;
-constexpr long long SHOT_EVERY = 1500;
+constexpr long long SHOT_EVERY = 6000;
 long long firstShotAt = 0; // ms after the start of the take
 Clock::time_point lastHold{};
+
+// For the test rig only: %LOCALAPPDATA%\OpenGarden\rig.json may set, for each take, how far apart
+// its one-shots go ("shotEvery", ms; 0 or less: just one) and how long after the link it goes on
+// ("linkedFor", ms), so spacings can be compared without a new build. Nothing else is read from it.
+long long shotEvery = SHOT_EVERY;
+long long linkedFor = LINKED_FOR;
+bool singleShot = false;
+std::wstring rigNote; // what the rig set, at the start of the take's story
+
+std::wstring secondsText(long long ms);
+
+void readRig() {
+    shotEvery = SHOT_EVERY;
+    linkedFor = LINKED_FOR;
+    singleShot = false;
+    rigNote.clear();
+    wchar_t base[MAX_PATH];
+    DWORD got = GetEnvironmentVariableW(L"LOCALAPPDATA", base, MAX_PATH);
+    if (got == 0 || got >= MAX_PATH) return;
+    HANDLE file = CreateFileW((std::wstring(base) + L"\\OpenGarden\\rig.json").c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (file == INVALID_HANDLE_VALUE) return;
+    std::string bytes(4096, '\0');
+    DWORD read = 0;
+    ReadFile(file, bytes.data(), static_cast<DWORD>(bytes.size()), &read, nullptr);
+    CloseHandle(file);
+    bytes.resize(read);
+    JsonObject rig;
+    if (!JsonObject::TryParse(winrt::to_hstring(bytes), rig) || !rig) return;
+    bool set = false;
+    if (rig.HasKey(L"shotEvery")) {
+        double every = number(rig, L"shotEvery");
+        if (every <= 0) singleShot = true;
+        else shotEvery = std::clamp(static_cast<long long>(every), 500LL, 20000LL);
+        set = true;
+    }
+    if (rig.HasKey(L"linkedFor")) {
+        linkedFor = std::clamp(static_cast<long long>(number(rig, L"linkedFor")), 5000LL, TAKE_MOST);
+        set = true;
+    }
+    if (set) rigNote = L"rig: " + (singleShot ? std::wstring(L"one one-shot") : L"a one-shot every " + secondsText(shotEvery)) + L", until " + secondsText(linkedFor) + L" after the link; ";
+}
 
 std::wstring secondsText(long long ms) {
     wchar_t text[32];
@@ -986,7 +1050,10 @@ std::wstring secondsText(long long ms) {
 std::wstring takeStory() {
     std::wstring link = linkedAfter >= 0 ? L"linked in " + secondsText(linkedAfter) : L"no Bluetooth link to them";
     if (!linkHow.empty()) link += L" (" + linkHow + L")";
-    return link + L", " + std::to_wstring(shots) + (shots == 1 ? L" one-shot" : L" one-shots");
+    std::wstring story = rigNote + link + L", " + std::to_wstring(shots) + (shots == 1 ? L" one-shot" : L" one-shots");
+    if (shotsLost > 0) story += L" (" + std::to_wstring(shotsLost) + L" didn't reach the driver)";
+    if (shotsWaited > 0) story += L", waited " + secondsText(shotsWaited * 500LL) + L" for Windows to make their stereo output again";
+    return story;
 }
 
 void finishTake(bool ok, std::wstring const& why) {
@@ -1005,11 +1072,23 @@ void finishTake(bool ok, std::wstring const& why) {
     say(L"earbuds.took", o);
 }
 
-void shoot() {
-    if (theirOutputs.empty()) return;
+/**
+ * One one-shot connect, at their stereo output as it is now: the endpoints are looked up afresh
+ * first (Windows rebuilds them while it connects), and nothing is sent while there is none. Says
+ * whether one went.
+ */
+bool shoot() {
+    refreshOutputs();
+    if (!stereoThere) {
+        // Looked at again in half a second.
+        shotsWaited++;
+        lastShot = Clock::now() - std::chrono::milliseconds(std::max(0LL, shotEvery - 500));
+        return false;
+    }
     shots++;
     lastShot = Clock::now();
-    oneShot(theirOutputs.front().get(), KSPROPERTY_ONESHOT_RECONNECT);
+    if (!oneShot(theirOutputs.front().get(), KSPROPERTY_ONESHOT_RECONNECT)) shotsLost++;
+    return true;
 }
 
 /** Keeps the link up (or brings it up, if it isn't yet): Windows closes one with nothing on it. */
@@ -1044,11 +1123,11 @@ void waitForOutput() {
             // Windows usually switches by itself; if the output is there and it hasn't, switch.
             if (millisSince(activeSince) > 1000) makeDefault(id);
         } else {
-            if (millisSince(takeStarted) >= firstShotAt && millisSince(lastShot) >= SHOT_EVERY) shoot();
+            if (millisSince(takeStarted) >= firstShotAt && millisSince(lastShot) >= shotEvery && !(singleShot && shots > 0)) shoot();
             if (millisSince(lastHold) >= HOLD_EVERY) holdLink();
         }
     }
-    long long deadline = linkedAfter < 0 ? TAKE_FOR : std::clamp(linkedAfter + LINKED_FOR, TAKE_FOR, TAKE_MOST);
+    long long deadline = linkedAfter < 0 ? TAKE_FOR : std::clamp(linkedAfter + linkedFor, TAKE_FOR, TAKE_MOST);
     if (millisSince(takeStarted) > deadline) {
         bool came = !theirOutputs.empty() && stateOf(theirOutputs.front().get()) == DEVICE_STATE_ACTIVE;
         std::wstring holder = holderText();
@@ -1083,11 +1162,16 @@ void afterLink(BluetoothDevice const& device, winrt::event_token watch, bool up,
 
 void take() {
     if (taking) return;
+    readRig();
+    // What was playing before they came, to go back to when they leave (Windows usually switches to them by itself).
+    if (std::wstring now = defaultOutput(); !now.empty() && !isTheirs(now)) outputBefore = now;
     takeStarted = Clock::now();
     linkedAfter = -1;
     linkSeenAt = -1;
     linkHow.clear();
     shots = 0;
+    shotsLost = 0;
+    shotsWaited = 0;
     activeSince = {};
     firstShotAt = 0;
     lastShot = {};
@@ -1160,9 +1244,24 @@ void take() {
     });
 }
 
+/**
+ * Lets them go: the one-shot disconnect at each of their outputs that is up, looked up afresh (a
+ * connect a moment ago makes new endpoints, and one sent through an old handle never reached them:
+ * on the rig the PC kept the link and the output 18 s after letting go). Then, if the default
+ * output is still theirs, the one from before they came is the default again, as on a Mac, so
+ * nothing plays into an output that is leaving.
+ */
 void release() {
+    refreshOutputs();
     for (auto const& output : theirOutputs) {
         if (stateOf(output.get()) == DEVICE_STATE_ACTIVE) oneShot(output.get(), KSPROPERTY_ONESHOT_DISCONNECT);
+    }
+    if (!outputBefore.empty() && isTheirs(defaultOutput())) {
+        winrt::com_ptr<IMMDevice> before;
+        if (sound && SUCCEEDED(sound->GetDevice(outputBefore.c_str(), before.put())) && stateOf(before.get()) == DEVICE_STATE_ACTIVE) {
+            makeDefault(outputBefore);
+            log(L"let go: the output from before them is the default again");
+        }
     }
 }
 
@@ -1429,8 +1528,14 @@ void registerEarbuds() {
         findPaired();
         answer(JsonObject());
     });
-    on(L"earbuds.take", [](JsonObject const&, Answer const& answer) {
-        take();
+    on(L"earbuds.take", [](JsonObject const& ask, Answer const& answer) {
+        // A take for a sound here, decided on a reading that may be a moment old: not if it has stopped since.
+        if (flag(ask, L"forSound") && !taking && (lastSound == Clock::time_point{} || millisSince(lastSound) > 700)) {
+            takeStarted = Clock::now();
+            finishTake(false, L"the sound here had stopped before the take began");
+        } else {
+            take();
+        }
         answer(JsonObject());
     });
     on(L"earbuds.release", [](JsonObject const&, Answer const& answer) {
