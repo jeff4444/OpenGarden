@@ -962,10 +962,12 @@ void quiet(bool on) {
 // So a take from a busy device takes 11 to 13 s; the core allows a PC 15 s, and the take stays
 // inside that, unless the link came late: 10.9 s once (17 Nov 2026, the phone playing to them),
 // and the audio's wait after it still has to pass. A take that has its link goes on until
-// LINKED_FOR after it, to TAKE_MOST at most; let go before that, and the AirPods are free and a
-// Mac takes them (seen 7 s later, with OpenGarden not running on it).
+// LINKED_FOR after it, to TAKE_MOST at most (the core allows a PC 26 s); let go before that, and the
+// AirPods are free and a Mac takes them (seen 7 s later, with OpenGarden not running on it). On 2 Dec
+// 2026 two takes linked within a second still had no sound at 14 s (the health check's repair
+// brought it at 33 and 36 s), so the take now keeps trying for most of what the core allows.
 constexpr long long TAKE_FOR = 14000;
-constexpr long long LINKED_FOR = 14000;
+constexpr long long LINKED_FOR = 22000;
 constexpr long long TAKE_MOST = 25000;
 constexpr long long LINK_FOR = 4000;
 constexpr long long HOLD_EVERY = 2000;

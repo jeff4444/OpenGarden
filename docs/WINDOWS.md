@@ -122,8 +122,9 @@ instead.) Uninstalling leaves the two registry keys behind, like the Send to ent
   it. Then the Bluetooth audio driver's own one-shot connect (what the Connect button in Sound
   settings does). Windows ignores that until about 10 s after a fresh link, so the one-shots start
   8 s after it, every 1.5 s. A take from a busy device takes 11 to 13 s, with no sound anywhere
-  meanwhile; the core allows a PC 15 s. The link can come late, though (10.9 s once, with a
-  phone playing to them), so a take that has its link goes on until 14 s after it, 25 s at most:
+  meanwhile; the core allows a PC 26 s. The link can come late, though (10.9 s once, with a
+  phone playing to them), and the sound later still (two takes on 2 Dec 2026 linked within a second
+  had none at 14 s), so a take that has its link goes on until 22 s after it, 25 s at most:
   given up sooner, the link closes, the AirPods are free, and a Mac takes them. Without the link
   first, the one-shot does nothing while another device holds them. Each take's stages and timings
   go into `handoff.log`; one that failed while the broadcasts name another device says so, with
