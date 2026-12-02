@@ -439,8 +439,12 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
         said.values.removeAll { now - it.at > HEARD_FOR }
 
         // What changed since last time.
+        // A device in the middle of its own take isn't being taken from: a flicker of "here" then
+        // "gone" while it waits for them is the take's own doing (the rig, 2 Dec 15:15: a PC's
+        // leftover sound endpoint and one broadcast naming it read as here for half a second
+        // during its take, then as them leaving mid-song, which pauses the sound here).
         if (before == null || seen.here != before.here) {
-            if (seen.here) arrived(now) else if (before != null) lost(seen, now)
+            if (seen.here) arrived(now) else if (before != null && !taking) lost(seen, now)
         }
         if (seen.here) lastHereAt = now
         if (seen.playing && before?.playing != true) {
@@ -473,12 +477,16 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
         // earbuds are free for a moment, which macOS's own auto-connect takes as its cue to grab
         // them (seen with a PC and a Mac). The taker doesn't need it: earbuds follow the newest
         // connection (a PC too, as long as it brings its Bluetooth link up first: seen with a 10
-        // Pro, dropped within a second of the PC's link). Between two Macs macOS does all this itself. Not in the middle of a take of
-        // its own: two devices each giving way to the other leaves the earbuds with neither.
+        // Pro, dropped within a second of the PC's link). Not another Mac: the earbuds stay with a
+        // Mac while it holds them, whatever the other connects, so a Mac taking them from this Mac
+        // gets them only once this one lets go, and it does at once (the rig, 2 Dec 15:07: a MacBook's
+        // take connected in 0.9 s, but their broadcast went on naming the idle MacBook that had them,
+        // and the take was given up). Not in the middle of a take of its own: two devices each giving
+        // way to the other leaves the earbuds with neither.
         // Never during a call here: a call isn't given up for anything (seen on the rig, 2 Dec: a 6a
         // on a call gave them to a PC whose take was failing, three times in 6 s).
         if (seen.here && someoneTaking && !taking && givingTo == null && now >= releasingUntil && now - yieldedAt > YIELD_EVERY &&
-            !seen.callHere && !(self == DeviceKind.MAC && takers.any { it.value.kind == DeviceKind.MAC })
+            !seen.callHere
         ) {
             yieldedAt = now
             // The song here was the reason this device took them; it isn't a reason to take them
@@ -493,6 +501,10 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
             // Leaving while giving way is letting go, not being taken from.
             releasingUntil = now + givingWait + RELEASING_FOR
             hands.note("giving way to a device that is taking them; ${situation(now)}")
+            if (self == DeviceKind.MAC && givingKind == DeviceKind.MAC) {
+                hands.note("letting go now: another Mac gets them only once this one does")
+                hands.release()
+            }
         }
         givingTo?.let { taker ->
             val says = said[taker]?.state
@@ -591,7 +603,9 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
             }
             is Handoff.Decision.Take -> {
                 if (decision.why == Handoff.Why.IN_USE_HERE) followedAt = now
-                startTake(now, decision.interrupting, decision.why.name, call = seen.callHere)
+                // From another Mac, said aloud even when it's idle: it has to let go (see giving way).
+                val fromMac = self == DeviceKind.MAC && holder?.kind == DeviceKind.MAC
+                startTake(now, decision.interrupting, decision.why.name, announce = decision.interrupting || fromMac, call = seen.callHere)
             }
             is Handoff.Decision.Leave -> {
                 if (quietWhileWaiting) {

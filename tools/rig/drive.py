@@ -37,6 +37,7 @@ MACS = {"mbp", "mbp2"}
 # 2.1 s; the PC's own goal 6 s), and the watchers see it up to a second late.
 QUICK = {"6a": 4.5, "p10": 4.5, "mbp2": 4.5, "mbp": 4.5, "pc": 8.0}
 GIVE_UP = 45.0  # a PC take lands 30–40 s after it starts (AMD offload), and core waits 42 s
+SETTLE = 12.0  # between the parts of a run
 PC_GIVE_UP = 62.0  # once the earbuds go to the PC late, core waits up to 60 s from the take's start
 
 
@@ -348,16 +349,18 @@ def calls(devs):
     result("the PC's mic is back after the call", "pass" if "airpods" not in str(s.get("inc", "")).lower() else "fail", f"communications mic: {s.get('inc')}")
     ask("6a", "call", hz=NOTE["6a"], secs=30)
     until_has("6a", time.time(), "a call on the 6a takes them from the PC")
-    # The phone's state comes every few seconds: wait for one that shows the call (the rig, 2 Dec
-    # 13:31: judged 1 s into the call, on a state from before it).
-    s, waited = {}, time.time()
+    # The phone's state comes every few seconds, and Android connects their hands-free profile 6 to 8 s
+    # after their stereo one: wait for the call on hands-free, not just the call (the rig, 2 Dec: judged
+    # 1 s into the call at 13:31, and at 14:55:06 two seconds before hands-free connected).
+    s, waited, on_earbuds = {}, time.time(), False
     while time.time() - waited < 15:
         s = state()["devices"].get("6a", {})
-        if str(s.get("call")).lower() == "true":
+        on_earbuds = str(s.get("call")).lower() == "true" and (s.get("out") == "earbuds (hands-free)" or str(s.get("in", "")).lower() == "bt_sco")
+        if on_earbuds:
             break
         time.sleep(1)
-    on_earbuds = s.get("out") == "earbuds (hands-free)" or str(s.get("in", "")).lower() == "bt_sco"
-    result("the 6a's call is on hands-free", "pass" if on_earbuds else "fail", f"6a call {s.get('call')}, out: {s.get('out')}, mic: {s.get('in')}, hfp: {s.get('hfp')}")
+    result("the 6a's call is on hands-free", "pass" if on_earbuds else "fail",
+           f"6a call {s.get('call')}, out: {s.get('out')}, mic: {s.get('in')}, hfp: {s.get('hfp')}, after {time.time() - waited:.1f} s")
     stop("6a")
 
 
@@ -506,7 +509,13 @@ def main():
         say(f"devices: {', '.join(devs)}")
         mark(f"scenario {args.scenario} on {', '.join(devs)}", scenario=args.scenario, devices=devs)
         for _ in range(args.repeat):
-            for name in chosen:
+            for n, name in enumerate(chosen):
+                if n:
+                    # Let the last part settle first: a sound it stopped may still be taking them, a phone
+                    # may still be connecting their hands-free (the rig, 2 Dec 14:54: a 20 s tone from
+                    # "newest" took them as "calls" began; at 14:55 "pc" began while the 6a, just off its
+                    # call, was still connecting hands-free, and the PC's take never got them).
+                    time.sleep(SETTLE)
                 mark(f"scenario {name}", part=name)
                 SCENARIOS[name](devs)
     except NobodyThere as e:
