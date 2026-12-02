@@ -1,0 +1,107 @@
+<!doctype html>
+<!-- OpenGarden: one garden for your Android phones, Macs and earbuds.
+     Copyright (C) 2026 OpenGarden contributors. GPL-3.0-or-later (see LICENSE).
+     The earbuds test rig, live: what every device says now, who has the earbuds, and the step the
+     driver asks the person to do. Served by collector.py at /live#k=<token>. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Earbuds rig</title>
+<style>
+  :root { --bg: #f6f7f5; --card: #fff; --ink: #1d221f; --dim: #6b736e; --line: #e2e6e3; --good: #1a7f45; --bad: #b3261e; --warn: #9a6700; --accent: #1a7f45; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #121614; --card: #1b201d; --ink: #e8ece9; --dim: #98a29c; --line: #2c332f; --good: #5cc98a; --bad: #ff8a80; --warn: #e3b341; --accent: #5cc98a; } }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 16px; background: var(--bg); color: var(--ink); font: 15px/1.4 -apple-system, system-ui, "Segoe UI", Roboto, sans-serif; }
+  h1 { font-size: 17px; margin: 0 0 12px; display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+  h1 small { color: var(--dim); font-weight: 400; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; margin-bottom: 12px; }
+  .holder { font-size: 22px; font-weight: 650; }
+  .holder.none { color: var(--dim); }
+  .holder.many { color: var(--bad); }
+  .prompt { border-color: var(--accent); border-width: 2px; }
+  .prompt .text { font-size: 19px; font-weight: 600; margin-bottom: 10px; }
+  button { font: inherit; border: 0; border-radius: 10px; padding: 10px 18px; background: var(--accent); color: #fff; font-weight: 600; }
+  button.quiet { background: var(--line); color: var(--ink); }
+  .devices { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; }
+  .dev h2 { font-size: 16px; margin: 0 0 6px; display: flex; justify-content: space-between; }
+  .dev.has { border-color: var(--good); border-width: 2px; }
+  .dev .tag { font-size: 12px; padding: 1px 8px; border-radius: 99px; background: var(--line); color: var(--dim); font-weight: 500; }
+  .dev.has .tag { background: var(--good); color: #fff; }
+  .row { display: flex; justify-content: space-between; gap: 8px; font-size: 13.5px; }
+  .row span:first-child { color: var(--dim); }
+  .row span:last-child { text-align: right; overflow-wrap: anywhere; }
+  .log { margin-top: 6px; font: 12px/1.35 ui-monospace, Menlo, Consolas, monospace; color: var(--dim); max-height: 4.1em; overflow: hidden; overflow-wrap: anywhere; }
+  .stale { color: var(--warn); }
+  .events { font: 12.5px/1.45 ui-monospace, Menlo, Consolas, monospace; overflow-wrap: anywhere; }
+  .events div { padding: 2px 0; border-bottom: 1px solid var(--line); }
+  form { display: flex; gap: 8px; }
+  input { flex: 1; min-width: 0; font: inherit; padding: 9px 10px; border-radius: 10px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); }
+  .pass { color: var(--good); } .fail { color: var(--bad); }
+</style>
+</head>
+<body>
+<h1>Earbuds rig <small id="run">…</small></h1>
+<div class="card"><div class="holder none" id="holder">…</div><div class="row"><span id="why"></span></div></div>
+<div class="card prompt" id="promptCard" hidden><div class="text" id="promptText"></div><button id="done">Done</button></div>
+<div class="devices" id="devices"></div>
+<div class="card" style="margin-top:12px">
+  <form id="note"><input id="noteText" placeholder="Note for the timeline (what you heard, what looked wrong)" autocomplete="off"><button class="quiet">Add</button></form>
+</div>
+<div class="card events" id="events"></div>
+<script>
+// The token comes after "#" (live#k=...), which the browser never sends anywhere.
+const key = new URLSearchParams(location.hash.slice(1)).get("k") || new URLSearchParams(location.search).get("k") || "";
+const names = { mbp2: "MacBook Pro (2)", mbp: "MacBook Pro", pc: "PC", "6a": "Pixel 6a", p10: "Pixel 10 Pro" };
+const order = ["mbp2", "mbp", "pc", "6a", "p10"];
+let step = null;
+const ago = ms => ms < 1500 ? "now" : ms < 90000 ? Math.round(ms / 1000) + " s ago" : Math.round(ms / 60000) + " min ago";
+const clock = t => new Date(t).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+async function post(path, body) {
+  await fetch(path, { method: "POST", headers: { "X-Rig": key, "Content-Type": "application/json" }, body: JSON.stringify(body) });
+}
+document.getElementById("done").onclick = async () => { await post("/mark", { src: "mark", done: step, t: Date.now(), dev: "person" }); tick(); };
+document.getElementById("note").onsubmit = async e => {
+  e.preventDefault();
+  const input = document.getElementById("noteText");
+  if (input.value.trim()) await post("/mark", { src: "mark", text: input.value.trim(), t: Date.now(), dev: "person" });
+  input.value = "";
+};
+function row(label, value, cls) { return value === undefined || value === null ? "" : `<div class="row"><span>${label}</span><span class="${cls || ""}">${esc(value)}</span></div>`; }
+async function tick() {
+  let s;
+  try { s = await (await fetch("/state", { headers: { "X-Rig": key } })).json(); } catch { document.getElementById("run").textContent = "collector not reachable"; return; }
+  document.getElementById("run").textContent = s.run || "";
+  const devs = Object.keys(s.devices).sort((a, b) => (order.indexOf(a) + 1 || 99) - (order.indexOf(b) + 1 || 99));
+  const holders = devs.filter(d => s.devices[d].has);
+  const holder = document.getElementById("holder");
+  holder.className = "holder" + (holders.length === 0 ? " none" : holders.length > 1 ? " many" : "");
+  holder.textContent = holders.length === 0 ? "No device has the earbuds' sound" : holders.length > 1 ? "Two at once: " + holders.map(d => names[d] || d).join(" + ") : (names[holders[0]] || holders[0]) + " has them";
+  const linked = devs.filter(d => s.devices[d].bt === "connected");
+  document.getElementById("why").textContent = "Linked: " + (linked.map(d => names[d] || d).join(", ") || "none");
+  const p = s.prompt || {};
+  step = p.step;
+  document.getElementById("promptCard").hidden = !p.text || p.done;
+  document.getElementById("promptText").textContent = p.text || "";
+  document.getElementById("devices").innerHTML = devs.map(d => {
+    const v = s.devices[d], late = s.now - v.heard;
+    return `<div class="card dev ${v.has ? "has" : ""}"><h2>${esc(names[d] || d)} <span class="tag">${v.has ? "has them" : v.bt === "connected" ? "linked" : "—"}</span></h2>
+      ${row("Link", v.bt)}${row("Stereo / hands-free", v.a2dp !== undefined ? v.a2dp + " / " + v.hfp : undefined)}
+      ${row("Output", v.out)}${row("Input", v.in)}${row("Calls out/in", v.outc !== undefined ? v.outc + " / " + v.inc : undefined)}
+      ${row("Playing", v.playing === undefined ? undefined : v.playing ? "yes" : "no")}${row("Call", v.call === undefined ? undefined : v.call ? "yes" : "no")}
+      ${row("Earbuds say", v.holder !== undefined ? `${v.holder} ${v.host || ""} ${v.worn || ""}` : undefined)}
+      ${row("Last asked", v.did)}${row("Heard", ago(late), late > 40000 ? "stale" : "")}
+      <div class="log">${esc(v.log || "")}</div></div>`;
+  }).join("");
+  document.getElementById("events").innerHTML = (s.recent || []).slice().reverse().map(e => {
+    const text = e.src === "mark" ? (e.result ? `<span class="${e.result}">${esc(e.result.toUpperCase())}</span> ${esc(e.text || e.step || "")}` : esc(e.text || (e.done ? "done: " + e.done : JSON.stringify(e)))) :
+      e.src === "do" ? esc(`${e.dev}: ${e.what} → ${e.result}`) : esc(`${e.dev || ""} ${e.text || ""}`);
+    return `<div>${clock(e.rx)} ${text}</div>`;
+  }).join("");
+}
+tick();
+setInterval(tick, 700);
+</script>
+</body>
+</html>

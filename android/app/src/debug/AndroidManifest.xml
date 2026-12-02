@@ -63,6 +63,13 @@
             android:name="dev.opengarden.app.CaseCardProbe"
             android:exported="true"
             android:permission="android.permission.DUMP" />
+        <!-- adb shell am broadcast -n dev.opengarden.dev/dev.opengarden.app.RigProbe -es what tone|call|stop -ei hz 523 -ei ms 6000
+             (two dashes before "es"/"ei"): a soft test tone, or a made-up call, for the earbuds
+             test rig (tools/rig). See RigProbe. -->
+        <receiver
+            android:name="dev.opengarden.app.RigProbe"
+            android:exported="true"
+            android:permission="android.permission.DUMP" />
         <!-- adb shell am start -n dev.opengarden.dev/me.kavishdevar.librepods.presentation.activities.TestActivity:
              LibrePods' packet test screen. Debug builds only, and only for the shell (DUMP). -->
         <activity

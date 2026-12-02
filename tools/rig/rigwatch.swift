@@ -11,8 +11,14 @@
 //   call     an input and an output are both running (what OpenGarden counts as a call)
 //
 //   rigwatch --dev mbp2 --url http://192.168.1.165:8787 --token TOKEN [--earbuds 54-2A-43-22-E8-78]
-//   rigwatch --dev 6a --phone SERIAL --token TOKEN [--adb PATH]     (a phone, through adb: logcat
-//            PhoneHandoff/LibrePodsService, and bt, a2dp, hfp, out, in, playing, call from dumpsys)
+//   rigwatch --dev 6a --phone SERIAL --token TOKEN [--adb PATH] [--package dev.opengarden.dev]
+//            (a phone, through adb: logcat PhoneHandoff/LibrePodsService, and bt, a2dp, hfp, out, in,
+//            playing, call from dumpsys)
+//
+// It also does what the driver (tools/rig/drive.py) asks of this device through the collector,
+// from a short fixed list and nothing else: "tone" (a soft test note, hz and secs; on a phone the
+// debug app's RigProbe), "call" (a phone's made-up call, RigProbe), "stop", and on a phone the
+// media keys "play" and "pause" and "wake" (screen on). Each is reported back as src "do".
 //
 // Build: xcrun swiftc -O tools/rig/rigwatch.swift -o rigwatch -framework CoreAudio
 
@@ -230,7 +236,7 @@ func watchLogcat(_ adb: String, _ serial: String) {
         while true {
             let tool = Process()
             tool.executableURL = URL(fileURLWithPath: adb)
-            tool.arguments = ["-s", serial, "logcat", "-v", "epoch", "-T", "1", "-s", "PhoneHandoff:V", "LibrePodsService:I", "HandoffHealth:V"]
+            tool.arguments = ["-s", serial, "logcat", "-v", "epoch", "-T", "1", "-s", "PhoneHandoff:V", "LibrePodsService:I", "HandoffHealth:V", "RigProbe:I"]
             let out = Pipe()
             tool.standardOutput = out
             tool.standardError = FileHandle.nullDevice
@@ -243,6 +249,9 @@ func watchLogcat(_ adb: String, _ serial: String) {
                     // "  1796224963.452  2028  2028 I PhoneHandoff: text"
                     let parts = line.trimmingCharacters(in: .whitespaces).split(separator: " ", maxSplits: 4, omittingEmptySubsequences: true)
                     guard parts.count == 5, let seconds = Double(parts[0]) else { continue }
+                    // The service's dumps of what it stored about the earbuds carry their serial
+                    // numbers and keys' presence: nothing the rig needs.
+                    if parts[4].contains("serialNumber=") || parts[4].contains("magicKeys=") { continue }
                     emit(["t": Int64(seconds * 1000), "src": "log", "file": "logcat", "text": String(parts[4])])
                 }
             }
@@ -259,8 +268,11 @@ if let serial = options["--phone"] {
     emit(["src": "note", "text": "rigwatch watching phone \(serial) through \(adb), earbuds …\(addressTail)"])
     watchLogcat(adb, serial)
     Thread {
-        var missing = false
+        var missing = false, looks = 0
         while true {
+            // Everything again every 30 s, so a collector started since has the whole picture.
+            looks += 1
+            if looks % 30 == 0 { last = [:] }
             if let now = phoneState(adb, serial) {
                 if missing { emit(["src": "note", "text": "phone reachable again"]); missing = false }
                 let changed = now.filter { last[$0.key] != $0.value }
@@ -282,9 +294,104 @@ if let serial = options["--phone"] {
     emit(["src": "note", "text": "rigwatch started on \(Host.current().localizedName ?? "?"), earbuds \(options["--earbuds"]!) (\(earbudsName))"])
     last = [:]
     readState()
-    Timer.scheduledTimer(withTimeInterval: 0.3, repeats: true) { _ in readState(); readLogs() }
+    var looks = 0
+    Timer.scheduledTimer(withTimeInterval: 0.3, repeats: true) { _ in
+        // Everything again every 30 s, so a collector started since has the whole picture.
+        looks += 1
+        if looks % 100 == 0 { last = [:] }
+        readState(); readLogs()
+    }
     Thread { while true { readLink(); Thread.sleep(forTimeInterval: 1) } }.start()
 }
+// What the driver asks of this device: fetched from the collector (which holds the request up to
+// 20 s until there is one), done at once, each reported back with the time it was done.
+func asked() -> [[String: Any]]? {
+    var request = URLRequest(url: URL(string: options["--url"]! + "/cmd?dev=" + dev)!, timeoutInterval: 30)
+    request.setValue(token, forHTTPHeaderField: "X-Rig")
+    let done = DispatchSemaphore(value: 0)
+    var list: [[String: Any]]?
+    URLSession.shared.dataTask(with: request) { data, response, _ in
+        if (response as? HTTPURLResponse)?.statusCode == 200, let data {
+            list = (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]]
+        }
+        done.signal()
+    }.resume()
+    done.wait()
+    return list
+}
+func number(_ value: Any?, _ fallback: Double, _ range: ClosedRange<Double>) -> Double {
+    min(max((value as? NSNumber)?.doubleValue ?? Double(value as? String ?? "") ?? fallback, range.lowerBound), range.upperBound)
+}
+// A Mac's tone: pulses of the note (0.6 s on, 0.4 s off) at a tenth of full scale, played by afplay.
+var playingTone: Process?
+func toneFile(_ hz: Int, _ seconds: Int) -> URL {
+    let file = FileManager.default.temporaryDirectory.appendingPathComponent("rigtone-\(hz)-\(seconds).wav")
+    if FileManager.default.fileExists(atPath: file.path) { return file }
+    let rate = 48_000, count = rate * seconds
+    var data = Data()
+    func put<T: FixedWidthInteger>(_ v: T) { withUnsafeBytes(of: v.littleEndian) { data.append(contentsOf: $0) } }
+    data.append(contentsOf: Array("RIFF".utf8)); put(UInt32(36 + count * 2)); data.append(contentsOf: Array("WAVEfmt ".utf8))
+    put(UInt32(16)); put(UInt16(1)); put(UInt16(1)); put(UInt32(rate)); put(UInt32(rate * 2)); put(UInt16(2)); put(UInt16(16))
+    data.append(contentsOf: Array("data".utf8)); put(UInt32(count * 2))
+    var samples = [Int16](repeating: 0, count: count)
+    for i in 0..<count {
+        let inSecond = Double(i % rate) / Double(rate)
+        let edge = max(0, min(1, min(inSecond / 0.02, (0.6 - inSecond) / 0.05)))
+        samples[i] = Int16(sin(2 * Double.pi * Double(hz) * Double(i) / Double(rate)) * 0.1 * 32767 * edge)
+    }
+    samples.withUnsafeBytes { data.append(contentsOf: $0) }
+    try? data.write(to: file)
+    return file
+}
+func doOnMac(_ what: String, _ ask: [String: Any]) -> String {
+    switch what {
+    case "tone":
+        playingTone?.terminate()
+        let hz = Int(number(ask["hz"], 784, 100...2000)), seconds = Int(number(ask["secs"], 6, 1...300))
+        let player = Process()
+        player.executableURL = URL(fileURLWithPath: "/usr/bin/afplay")
+        player.arguments = [toneFile(hz, seconds).path]
+        guard (try? player.run()) != nil else { return "afplay wouldn't start" }
+        playingTone = player
+        return "tone \(hz) Hz for \(seconds) s"
+    case "stop":
+        playingTone?.terminate(); playingTone = nil
+        return "stopped"
+    default:
+        return "not something a Mac does here"
+    }
+}
+func doOnPhone(_ adb: String, _ serial: String, _ what: String, _ ask: [String: Any]) -> String {
+    let probe = ["-s", serial, "shell", "am", "broadcast", "-n", "\(options["--package"] ?? "dev.opengarden.dev")/dev.opengarden.app.RigProbe"]
+    let hz = String(Int(number(ask["hz"], 523, 100...2000))), ms = String(Int(number(ask["secs"], 6, 0.2...600) * 1000))
+    let key = ["play": "KEYCODE_MEDIA_PLAY", "pause": "KEYCODE_MEDIA_PAUSE", "wake": "KEYCODE_WAKEUP"]
+    switch what {
+    case "tone", "call":
+        let said = run(adb, probe + ["--es", "what", what, "--ei", "hz", hz, "--ei", "ms", ms])
+        return said.contains("result=0") ? "\(what) \(hz) Hz for \(ms) ms" : "RigProbe didn't answer (a debug build has it)"
+    case "stop":
+        _ = run(adb, probe + ["--es", "what", "stop"])
+        return "stopped"
+    case "play", "pause", "wake":
+        _ = run(adb, ["-s", serial, "shell", "input", "keyevent", key[what]!])
+        return key[what]!
+    default:
+        return "not something a phone does here"
+    }
+}
+Thread {
+    let adb = options["--phone"] != nil ? findAdb() : ""
+    while true {
+        guard let list = asked() else { Thread.sleep(forTimeInterval: 5); continue }
+        for ask in list {
+            guard let what = ask["do"] as? String else { continue }
+            let at = now()
+            let result = options["--phone"].map { doOnPhone(adb, $0, what, ask) } ?? doOnMac(what, ask)
+            emit(["t": at, "src": "do", "what": what, "id": ask["id"] ?? NSNull(), "result": result])
+        }
+    }
+}.start()
+
 let poster = Thread { while true { flush(); Thread.sleep(forTimeInterval: 0.5) } }
 poster.start()
 RunLoop.main.run()

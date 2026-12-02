@@ -18,9 +18,15 @@ carries what the system says right now (only what changed since the last one is 
     out, in: names of the default output and input   playing: true|false   call: true|false
 src "mark" is a step in a scenario (from the driver or a person), "note" anything else.
 
+src "do" is a watcher saying it did what the driver asked (POST /cmd {"dev": ..., "do": "tone", ...};
+the watcher fetches it with GET /cmd?dev=..., held up to 20 s until there is something); src
+"prompt" is a step the driver asks the person to do, shown on the live page with a Done button.
+
 The collector stamps each event with "rx" (its own clock, ms) so clock differences between
 devices can be measured; GET /ping answers with its clock for the watchers to compare. GET /files/<name> hands out what
-is in share/ (the watcher, test builds) to the other machines, with the same token.
+is in share/ (the watcher, test builds) to the other machines, with the same token. GET /state
+is what each device says now (and who has the earbuds); GET /live#k=<token> is a page of it, for
+a phone or a computer on the same network, with the person's prompts.
 Nothing private belongs in events: no keys, ids from key files, clipboard or message contents.
 """
 import argparse
@@ -40,6 +46,19 @@ SHARE = os.path.join(HERE, "share")
 
 lock = threading.Lock()
 state = {"run": None, "file": None, "recent": []}
+# What each device said last (state fields, its last log line, when it was last heard), the
+# driver's prompt for the person, and what waits for each watcher to fetch.
+latest = {}
+prompt = {"text": None, "step": None, "at": None, "done": False}
+queues = {}
+asked = threading.Condition(lock)
+
+
+def has_them(dev, seen):
+    """Whether the earbuds are this device's sound output, from what its watcher says."""
+    out = seen.get("out") or ""
+    # A phone's watcher says "earbuds (stereo)"/"earbuds (hands-free)"; a Mac's or PC's the name of the output.
+    return out.startswith("earbuds") or "airpods" in out.lower()
 
 
 def start_run(name):
@@ -61,6 +80,19 @@ def record(event):
         state["file"].write(json.dumps(event, ensure_ascii=False) + "\n")
         state["recent"].append(event)
         del state["recent"][:-500]
+        dev = event.get("dev")
+        if dev and dev not in ("person", "driver"):
+            seen = latest.setdefault(dev, {})
+            seen["heard"] = event["rx"]
+            seen["skew"] = event["rx"] - event.get("t", event["rx"])
+            if event.get("src") in ("state", "air"):
+                seen.update({k: v for k, v in event.items() if k not in ("t", "rx", "dev", "src")})
+            elif event.get("src") == "log":
+                seen["log"] = event.get("text")
+            elif event.get("src") == "do":
+                seen["did"] = f'{event.get("what")}: {event.get("result")}'
+        if event.get("src") == "mark" and event.get("done") is not None and event.get("done") == prompt["step"]:
+            prompt["done"] = True
     shown = event.get("text") or {k: v for k, v in event.items() if k not in ("t", "rx", "dev", "src")}
     print(f'{time.strftime("%H:%M:%S", time.localtime(event["rx"] / 1000))} {event.get("dev", "?"):5} {event.get("src", "?"):5} {shown}', flush=True)
 
@@ -87,6 +119,10 @@ class Handler(BaseHTTPRequestHandler):
         url = urlparse(self.path)
         if url.path == "/ping":
             return self.reply(200, json.dumps({"now": int(time.time() * 1000), "run": state["run"]}))
+        if url.path == "/live":
+            # The page carries no secret; it asks for everything else with the token after "#" in its own address.
+            with open(os.path.join(HERE, "live.html"), "rb") as f:
+                return self.reply(200, f.read(), "text/html; charset=utf-8")
         if not self.authorised():
             return
         if url.path.startswith("/files/"):
@@ -96,6 +132,18 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(404, '{"error":"file"}')
             with open(path, "rb") as f:
                 return self.reply(200, f.read(), "application/octet-stream")
+        if url.path == "/cmd":
+            dev = parse_qs(url.query).get("dev", [""])[0]
+            with asked:
+                asked.wait_for(lambda: queues.get(dev), timeout=20)
+                waiting, queues[dev] = queues.get(dev, []), []
+            return self.reply(200, json.dumps(waiting))
+        if url.path == "/state":
+            with lock:
+                devices = {d: dict(v, has=has_them(d, v)) for d, v in latest.items()}
+                body = {"now": int(time.time() * 1000), "run": state["run"], "devices": devices, "prompt": dict(prompt),
+                        "recent": [e for e in state["recent"] if e.get("src") in ("mark", "prompt", "do", "note")][-12:]}
+            return self.reply(200, json.dumps(body, ensure_ascii=False))
         if url.path == "/tail":
             n = int(parse_qs(url.query).get("n", ["50"])[0])
             with lock:
@@ -112,6 +160,21 @@ class Handler(BaseHTTPRequestHandler):
         if url.path == "/run":
             name = (json.loads(body or "{}").get("name") or "run") if body.strip().startswith("{") else body.strip()
             return self.reply(200, json.dumps({"run": start_run(name)}))
+        if url.path == "/cmd":
+            asks = json.loads(body or "[]")
+            for ask in asks if isinstance(asks, list) else [asks]:
+                ask.setdefault("id", secrets.token_hex(4))
+                with asked:
+                    queues.setdefault(ask.get("dev", ""), []).append(ask)
+                    asked.notify_all()
+                record({"t": now, "rx": now, "src": "cmd", **ask})
+            return self.reply(200, '{"ok":1}')
+        if url.path == "/prompt":
+            asks = json.loads(body or "{}")
+            with lock:
+                prompt.update(text=asks.get("text"), step=asks.get("step"), at=now, done=False)
+            record({"t": now, "rx": now, "src": "prompt", "text": asks.get("text"), "step": asks.get("step")})
+            return self.reply(200, '{"ok":1}')
         if url.path in ("/event", "/mark"):
             count = 0
             for line in body.splitlines():

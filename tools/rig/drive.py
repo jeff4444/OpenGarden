@@ -1,0 +1,362 @@
+#!/usr/bin/env python3
+# OpenGarden: one garden for your Android phones, Macs and earbuds.
+# Copyright (C) 2026 OpenGarden contributors. GPL-3.0-or-later (see LICENSE).
+"""
+The earbuds test rig's driver: runs a scenario across the devices, through the collector
+(collector.py), and checks after each step that the earbuds went where hand-off's rules say.
+
+    RIG_TOKEN=... python3 tools/rig/drive.py ring [--only 6a,mbp2,pc] [--repeat 2]
+    python3 tools/rig/drive.py --list
+
+What a device can be asked (each watcher does it): "tone" (a soft note, each device its own, so
+whoever wears the earbuds hears which device has them), "stop", "call" (a made-up call: the 6a
+and the PC), "touch" (the PC counts as in use) and "wake" (a phone's screen on). The Pixel 10 Pro
+runs the release app, which has no test tone: there "tone" is the play key (its own player) and
+"stop" the pause key. A Mac can't be touched from here: steps that need a person say so on the
+live page (GET /live#k=<token>), with a Done button, and wait for it.
+
+Each step's result goes into the run as a mark (src "mark", "result": pass|slow|fail), and
+report.py reads the run afterwards. Run one scenario at a time, with the earbuds in someone's ears.
+"""
+import argparse
+import json
+import os
+import sys
+import time
+import urllib.request
+
+NOTE = {"6a": 523, "p10": 659, "mbp2": 784, "mbp": 880, "pc": 1047}
+NAME = {"6a": "the Pixel 6a", "p10": "the Pixel 10 Pro", "mbp2": "MacBook Pro (2)", "mbp": "the other MacBook Pro", "pc": "the PC"}
+PHONES = {"6a", "p10"}
+# How fast a take should be (what was measured when hand-off worked: a Mac 1.3 s, a phone 2.1 s;
+# the PC's own goal 6 s), and how long before a step counts as failed.
+QUICK = {"6a": 3.5, "p10": 3.5, "mbp2": 3.0, "mbp": 3.0, "pc": 6.0}
+GIVE_UP = 25.0
+
+args = None
+results = []
+
+
+def call(path, body=None, method=None):
+    request = urllib.request.Request(args.url + path, method=method or ("POST" if body is not None else "GET"),
+                                     data=None if body is None else json.dumps(body).encode(),
+                                     headers={"X-Rig": args.token, "Content-Type": "application/json"})
+    with urllib.request.urlopen(request, timeout=10) as answer:
+        return json.loads(answer.read() or b"null")
+
+
+def state():
+    return call("/state")
+
+
+def holders(s=None):
+    s = s or state()
+    return {d for d, v in s["devices"].items() if v.get("has")}
+
+
+def fresh_devices():
+    s = state()
+    return [d for d in NOTE if d in s["devices"] and s["now"] - s["devices"][d].get("heard", 0) < 45_000]
+
+
+def say(text):
+    print(time.strftime("%H:%M:%S"), text, flush=True)
+
+
+def mark(text, **extra):
+    call("/mark", {"src": "mark", "dev": "driver", "t": int(time.time() * 1000), "text": text, **extra})
+
+
+def ask(dev, what, **more):
+    call("/cmd", {"dev": dev, "do": what, **more})
+
+
+def play(dev, secs=30):
+    if dev == "p10":
+        ask(dev, "play")
+    else:
+        ask(dev, "tone", hz=NOTE[dev], secs=secs)
+
+
+def stop(dev):
+    ask(dev, "pause" if dev == "p10" else "stop")
+
+
+def person(text, step, wait=900):
+    """Asks the person to do something, on the live page, and waits for Done."""
+    say(f"PERSON: {text}")
+    call("/prompt", {"text": text, "step": step})
+    end = time.time() + wait
+    while time.time() < end:
+        if state()["prompt"].get("done"):
+            call("/prompt", {"text": None, "step": None})
+            return True
+        time.sleep(0.5)
+    call("/prompt", {"text": None, "step": None})
+    return False
+
+
+def result(step, outcome, detail, **extra):
+    results.append((step, outcome, detail))
+    say(f"{outcome.upper():4} {step}: {detail}")
+    mark(f"{step}: {detail}", result=outcome, step=step, **extra)
+
+
+def until_has(dev, since, step):
+    """Waits for the earbuds to be [dev]'s output and nobody else's; says how long it took, and who else had them meanwhile."""
+    others, seen_at = set(), None
+    while time.time() - since < GIVE_UP:
+        now = holders()
+        others |= now - {dev}
+        if now == {dev}:
+            seen_at = seen_at or time.time()
+            if time.time() - seen_at >= 1.0:
+                took = seen_at - since
+                outcome = "pass" if took <= QUICK[dev] else "slow"
+                result(step, outcome, f"{NAME[dev]} had them after {took:.1f} s" + (f" (meanwhile also {', '.join(sorted(others))})" if others else ""),
+                       took=round(took, 2), to=dev, others=sorted(others))
+                return True
+        else:
+            seen_at = None
+        time.sleep(0.25)
+    result(step, "fail", f"{NAME[dev]} didn't get them in {GIVE_UP:.0f} s; with: {', '.join(sorted(holders())) or 'nobody'}"
+           + (f"; also seen with {', '.join(sorted(others))}" if others else ""), to=dev, others=sorted(others))
+    return False
+
+
+def stays(dev, seconds, step):
+    """Checks the earbuds stay with [dev] (or with whoever has them, if None) for [seconds]."""
+    start, first = time.time(), holders()
+    keep = {dev} if dev else first
+    moved = []
+    while time.time() - start < seconds:
+        now = holders()
+        if now != keep and (not moved or moved[-1][1] != now):
+            moved.append((round(time.time() - start, 1), now))
+        time.sleep(0.25)
+    if moved:
+        result(step, "fail", f"moved: " + "; ".join(f"{t} s: {', '.join(sorted(h)) or 'nobody'}" for t, h in moved), moved=[[t, sorted(h)] for t, h in moved])
+    else:
+        result(step, "pass", f"stayed with {', '.join(sorted(keep)) or 'nobody'} for {seconds} s")
+    return not moved
+
+
+def bring(dev, step):
+    """Gets the earbuds to [dev] the usual way (it plays), then lets it go quiet."""
+    if holders() == {dev}:
+        return True
+    play(dev)
+    ok = until_has(dev, time.time(), step)
+    stop(dev)
+    time.sleep(6)  # quiet long enough that it says IDLE, and the earbuds' broadcast stops saying it plays
+    return ok
+
+
+def wear():
+    return person("Put both AirPods in your ears, and stop anything playing on every device.", "wear")
+
+
+# The scenarios. Each takes the devices it may use.
+
+def ring(devs):
+    """Every device takes the earbuds from every other, idle to playing: all ordered pairs, once each."""
+    wear()
+    edges = {a: [b for b in devs if b != a] for a in devs}
+    circuit, stack = [], [devs[0]]
+    while stack:  # Hierholzer: a walk that uses every ordered pair once
+        if edges[stack[-1]]:
+            stack.append(edges[stack[-1]].pop(0))
+        else:
+            circuit.append(stack.pop())
+    circuit.reverse()
+    bring(circuit[0], f"start with {circuit[0]}")
+    for a, b in zip(circuit, circuit[1:]):
+        play(b)
+        until_has(b, time.time(), f"{a}→{b}")
+        time.sleep(2)
+        stop(b)
+        time.sleep(6)
+
+
+def pc(devs):
+    """The PC against each phone and Mac, both ways, three times: what's been failing most."""
+    wear()
+    others = [d for d in devs if d != "pc"]
+    for round_ in range(3):
+        for other in others:
+            bring(other, f"round {round_ + 1}: start on {other}")
+            for a, b in ((other, "pc"), ("pc", other)):
+                play(b)
+                until_has(b, time.time(), f"round {round_ + 1}: {a}→{b}")
+                time.sleep(2)
+                stop(b)
+                time.sleep(6)
+
+
+def chimes(devs):
+    """A short sound anywhere else never moves them (rung 3)."""
+    wear()
+    for holder in devs:
+        if holder == "p10":
+            continue
+        bring(holder, f"chimes: start on {holder}")
+        for other in devs:
+            if other in (holder, "p10"):
+                continue
+            ask(other, "tone", hz=NOTE[other], secs=1)
+            stays(holder, 8, f"a 1 s sound on {other} while {holder} has them")
+
+
+def newest(devs):
+    """Newest play wins over a playing device when the person is using it; the overrule holds for two minutes."""
+    if not {"6a", "pc"} <= set(devs):
+        return say("needs the 6a and the PC")
+    wear()
+    bring("6a", "start on the 6a")
+    play("6a", secs=240)
+    time.sleep(4)
+    ask("pc", "touch")
+    play("pc", secs=60)
+    until_has("pc", time.time(), "PC (in use) takes them from the playing 6a")
+    time.sleep(3)
+    s = state()["devices"].get("6a", {})
+    result("6a paused when they left", "pass" if not s.get("playing") else "fail", f"6a playing: {s.get('playing')}")
+    # The person goes straight back to the phone: the PC was wrong to take them, and must hold off.
+    ask("6a", "wake")
+    play("6a", secs=240)
+    until_has("6a", time.time(), "the 6a takes them straight back")
+    time.sleep(5)
+    ask("pc", "touch")
+    play("pc", secs=20)
+    stays("6a", 15, "overruled: the PC doesn't take them again for two minutes")
+    stop("pc")
+    stop("6a")
+
+
+def calls(devs):
+    """A call takes them; nothing takes them from a call."""
+    if not {"6a", "pc"} <= set(devs):
+        return say("needs the 6a and the PC")
+    wear()
+    bring("6a", "start on the 6a")
+    play("6a", secs=120)
+    time.sleep(4)
+    ask("pc", "call", hz=NOTE["pc"], secs=45)
+    until_has("pc", time.time(), "a call on the PC takes them from the playing 6a")
+    s = state()["devices"].get("pc", {})
+    result("the PC's call uses their mic", "pass" if "airpods" in str(s.get("inc", "")).lower() else "fail", f"communications mic: {s.get('inc')}, mic: {s.get('in')}")
+    ask("6a", "wake")
+    play("6a", secs=30)
+    stays("pc", 15, "media on the 6a doesn't take them from the PC's call")
+    stop("6a")
+    stop("pc")
+    time.sleep(8)
+    s = state()["devices"].get("pc", {})
+    result("the PC's mic is back after the call", "pass" if "airpods" not in str(s.get("inc", "")).lower() else "fail", f"communications mic: {s.get('inc')}")
+    ask("6a", "call", hz=NOTE["6a"], secs=30)
+    until_has("6a", time.time(), "a call on the 6a takes them from the PC")
+    s = state()["devices"].get("6a", {})
+    result("the 6a's call is on hands-free", "pass" if s.get("out") == "earbuds (hands-free)" else "fail", f"6a out: {s.get('out')}, hfp: {s.get('hfp')}")
+    stop("6a")
+
+
+def free(devs):
+    """Worn and nobody has them: exactly one device connects them, the one the rules pick (rung 5)."""
+    for playing in [None] + [d for d in ("pc", "6a") if d in devs]:
+        person("Put both AirPods in the case and close the lid.", f"case-{playing}")
+        time.sleep(10)
+        if playing:
+            play(playing, secs=90)
+        person("Open the case and put both AirPods in your ears." + (f" ({NAME[playing]} is playing.)" if playing else ""), f"out-{playing}")
+        start = time.time()
+        if playing:
+            until_has(playing, start, f"free AirPods go to {playing}, which is playing")
+        else:
+            got = None
+            while time.time() - start < GIVE_UP and not got:
+                now = holders()
+                got = next(iter(now)) if len(now) == 1 else None
+                time.sleep(0.25)
+            result("free AirPods, nothing playing: one device connects them", "pass" if got else "fail",
+                   f"{got} after {time.time() - start:.1f} s" if got else f"nobody in {GIVE_UP:.0f} s")
+        stays(None, 30, "and they stay there")
+        if playing:
+            stop(playing)
+
+
+def soak(devs, minutes=10):
+    """The PC plays for ten minutes with nobody touching anything: they must not move, nothing false said."""
+    wear()
+    bring("pc", "start on the PC")
+    play("pc", secs=minutes * 60)
+    stays("pc", minutes * 60, f"{minutes} minutes of the PC playing")
+    stop("pc")
+
+
+def sendaway(devs):
+    """'Send them away' mid-song on the PC drops both their stereo and hands-free there."""
+    wear()
+    bring("pc", "start on the PC")
+    play("pc", secs=120)
+    time.sleep(4)
+    person("On the PC: OpenGarden's earbuds menu, Send them away (or Let go).", "sendaway")
+    start = time.time()
+    while time.time() - start < 15 and "pc" in holders():
+        time.sleep(0.25)
+    s = state()["devices"].get("pc", {})
+    result("send away from the PC mid-song", "pass" if "pc" not in holders() and s.get("bt") != "connected" else "fail",
+           f"after {time.time() - start:.1f} s: PC link {s.get('bt')}, stereo {s.get('a2dp')}, hands-free {s.get('hfp')}, output {s.get('out')}")
+    stop("pc")
+
+
+def macs(devs):
+    """Between two Macs macOS moves AirPods itself; check it does, both ways."""
+    if not {"mbp", "mbp2"} <= set(devs):
+        return say("needs both Macs")
+    wear()
+    bring("mbp2", "start on MacBook Pro (2)")
+    for round_ in range(3):
+        for a, b in (("mbp2", "mbp"), ("mbp", "mbp2")):
+            play(b)
+            until_has(b, time.time(), f"round {round_ + 1}: {a}→{b}")
+            time.sleep(2)
+            stop(b)
+            time.sleep(6)
+
+
+SCENARIOS = {f.__name__: f for f in (ring, pc, chimes, newest, calls, free, soak, sendaway, macs)}
+
+
+def main():
+    global args
+    parser = argparse.ArgumentParser()
+    parser.add_argument("scenario", nargs="?")
+    parser.add_argument("--list", action="store_true")
+    parser.add_argument("--only", help="devices to use, comma-separated (default: every device the collector hears)")
+    parser.add_argument("--repeat", type=int, default=1)
+    parser.add_argument("--url", default=os.environ.get("RIG_URL", "http://127.0.0.1:8787"))
+    parser.add_argument("--token", default=os.environ.get("RIG_TOKEN"))
+    args = parser.parse_args()
+    if args.list or not args.scenario:
+        for name, f in SCENARIOS.items():
+            print(f"{name:9} {f.__doc__.strip()}")
+        return
+    devs = args.only.split(",") if args.only else fresh_devices()
+    say(f"devices: {', '.join(devs)}")
+    run = call("/run", {"name": args.scenario})["run"]
+    say(f"run {run}")
+    mark(f"scenario {args.scenario} on {', '.join(devs)}", scenario=args.scenario, devices=devs)
+    try:
+        for _ in range(args.repeat):
+            SCENARIOS[args.scenario](devs)
+    finally:
+        for d in devs:
+            stop(d)
+        call("/prompt", {"text": None, "step": None})
+        counts = {o: sum(1 for r in results if r[1] == o) for o in ("pass", "slow", "fail")}
+        mark(f"scenario {args.scenario} ended: {counts}", summary=counts)
+        say(f"done: {counts}")
+
+
+if __name__ == "__main__":
+    main()
