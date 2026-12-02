@@ -29,6 +29,7 @@ class HandoffEngineTest {
         val engine = HandoffEngine(kind, this, settings)
 
         override fun take() { did += "take" }
+        override fun takeForSound() { did += "for a sound"; take() }
         override fun release() { did += "release"; here = false }
         override fun pause() { did += "pause"; playing = false }
         override fun resume() { did += "resume"; playing = true }
@@ -504,6 +505,25 @@ class HandoffEngineTest {
         play(); callHere = true
         pass(2_000)
         assertEquals(2, did.count { it == "take" }, "the call asks for them at once")
+    }
+
+    @Test
+    fun `a silent call is taken as a call, and a called-off take isn't asked for again on the next tick`() = with(Device(DeviceKind.PC)) {
+        // The rig, 2 Dec 13:30: a call on the PC with nobody talking was taken as a take for a
+        // sound. The PC found no sound and called it off at once, and core asked again on every
+        // tick for 24 s (268 takes).
+        host = PLAYING
+        val phonePlays = { engine.heard("phone", DeviceKind.PHONE, Beacon.State.BUSY, now) }
+        pass(1_000, during = phonePlays)
+        callHere = true
+        pass(500, during = phonePlays)
+        assertEquals(1, did.count { it == "take" })
+        assertFalse("for a sound" in did, "a call is a call, with or without sound")
+        engine.takeCalledOff("the sound here had stopped")
+        pass(1_500, during = phonePlays)
+        assertEquals(1, did.count { it == "take" }, "not again on the next tick")
+        pass(1_000, during = phonePlays)
+        assertEquals(2, did.count { it == "take" }, "but again a moment later")
     }
 
     @Test

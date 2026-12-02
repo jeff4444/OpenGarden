@@ -237,6 +237,8 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
     private var settlingUntil = 0L
     // When a take last ended without the earbuds coming.
     private var failedAt = LONG_AGO
+    /** No take starts before this: one that just ended without them isn't asked for again at once. */
+    private var takeAgainAfter = LONG_AGO
     /** When bringing the earbuds over ahead of time (nothing playing) last failed: only that waits after it. */
     private var followFailedAt = LONG_AGO
 
@@ -361,6 +363,7 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
         checks.forEach { it.reset(now) }
         failedAt = LONG_AGO
         followFailedAt = LONG_AGO
+        takeAgainAfter = LONG_AGO
         landRetries = 0
         releasedByHandAt = LONG_AGO
         untroubled("the person asked to try again")
@@ -381,6 +384,7 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
             hands.quiet(false)
         }
         last = "Called off"
+        takeAgainAfter = ticked + TAKE_AGAIN_AFTER
         verifyingSince = NONE
         chosenHere = false
         resumeAfterTake = false
@@ -400,6 +404,7 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
         // one that tried to bring them over ahead of time only holds off more of those. Seen on a PC:
         // a failed follow made the person's own press of play a moment later wait a whole minute.
         if (!success) if (takeForSound) failedAt = ticked else followFailedAt = ticked
+        if (!success) takeAgainAfter = ticked + TAKE_AGAIN_AFTER
         if (success && takeForSound) settlingUntil = ticked + SETTLE_FOR
         failedTakeLink = !success
         hands.note("take ended: $last${detail?.let { " ($it)" } ?: ""}")
@@ -544,6 +549,10 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
             seen.here || applesBusiness -> Handoff.Decision.Leave(Handoff.Why.ALREADY_HERE)
             // Their broadcast isn't heard: where they are and whether they're worn is a guess.
             !fresh -> Handoff.Decision.Leave(Handoff.Why.NOT_HEARD)
+            // A take ended without them a moment ago (called off, or failed): not again on the next
+            // tick. The rig, 2 Dec: a silent call on the PC was taken for a sound, called off at once
+            // ("the sound here had stopped"), and asked for again ten times a second for 24 s.
+            now < takeAgainAfter -> Handoff.Decision.Leave(Handoff.Why.DID_NOT_COME)
             // They didn't come a moment ago. Trying again at once would only pause the song again
             // (a take holds what is playing until they arrive); the person can still ask for them.
             // A call here isn't a song: it tries at once (the rig, 2 Dec: a call on the PC 50 s
@@ -566,7 +575,7 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
             }
             is Handoff.Decision.Take -> {
                 if (decision.why == Handoff.Why.IN_USE_HERE) followedAt = now
-                startTake(now, decision.interrupting, decision.why.name)
+                startTake(now, decision.interrupting, decision.why.name, call = seen.callHere)
             }
             is Handoff.Decision.Leave -> {
                 if (quietWhileWaiting) {
@@ -693,6 +702,7 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
         announce: Boolean = interrupting,
         tells: Boolean = why != Handoff.Why.IN_USE_HERE.name,
         again: Boolean = false,
+        call: Boolean = false,
     ) {
         armed = false
         taking = true
@@ -710,11 +720,12 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
             say(Beacon.State.TAKING)
         }
         last = "Connecting"
-        hands.note("taking them: $why${if (interrupting) ", interrupting" else ""}${if (again) ", once more" else ""}; ${situation(now)}")
+        hands.note("taking them: $why${if (call) ", for a call" else ""}${if (interrupting) ", interrupting" else ""}${if (again) ", once more" else ""}; ${situation(now)}")
         // Decided on a sound here, read a moment ago: the platform may find it has stopped since
         // (seen on the rig, 2 Dec: a PC began a take a second after its sound stopped, and pulled
-        // the earbuds from a Mac that was playing). Not once more: a take holds what plays.
-        val forASound = !again && why in FOR_A_SOUND
+        // the earbuds from a Mac that was playing). Not once more: a take holds what plays. Not for
+        // a call: a call with nobody talking is silent, and is still a call.
+        val forASound = !again && !call && why in FOR_A_SOUND
         if (forASound) hands.takeForSound() else hands.take()
     }
 
@@ -1090,6 +1101,7 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
         hands.note("check: the clock went back ${by / 1000} s; clearing every wait")
         failedAt = LONG_AGO
         followFailedAt = LONG_AGO
+        takeAgainAfter = LONG_AGO
         settlingUntil = LONG_AGO
         releasingUntil = LONG_AGO
         takingSaidUntil = LONG_AGO
@@ -1219,6 +1231,8 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
         fun takeTimeout(kind: DeviceKind?): Long = if (kind == DeviceKind.PC) PC_TAKE_TIMEOUT else TAKE_TIMEOUT
         /** After a take that didn't bring them, a sound doesn't try again for this long. */
         const val RETRY_AFTER = 60_000L
+        /** After any take that ended without them, nothing starts another for this long. */
+        const val TAKE_AGAIN_AFTER = 2_000L
         /** The takes decided on a sound here ([Hands.takeForSound]). */
         private val FOR_A_SOUND = setOf(Handoff.Why.PLAY_STARTED.name, Handoff.Why.SOUND_LASTED.name, Handoff.Why.NEWEST_PLAY.name)
         /** The earbuds' name for this device must hold this long while they're here before it's believed. */

@@ -305,7 +305,11 @@ def newest(devs):
     s = state()["devices"].get("6a", {})
     result("6a paused when they left", "pass" if not s.get("playing") else "fail", f"6a playing: {s.get('playing')}")
     # The person goes straight back to the phone: the PC was wrong to take them, and must hold off.
+    # "using" stands in for the unlocked screen (the lab 6a stays locked): without it the phone's
+    # play isn't the person's, and only took them once the PC's sound ended (the rig, 2 Dec 13:29).
+    # Briefly, so the phone isn't still "in use" when the PC tries again.
     ask("6a", "wake")
+    ask("6a", "using", secs=6)
     play("6a", secs=240)
     until_has("6a", time.time(), "the 6a takes them straight back")
     time.sleep(5)
