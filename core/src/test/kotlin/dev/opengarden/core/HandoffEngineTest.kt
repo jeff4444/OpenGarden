@@ -330,6 +330,23 @@ class HandoffEngineTest {
             pass(200, during = { holderSays(Beacon.State.IDLE, DeviceKind.PHONE) })
             assertTrue(took())
         }
+        // From another Mac too: macOS leaves the AirPods with an idle Mac through a call on this one.
+        with(Device(DeviceKind.MAC)) {
+            host = IDLE
+            holder = "0cc519"
+            callHere = true
+            pass(500, during = { holderSays(Beacon.State.IDLE, DeviceKind.MAC) })
+            assertTrue(took())
+        }
+        // Between two Macs anything but a call is still macOS's to decide.
+        with(Device(DeviceKind.MAC)) {
+            host = IDLE
+            holder = "0cc519"
+            pass(500, during = { holderSays(Beacon.State.IDLE, DeviceKind.MAC) })
+            touch(); play()
+            pass(3_000, during = { holderSays(Beacon.State.IDLE, DeviceKind.MAC) })
+            assertFalse(took())
+        }
         // But not from a phone the person brought them to by hand during the call: they meant it.
         with(Device(DeviceKind.MAC)) {
             host = IDLE

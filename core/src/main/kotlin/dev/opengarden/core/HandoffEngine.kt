@@ -479,8 +479,10 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
         }
 
         val fresh = seen.heardEarbudsAgo != null && seen.heardEarbudsAgo <= EARBUDS_HEARD_FOR
-        // Between two Macs, macOS decides.
-        val applesBusiness = self == DeviceKind.MAC && holder?.kind == DeviceKind.MAC
+        // Between two Macs, macOS decides, but not for a call: macOS doesn't move them to a Mac in
+        // the middle of one (Jeff, 2 Dec: on a Meet call on one MacBook, the AirPods stayed on the
+        // other, idle), so a call here takes them from a Mac as from any device.
+        val applesBusiness = self == DeviceKind.MAC && holder?.kind == DeviceKind.MAC && !seen.callHere
         val decision = when {
             seen.here || !fresh || applesBusiness -> Handoff.Decision.Leave(Handoff.Why.ALREADY_HERE)
             // They didn't come a moment ago. Trying again at once would only pause the song again
