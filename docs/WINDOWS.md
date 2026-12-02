@@ -113,7 +113,7 @@ instead.) Uninstalling leaves the two registry keys behind, like the Send to ent
   for their sound (with the link brought up first, if it is down), or making them the output.
 - *A call here*: one app (not OpenGarden) with a running sound session on a microphone and on an
   output at once, as Meet in Chrome or Edge, Teams and Zoom do; a microphone alone (voice typing,
-  a recorder) isn't a call. A call takes the earbuds from an idle device. While it goes on with
+  a recorder) isn't a call. A call counts as sound here even while nobody talks. A call takes the earbuds from an idle device. While it goes on with
   them here, their hands-free microphone is the default (Windows only switches the output by
   itself), once per call, so one the person picks during it stays; the one from before comes back
   when it ends, even after a crash (kept in `call-microphone.txt` until then).
@@ -133,7 +133,9 @@ instead.) Uninstalling leaves the two registry keys behind, like the Send to ent
   isn't it), then waits, with one backstop one-shot
   22 s after the swap if the sound still isn't there. A take there lasts about 30 s; it may go on
   until 38 s after the link, 40 s at most, and the core allows a PC 42 s. On a PC without the
-  offload there is no swap, and one-shots go from 16 s after the link, every 6 s. Given up
+  offload there is no swap, and one-shots go from 16 s after the link, every 6 s. A take that begins on a
+  leftover link (Windows still linked, their output up, while the broadcast names another device)
+  has no swap coming either: it sends a one-shot at once, then every 6 s. Given up
   sooner, the link closes, the AirPods are free, and a Mac takes them. Without the link first,
   the one-shot does nothing while another device holds them. Each take's stages and timings go into
   `handoff.log` (with the swap's time); one that failed while the broadcasts name another device

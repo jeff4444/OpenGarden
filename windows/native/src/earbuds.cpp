@@ -1062,6 +1062,8 @@ Clock::time_point lastLook{}; // when the take last looked for the swap
 bool backstopSent = false;
 Clock::time_point linkDownSince{}; // while a take's link is down after it was up
 int relinks = 0;                   // times a take linked again after its link dropped
+bool staleAtStart = false;         // the take began on a leftover link, their output up, while another device has them
+bool staleShots = false;           // ...and so sends one-shots from the start, with no swap to wait for
 long long firstShotAt = 0; // ms after the start of the take
 Clock::time_point lastHold{};
 
@@ -1161,6 +1163,7 @@ std::wstring secondsText(long long ms) {
 std::wstring takeStory() {
     std::wstring link = linkedAfter >= 0 ? L"linked in " + secondsText(linkedAfter) : L"no Bluetooth link to them";
     if (!linkHow.empty()) link += L" (" + linkHow + L")";
+    if (staleAtStart) link += L", began on a leftover link (a one-shot at once)";
     if (relinks > 0) link += L", linked again " + std::to_wstring(relinks) + (relinks == 1 ? L" time" : L" times") + L" after it dropped";
     if (swapAfter >= 0) link += L", Windows made their output again at " + secondsText(swapAfter);
     std::wstring story = rigNote + link + L", " + std::to_wstring(shots) + (shots == 1 ? L" one-shot" : L" one-shots");
@@ -1230,7 +1233,8 @@ void waitForOutput() {
         if (linkDownSince == Clock::time_point{}) linkDownSince = Clock::now();
         if (millisSince(linkDownSince) >= 1000 && swapAfter != -2) {
             relinks++;
-            swapAfter = -2; // waiting for the link again
+            staleShots = false; // a new link: the swap may come, as on any other
+            swapAfter = -2;     // waiting for the link again
             backstopSent = false;
             stereoAtLink.clear();
             lastHold = {};
@@ -1243,7 +1247,7 @@ void waitForOutput() {
         }
     }
     // The swap: their stereo output made again (on this PC, moved to AMD's Bluetooth audio offload).
-    if (linkedAfter >= 0 && swapAfter == -1 && millisSince(lastLook) >= 500) {
+    if (linkedAfter >= 0 && swapAfter == -1 && !staleShots && millisSince(lastLook) >= 500) {
         lastLook = Clock::now();
         refreshOutputs();
         // One that was there at the link taken away (the classic one, on this PC; the new one may
@@ -1320,9 +1324,14 @@ void afterLink(BluetoothDevice const& device, winrt::event_token watch, bool up,
         linkedAfter = seen >= 0 ? seen : millisSince(takeStarted);
     }
     // No one-shot before SHOT_FROM after the link (and none at all if Windows makes their output
-    // again first, but a backstop BACKSTOP after that): until then, only hold it.
-    firstShotAt = (linkedAfter >= 0 ? linkedAfter : millisSince(takeStarted)) + shotFrom;
-    lastShot = {};
+    // again first, but a backstop BACKSTOP after that): until then, only hold it. On a leftover link
+    // the first went at the start, and they go on every SHOT_EVERY from it.
+    if (staleShots) {
+        firstShotAt = 0;
+    } else {
+        firstShotAt = (linkedAfter >= 0 ? linkedAfter : millisSince(takeStarted)) + shotFrom;
+        lastShot = {};
+    }
     lastHold = Clock::now();
     refreshOutputs();
     stereoAtLink = stereoIds;
@@ -1347,6 +1356,8 @@ void take() {
     backstopSent = false;
     linkDownSince = {};
     relinks = 0;
+    staleAtStart = false;
+    staleShots = false;
     activeSince = {};
     firstShotAt = 0;
     lastShot = {};
@@ -1365,6 +1376,15 @@ void take() {
         linkedAfter = 0;
         waitForOutput();
         return;
+    }
+    // A leftover link: Windows still has them linked, with their output up, after another device took
+    // them. Their output is already the one AMD's offload makes, so no swap comes, and on the rig
+    // (13:29 on 2 Dec) the take waited for one-shots from 16 s after the link and had the sound only
+    // at 37.7 s. So the one-shot goes at once, and every SHOT_EVERY after.
+    if (linkState == 1 && outputUp() && elsewhere()) {
+        staleAtStart = true;
+        staleShots = true;
+        shoot();
     }
     uint64_t address = paired->address;
     // For the rig: the take may query through the app's long-lived device instead of one of its own.
@@ -1731,8 +1751,10 @@ void registerEarbuds() {
         answer(JsonObject());
     });
     on(L"earbuds.take", [](JsonObject const& ask, Answer const& answer) {
-        // A take for a sound here, decided on a reading that may be a moment old: not if it has stopped since.
-        if (flag(ask, L"forSound") && !taking && (lastSound == Clock::time_point{} || millisSince(lastSound) > 700)) {
+        // A take for a sound here, decided on a reading that may be a moment old: not if it has stopped
+        // since. A call goes on whether anyone is talking or not, so one counts as sound (a silent call
+        // on the rig had core asking again every 100 ms for 45 s, 2 Dec).
+        if (flag(ask, L"forSound") && !taking && !calling() && (lastSound == Clock::time_point{} || millisSince(lastSound) > 700)) {
             takeStarted = Clock::now();
             finishTake(false, L"the sound here had stopped before the take began", true);
         } else {
