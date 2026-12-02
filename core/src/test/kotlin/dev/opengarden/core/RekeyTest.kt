@@ -415,7 +415,10 @@ class RekeyTest {
         }
         // Nobody is left in the old garden.
         assertTrue((four + pc).none { it.gardenId == old })
-        assertEquals(old, Garden.load(g.pcDevice.file.readWhenFree())!!.keys.retired().single())
+        // The PC saves its garden a moment after it follows: read until the old key shows as retired
+        // (a PC under load, 2 Dec: read too soon, it held no retired key yet, twice in three runs).
+        val retired = { runCatching { Garden.load(g.pcDevice.file.readWhenFree())!!.keys.retired() }.getOrDefault(emptySet()) }
+        eventually("the PC's saved garden keeps the old key as retired", { "saved: ${retired()}" }) { retired() == setOf(old) }
     }
 
     @Test
