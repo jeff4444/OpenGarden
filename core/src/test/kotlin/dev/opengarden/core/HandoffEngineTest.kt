@@ -330,6 +330,14 @@ class HandoffEngineTest {
             pass(200, during = { holderSays(Beacon.State.IDLE, DeviceKind.PHONE) })
             assertTrue(took())
         }
+        // But not from a phone the person brought them to by hand during the call: they meant it.
+        with(Device(DeviceKind.MAC)) {
+            host = IDLE
+            holder = "3ca723"
+            callHere = true
+            pass(2_000, during = { engine.heard("other", DeviceKind.PHONE, Beacon.State.IDLE, now, chosen = true) })
+            assertFalse(took())
+        }
         // Out of the case with nobody holding them, the device on a call goes first, before a phone
         // that is merely in use.
         with(Device(DeviceKind.MAC)) {

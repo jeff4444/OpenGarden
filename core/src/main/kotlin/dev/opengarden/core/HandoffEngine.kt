@@ -521,9 +521,10 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
     }
 
     private fun decide(seen: Seen, holder: Said?, someoneTaking: Boolean, now: Long): Handoff.Decision {
-        // A call here outranks everything but a call there.
+        // A call here outranks everything but a call there, and a device the person chose by hand
+        // ("Bring them here": they moved them there during the call, and meant it).
         val earbudsSay = Handoff.hostFromAirPods(seen.hostState)
-        if (seen.callHere && seen.worn && earbudsSay != Handoff.Host.ON_CALL) return Handoff.Decision.Take(Handoff.Why.PLAY_STARTED, interrupting = earbudsSay == Handoff.Host.PLAYING)
+        if (seen.callHere && seen.worn && earbudsSay != Handoff.Host.ON_CALL && holder?.chosen != true) return Handoff.Decision.Take(Handoff.Why.PLAY_STARTED, interrupting = earbudsSay == Handoff.Host.PLAYING)
 
         val since = maxOf(playingSince, wornSince)
         val touchedAt = now - seen.sinceTouched
