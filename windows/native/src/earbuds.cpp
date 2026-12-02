@@ -1002,9 +1002,13 @@ long long firstShotAt = 0; // ms after the start of the take
 Clock::time_point lastHold{};
 
 // For the test rig only: %LOCALAPPDATA%\OpenGarden\rig.json may set, for each take, how far apart
-// its one-shots go ("shotEvery", ms; 0 or less: just one) and how long after the link it goes on
-// ("linkedFor", ms), so spacings can be compared without a new build. Nothing else is read from it.
+// its one-shots go ("shotEvery", ms; 0 or less: just one), how long after the link the first one
+// goes ("shotFrom", ms), how often the link is held with a service query once it is up ("holdEvery",
+// ms; 0: not at all once it is up) and how long after the link the take goes on ("linkedFor", ms),
+// so these can be compared without a new build. Nothing else is read from it.
 long long shotEvery = SHOT_EVERY;
+long long shotFrom = SHOT_FROM;
+long long holdEvery = HOLD_EVERY;
 long long linkedFor = LINKED_FOR;
 bool singleShot = false;
 std::wstring rigNote; // what the rig set, at the start of the take's story
@@ -1013,6 +1017,8 @@ std::wstring secondsText(long long ms);
 
 void readRig() {
     shotEvery = SHOT_EVERY;
+    shotFrom = SHOT_FROM;
+    holdEvery = HOLD_EVERY;
     linkedFor = LINKED_FOR;
     singleShot = false;
     rigNote.clear();
@@ -1039,7 +1045,20 @@ void readRig() {
         linkedFor = std::clamp(static_cast<long long>(number(rig, L"linkedFor")), 5000LL, TAKE_MOST);
         set = true;
     }
-    if (set) rigNote = L"rig: " + (singleShot ? std::wstring(L"one one-shot") : L"a one-shot every " + secondsText(shotEvery)) + L", until " + secondsText(linkedFor) + L" after the link; ";
+    if (rig.HasKey(L"shotFrom")) {
+        shotFrom = std::clamp(static_cast<long long>(number(rig, L"shotFrom")), 0LL, TAKE_MOST);
+        set = true;
+    }
+    if (rig.HasKey(L"holdEvery")) {
+        double every = number(rig, L"holdEvery");
+        holdEvery = every <= 0 ? 0 : std::clamp(static_cast<long long>(every), 500LL, 20000LL);
+        set = true;
+    }
+    if (set) {
+        rigNote = L"rig: " + (singleShot ? std::wstring(L"one one-shot") : L"a one-shot every " + secondsText(shotEvery)) + L" from " + secondsText(shotFrom) +
+                  L", the link held " + (holdEvery > 0 ? L"every " + secondsText(holdEvery) : std::wstring(L"only until it is up")) + L", until " + secondsText(linkedFor) +
+                  L" after the link; ";
+    }
 }
 
 std::wstring secondsText(long long ms) {
@@ -1110,7 +1129,7 @@ void waitForOutput() {
     // A link that came up late (on a later query) starts the wait for the audio from then.
     if (linkedAfter < 0 && linkSeenAt >= 0) {
         linkedAfter = linkSeenAt;
-        firstShotAt = linkedAfter + SHOT_FROM;
+        firstShotAt = linkedAfter + shotFrom;
     }
     outputUp();
     // An output Windows still shows after another device took them is not them coming here.
@@ -1128,7 +1147,8 @@ void waitForOutput() {
             if (millisSince(activeSince) > 1000) makeDefault(id);
         } else {
             if (millisSince(takeStarted) >= firstShotAt && millisSince(lastShot) >= shotEvery && !(singleShot && shots > 0)) shoot();
-            if (millisSince(lastHold) >= HOLD_EVERY) holdLink();
+            // Held until the link is up, then as the rig says (the built-in value holds it all along).
+            if ((linkedAfter < 0 || holdEvery > 0) && millisSince(lastHold) >= (holdEvery > 0 ? holdEvery : HOLD_EVERY)) holdLink();
         }
     }
     long long deadline = linkedAfter < 0 ? TAKE_FOR : std::clamp(linkedAfter + linkedFor, TAKE_FOR, TAKE_MOST);
@@ -1157,7 +1177,7 @@ void afterLink(BluetoothDevice const& device, winrt::event_token watch, bool up,
         linkedAfter = seen >= 0 ? seen : millisSince(takeStarted);
     }
     // Windows won't connect their audio until about 10 s after a fresh link; until then, only hold it.
-    firstShotAt = (linkedAfter >= 0 ? linkedAfter : millisSince(takeStarted)) + SHOT_FROM;
+    firstShotAt = (linkedAfter >= 0 ? linkedAfter : millisSince(takeStarted)) + shotFrom;
     lastShot = {};
     lastHold = Clock::now();
     refreshOutputs();
