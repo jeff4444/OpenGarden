@@ -285,7 +285,10 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
         // a link (seen in the 6a's log, "host 0c (this device)" while the 10 Pro said BUSY). Unless the
         // earbuds' sound is here and the output now, it is this device's that is wrong: forget it.
         if (tag != null && tag == ownTag && member != me) {
-            val surely = was?.let { it.here && it.audioUp != false && it.outputHere != false && it.holderIsMe != false } == true
+            // Sure when its sound is here, or when this platform knows its own address and they name it.
+            val surely = was?.let {
+                (it.holderIsMe == true && it.holder == tag) || (it.here && it.audioUp != false && it.outputHere != false && it.holderIsMe != false)
+            } == true
             if (!surely) {
                 ownTag = null
                 hands.note("check: ${member.take(6)} says the earbuds call it $tag, the name this device had learnt for itself; forgetting it")
@@ -717,7 +720,13 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
             if (ownTag != named) learnt(named)
             return
         }
-        val tag = named?.takeIf { seen.here && seen.holderIsMe != false && seen.outputHere != false && seen.audioUp != false } ?: run {
+        // Not a tag another member says is its own: for the 2 to 3 s a device stays linked after
+        // they've moved to another, they already name that one (the rig, 2 Dec: the 6a learnt the
+        // PC's, and the PC, sure of it by its address, was told to forget it).
+        val tag = named?.takeIf {
+            seen.here && seen.holderIsMe != false && seen.outputHere != false && seen.audioUp != false &&
+                said.none { (member, word) -> member != me && word.tag == it }
+        } ?: run {
             ownTagSeen = null
             return
         }

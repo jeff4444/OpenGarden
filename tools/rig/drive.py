@@ -226,6 +226,25 @@ def pc(devs):
                 time.sleep(6)
 
 
+def pctakes(devs):
+    """The PC's take alone, for trying its settings: from the quiet 6a, the PC plays and should take
+    them; four times, 95 s apart (a failed take lasts up to 25 s and holds off the next for 60 s after it ends)."""
+    if "pc" not in devs or "6a" not in devs:
+        return say("needs the PC and the 6a")
+    wear()
+    last = -1e9
+    for n in range(4):
+        time.sleep(max(0.0, last + 95 - 14 - time.time()))  # bringing them to the 6a takes about 14 s
+        bring("6a", f"take {n + 1}: start on 6a")
+        time.sleep(max(0.0, last + 95 - time.time()))
+        last = time.time()
+        play("pc")
+        until_has("pc", last, f"take {n + 1}: 6a→pc")
+        time.sleep(2)
+        stop("pc")
+        time.sleep(6)
+
+
 def chimes(devs):
     """A short sound anywhere else never moves them (rung 3)."""
     wear()
@@ -363,7 +382,7 @@ def macs(devs):
             time.sleep(6)
 
 
-SCENARIOS = {f.__name__: f for f in (ring, pc, chimes, newest, calls, free, soak, sendaway, macs)}
+SCENARIOS = {f.__name__: f for f in (ring, pc, pctakes, chimes, newest, calls, free, soak, sendaway, macs)}
 
 
 def main():
