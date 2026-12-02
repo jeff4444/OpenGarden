@@ -20,7 +20,8 @@
 //                                 playing sound, as a call does (listening alone, as voice typing or
 //                                 a recorder does, isn't one); while there is one and they're here,
 //                                 their microphone is the default, and the one before comes back
-//                                 after it. flags, lid: their broadcast's status and lid bytes as
+//                                 after it; caller: the program it's in (for the hand-off log).
+//                                 flags, lid: their broadcast's status and lid bytes as
 //                                 they are, for diagnostics. For the health checks: link, Windows'
 //                                 Bluetooth connection to them is up (missing until it is known);
 //                                 audio, one of their sound outputs is there; output, the default
@@ -746,20 +747,25 @@ std::set<DWORD> runningSessions(std::vector<winrt::com_ptr<IAudioSessionManager2
  * talking or not. Chrome and Edge do both in their one audio process, Teams and Zoom in theirs.
  * Listening alone (voice typing, a recorder) isn't a call. Looked at twice a second.
  */
+std::wstring caller; // the program a call here is in, while there is one
+
 bool calling() {
     static Clock::time_point lookedAt{};
     static bool was = false;
     if (lookedAt != Clock::time_point{} && millisSince(lookedAt) < 500) return was;
     lookedAt = Clock::now();
     was = false;
+    caller.clear();
     auto listening = runningSessions(activeInputs);
     if (listening.empty()) return was;
     auto sounding = runningSessions(activeOutputs);
     DWORD self = GetCurrentProcessId();
     for (DWORD pid : listening) {
         if (pid == self || (appPid && pid == appPid) || !sounding.count(pid)) continue;
-        if (programOf(pid) == L"opengarden-media") continue;
+        std::wstring program = programOf(pid);
+        if (program == L"opengarden-media") continue;
         was = true;
+        caller = program;
         break;
     }
     return was;
@@ -1641,6 +1647,7 @@ void report() {
     putFlag(seen, L"media", playingMedia());
     bool call = calling();
     putFlag(seen, L"call", call);
+    if (call && !caller.empty()) putText(seen, L"caller", caller);
     if (!observing) followCall(call, isHere);
     // Since the last key press, click or move of the pointer on this PC.
     LASTINPUTINFO input{sizeof(LASTINPUTINFO)};
