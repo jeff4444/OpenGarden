@@ -122,15 +122,7 @@ let wanted = options["--earbuds"]!.uppercased().replacingOccurrences(of: "-", wi
 var link = "unknown"
 var earbudsName = "not paired"
 func readLink() {
-    let tool = Process()
-    tool.executableURL = URL(fileURLWithPath: "/usr/sbin/system_profiler")
-    tool.arguments = ["SPBluetoothDataType", "-json"]
-    let out = Pipe()
-    tool.standardOutput = out
-    tool.standardError = FileHandle.nullDevice
-    guard (try? tool.run()) != nil else { return }
-    let data = out.fileHandleForReading.readDataToEndOfFile()
-    tool.waitUntilExit()
+    let data = Data(run("/usr/sbin/system_profiler", ["SPBluetoothDataType", "-json"]).utf8)
     guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
           let info = (root["SPBluetoothDataType"] as? [[String: Any]])?.first else { return }
     for (key, value) in [("device_connected", "connected"), ("device_not_connected", "disconnected")] {
@@ -169,17 +161,27 @@ func readState() {
 
 // A phone, through adb: its hand-off and earbuds-service lines from logcat, and what Android says
 // about the earbuds' link, their two sound profiles, where sound goes, playback and calls.
+// Every pipe is closed here, inside a pool of its own: this runs on plain threads, where nothing
+// drains the autoreleased file handles, and a watcher leaked one pipe per call until afplay
+// couldn't start (the rig, 2 Dec 14:28: 10,372 open pipes after three hours).
 func run(_ path: String, _ arguments: [String]) -> String {
-    let tool = Process()
-    tool.executableURL = URL(fileURLWithPath: path)
-    tool.arguments = arguments
-    let out = Pipe()
-    tool.standardOutput = out
-    tool.standardError = FileHandle.nullDevice
-    guard (try? tool.run()) != nil else { return "" }
-    let data = out.fileHandleForReading.readDataToEndOfFile()
-    tool.waitUntilExit()
-    return String(decoding: data, as: UTF8.self)
+    autoreleasepool {
+        let tool = Process()
+        tool.executableURL = URL(fileURLWithPath: path)
+        tool.arguments = arguments
+        let out = Pipe()
+        tool.standardOutput = out
+        tool.standardError = FileHandle.nullDevice
+        defer {
+            try? out.fileHandleForReading.close()
+            try? out.fileHandleForWriting.close()
+        }
+        guard (try? tool.run()) != nil else { return "" }
+        try? out.fileHandleForWriting.close()
+        let data = out.fileHandleForReading.readDataToEndOfFile()
+        tool.waitUntilExit()
+        return String(decoding: data, as: UTF8.self)
+    }
 }
 func findAdb() -> String {
     if let given = options["--adb"] { return given }

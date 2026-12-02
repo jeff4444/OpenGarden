@@ -26,6 +26,10 @@ class HandoffEngineTest {
         var media = true
         /** Who the earbuds' broadcast says has them ([HandoffEngine.Seen.holder]); null if unread. */
         var holder: String? = null
+        /** The platform knows [holder] is this device (a Mac or a PC); null if it can't tell. */
+        var holderIsMe: Boolean? = null
+        var linkUp: Boolean? = null
+        var audioUp: Boolean? = null
         val engine = HandoffEngine(kind, this, settings)
 
         override fun take() { did += "take" }
@@ -41,7 +45,7 @@ class HandoffEngineTest {
             repeat((ms / 100).toInt()) {
                 now += 100
                 during()
-                engine.tick(HandoffEngine.Seen(here, if (heardEarbuds) 100 else null, worn, host, playing, now - touchedAt, callHere, media = playing && media, holder = holder), now)
+                engine.tick(HandoffEngine.Seen(here, if (heardEarbuds) 100 else null, worn, host, playing, now - touchedAt, callHere, media = playing && media, holder = holder, linkUp = linkUp, audioUp = audioUp, holderIsMe = holderIsMe), now)
             }
         }
         fun touch() { touchedAt = now }
@@ -386,11 +390,11 @@ class HandoffEngineTest {
     }
 
     @Test
-    fun `a Mac leaves another Mac's earbuds to macOS, a phone does not`() {
+    fun `a Mac leaves them to macOS while another Mac plays them, a phone does not`() {
         with(Device(DeviceKind.MAC)) {
-            pass(500, during = { holderSays(Beacon.State.IDLE, DeviceKind.MAC) })
+            pass(500, during = { holderSays(Beacon.State.BUSY, DeviceKind.MAC) })
             touch(); play()
-            pass(5_000, during = { holderSays(Beacon.State.IDLE, DeviceKind.MAC) })
+            pass(5_000, during = { holderSays(Beacon.State.BUSY, DeviceKind.MAC) })
             assertFalse(took())
         }
         with(Device(DeviceKind.PHONE)) {
@@ -398,6 +402,34 @@ class HandoffEngineTest {
             touch(); play()
             pass(500, during = { holderSays(Beacon.State.IDLE, DeviceKind.MAC) })
             assertTrue(took())
+        }
+    }
+
+    @Test
+    fun `a Mac with only a link takes them from the idle Mac the broadcast names`() = with(Device(DeviceKind.MAC)) {
+        // The rig, 2 Dec 14:38: both MacBooks listed the AirPods as their output (each had a link),
+        // the broadcast named the other one, and this one counted them as here: its own tone never
+        // took them.
+        here = true
+        holder = "256e84"
+        val otherMac = { engine.heard("other mac", DeviceKind.MAC, Beacon.State.IDLE, now, tag = "256e84") }
+        pass(10_000, during = otherMac)
+        play()
+        pass(2_500, during = otherMac)
+        assertTrue(took(), "its sound takes them from the Mac they play from")
+    }
+
+    @Test
+    fun `a Mac takes them from an idle Mac, as macOS doesn't`() {
+        // The rig, 2 Dec 13:37, 13:42 and 14:19: a 30 s tone on one MacBook never brought the
+        // AirPods from the other, idle, MacBook; macOS skipped it ("source activity low").
+        with(Device(DeviceKind.MAC)) {
+            pass(500, during = { holderSays(Beacon.State.IDLE, DeviceKind.MAC) })
+            play()
+            pass(1_000, during = { holderSays(Beacon.State.IDLE, DeviceKind.MAC) })
+            assertFalse(took(), "a short sound doesn't")
+            pass(1_000, during = { holderSays(Beacon.State.IDLE, DeviceKind.MAC) })
+            assertTrue(took(), "a sound that lasts does")
         }
     }
 
@@ -429,13 +461,13 @@ class HandoffEngineTest {
             pass(500, during = { holderSays(Beacon.State.IDLE, DeviceKind.MAC) })
             assertTrue(took())
         }
-        // Between two Macs anything but a call is still macOS's to decide.
+        // From a Mac that's playing them, anything but a call is still macOS's to decide.
         with(Device(DeviceKind.MAC)) {
-            host = IDLE
+            host = PLAYING
             holder = "0cc519"
-            pass(500, during = { holderSays(Beacon.State.IDLE, DeviceKind.MAC) })
+            pass(500, during = { holderSays(Beacon.State.BUSY, DeviceKind.MAC) })
             touch(); play()
-            pass(3_000, during = { holderSays(Beacon.State.IDLE, DeviceKind.MAC) })
+            pass(3_000, during = { holderSays(Beacon.State.BUSY, DeviceKind.MAC) })
             assertFalse(took())
         }
         // But not from a phone the person brought them to by hand during the call: they meant it.
@@ -747,6 +779,65 @@ class HandoffEngineTest {
             assertFalse("resume" in did, "a phone giving way to a PC keeps its song paused while Windows connects")
             pass(500, during = { engine.heard("pc", DeviceKind.PC, Beacon.State.BUSY, now) })
             assertTrue("release" in did)
+        }
+    }
+
+    @Test
+    fun `a PC's take whose earbuds come late waits for their sound from when they come, up to a minute`() {
+        // The rig, 2 Dec 14:47: the earbuds dropped the PC's new link and came back 13.5 s into
+        // its take; Windows brought their sound up 30 s after that, 5 s after the take gave up.
+        val pcTakes = { device: Device ->
+            with(device) {
+                pass(1_000)
+                touch(); play()
+                pass(300)
+                assertTrue(took())
+                linkUp = true; audioUp = false
+            }
+        }
+        val named = { device: Device -> with(device) { holder = "f2a706"; holderIsMe = true } }
+        with(Device(DeviceKind.PC)) {
+            pcTakes(this)
+            pass(13_000)
+            named(this)
+            pass(30_000)
+            assertNotEquals("Couldn't connect", engine.last, "43 s in, 30 s after they came")
+            pass(9_000)
+            assertEquals("Couldn't connect", engine.last, "38 s after they came")
+        }
+        with(Device(DeviceKind.PC)) {
+            pcTakes(this)
+            pass(30_000)
+            named(this)
+            pass(29_000)
+            assertNotEquals("Couldn't connect", engine.last)
+            pass(2_000)
+            assertEquals("Couldn't connect", engine.last, "a minute at most")
+        }
+        with(Device(DeviceKind.PC)) {
+            pcTakes(this)
+            named(this)
+            pass(41_000)
+            assertNotEquals("Couldn't connect", engine.last)
+            pass(2_000)
+            assertEquals("Couldn't connect", engine.last, "named at once: the usual 42 s")
+        }
+        // A phone giving way waits while the PC still says it's taking, and not once it has gone quiet.
+        with(Device(DeviceKind.PHONE)) {
+            here = true; playing = true
+            pass(1_000)
+            pass(55_000, during = { engine.heard("pc", DeviceKind.PC, Beacon.State.TAKING, now) })
+            assertFalse("resume" in did)
+            pass(500, during = { engine.heard("pc", DeviceKind.PC, Beacon.State.BUSY, now) })
+            assertTrue("release" in did)
+        }
+        with(Device(DeviceKind.PHONE)) {
+            here = true; playing = true
+            pass(1_000)
+            pass(42_000, during = { engine.heard("pc", DeviceKind.PC, Beacon.State.TAKING, now) })
+            pass(5_000)
+            assertTrue("resume" in did, "a PC that has stopped saying it's taking has given up")
+            assertFalse("release" in did)
         }
     }
 

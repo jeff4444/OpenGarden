@@ -36,7 +36,13 @@ MACS = {"mbp", "mbp2"}
 # last 1.5 s first (rung 2), then the take (measured when hand-off worked: a Mac 1.3 s, a phone
 # 2.1 s; the PC's own goal 6 s), and the watchers see it up to a second late.
 QUICK = {"6a": 4.5, "p10": 4.5, "mbp2": 4.5, "mbp": 4.5, "pc": 8.0}
-GIVE_UP = 25.0
+GIVE_UP = 45.0  # a PC take lands 30–40 s after it starts (AMD offload), and core waits 42 s
+PC_GIVE_UP = 62.0  # once the earbuds go to the PC late, core waits up to 60 s from the take's start
+
+
+def give_up(dev):
+    """How long [dev] gets to take them: a PC's take can run a minute when the earbuds come late."""
+    return max(GIVE_UP, PC_GIVE_UP) if dev == "pc" else GIVE_UP
 
 args = None
 results = []
@@ -134,7 +140,7 @@ def result(step, outcome, detail, **extra):
 def until_has(dev, since, step):
     """Waits for the earbuds to be [dev]'s output and nobody else's; says how long it took, and who else had them meanwhile."""
     others, seen_at = set(), None
-    while time.time() - since < GIVE_UP:
+    while time.time() - since < give_up(dev):
         now = holders()
         others |= others_than(dev, now)
         if got(dev, now):
@@ -149,7 +155,7 @@ def until_has(dev, since, step):
             seen_at = None
         time.sleep(0.25)
     failed_at[dev] = time.time()
-    result(step, "fail", f"{NAME[dev]} didn't get them in {GIVE_UP:.0f} s; with: {', '.join(sorted(holders())) or 'nobody'}"
+    result(step, "fail", f"{NAME[dev]} didn't get them in {give_up(dev):.0f} s; with: {', '.join(sorted(holders())) or 'nobody'}"
            + (f"; also seen with {', '.join(sorted(others))}" if others else ""), to=dev, others=sorted(others))
     return False
 
@@ -408,8 +414,48 @@ def sendaway(devs):
     stop("pc")
 
 
+def quickreturn(devs):
+    """The PC gets them back straight after a phone or Mac took them, on the link Windows keeps for a
+    while (the PC's 7d4aaae: a one-shot connect at once on a leftover link); three times each."""
+    if "pc" not in devs:
+        return say("needs the PC")
+    wear()
+    for n in range(3):
+        for other in [d for d in ("mbp2", "6a") if d in devs]:
+            bring("pc", f"quick return {n + 1}: start on the PC")
+            play(other)
+            until_has(other, time.time(), f"quick return {n + 1}: pc→{other}")
+            time.sleep(2)
+            stop(other)
+            play("pc", secs=60)
+            until_has("pc", time.time(), f"quick return {n + 1}: {other}→pc straight back")
+            time.sleep(2)
+            stop("pc")
+            time.sleep(6)
+
+
+TAG = {"pc": "f2a706", "6a": "3ca723", "mbp2": "0cc519", "mbp": "256e84", "p10": "d68f93"}
+
+
+def until_named(dev, since, step):
+    """Waits for the earbuds' own broadcast to name [dev] as their device (both Macs can list them
+    as their output at once, so a Mac's output alone doesn't say which Mac they play from)."""
+    while time.time() - since < GIVE_UP:
+        heard = {d: v.get("holder") for d, v in state()["devices"].items() if v.get("holder")}
+        if heard and all(tag == TAG[dev] for tag in heard.values()):
+            took = time.time() - since
+            result(step, "pass" if took <= QUICK[dev] else "slow", f"their broadcast named {NAME[dev]} after {took:.1f} s", took=round(took, 2), to=dev)
+            return True
+        time.sleep(0.25)
+    failed_at[dev] = time.time()
+    heard = {d: v.get("holder") for d, v in state()["devices"].items() if v.get("holder")}
+    result(step, "fail", f"their broadcast didn't name {NAME[dev]} in {GIVE_UP:.0f} s; it names {sorted(set(heard.values())) or 'nobody'}", to=dev)
+    return False
+
+
 def macs(devs):
-    """Between two Macs macOS moves AirPods itself; check it does, both ways."""
+    """Between two Macs, both ways: from an idle Mac, the Mac that plays takes them (core 125e197;
+    macOS doesn't). Judged by the earbuds' broadcast, which names the one Mac they play from."""
     if not {"mbp", "mbp2"} <= set(devs):
         return say("needs both Macs")
     wear()
@@ -417,13 +463,13 @@ def macs(devs):
     for round_ in range(3):
         for a, b in (("mbp2", "mbp"), ("mbp", "mbp2")):
             play(b)
-            until_has(b, time.time(), f"round {round_ + 1}: {a}→{b}")
+            until_named(b, time.time(), f"round {round_ + 1}: {a}→{b}")
             time.sleep(2)
             stop(b)
             time.sleep(6)
 
 
-SCENARIOS = {f.__name__: f for f in (ring, pc, pctakes, chimes, newest, calls, free, soak, sendaway, macs)}
+SCENARIOS = {f.__name__: f for f in (ring, pc, pctakes, chimes, newest, calls, free, soak, sendaway, macs, quickreturn)}
 
 
 def main():

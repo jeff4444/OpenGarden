@@ -209,6 +209,8 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
     private var takingSaidUntil = 0L
     private var taking = false
     private var takeStarted = 0L
+    /** When, during a PC's take, their broadcast first named this PC ([NONE] until it does). */
+    private var takeNamedMeAt = NONE
     private var releasingUntil = 0L
     private var quietWhileWaiting = false
     private var quietWaitSince = 0L
@@ -223,6 +225,7 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
     /** The member this device is giving way to, until it has them, and how long it waits for that. */
     private var givingTo: String? = null
     private var givingWait = TAKE_TIMEOUT
+    private var givingKind: DeviceKind? = null
     /** What was playing here was paused to give way: carried on if the other device never takes them. */
     private var pausedForGiving = false
     private var takeForSound = false
@@ -485,7 +488,8 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
             if (seen.playing) hands.pause()
             val taker = takers.firstOrNull()
             givingTo = taker?.key
-            givingWait = takeTimeout(taker?.value?.kind)
+            givingKind = taker?.value?.kind
+            givingWait = longestTake(givingKind)
             // Leaving while giving way is letting go, not being taken from.
             releasingUntil = now + givingWait + RELEASING_FOR
             hands.note("giving way to a device that is taking them; ${situation(now)}")
@@ -508,8 +512,10 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
                     hands.note("the device taking them has them; letting go")
                     hands.release()
                 }
-                // It never got them: they stay here, and what was paused for it carries on.
-                now - yieldedAt > givingWait -> {
+                // It never got them: they stay here, and what was paused for it carries on. A PC's
+                // take may run longer than usual once they've gone to it late; one that has stopped
+                // saying it's taking, past the usual limit, has ended without them.
+                now - yieldedAt > givingWait || (says == null && now - yieldedAt > takeTimeout(givingKind)) -> {
                     givingTo = null
                     releasingUntil = 0L
                     hands.note("the device taking them didn't get them; keeping them${if (pausedForGiving) ", and carrying on what was paused for it" else ""}; ${situation(now)}")
@@ -536,17 +542,27 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
         health(raw, seen, holder, someoneTaking, now)
 
         if (taking) {
-            if (now - takeStarted > takeTimeout(self)) takeEnded(false, "no answer in ${takeTimeout(self) / 1000} s")
+            if (takeNamedMeAt == NONE && namesMe(raw, namedHolder(raw)) == true) {
+                takeNamedMeAt = now
+                val limit = takeLimit()
+                if (limit > takeTimeout(self)) hands.note("their broadcast names this device ${(now - takeStarted) / 1000} s into the take; waiting up to ${limit / 1000} s in all for their sound")
+            }
+            val limit = takeLimit()
+            if (now - takeStarted > limit) takeEnded(false, "no answer in ${limit / 1000} s")
             return
         }
 
         val fresh = seen.heardEarbudsAgo != null && seen.heardEarbudsAgo <= EARBUDS_HEARD_FOR
-        // Between two Macs, macOS decides, but not for a call: macOS doesn't move them to a Mac in
-        // the middle of one (Jeff, 2 Dec: on a Meet call on one MacBook, the AirPods stayed on the
-        // other, idle), so a call here takes them from a Mac as from any device.
-        val applesBusiness = self == DeviceKind.MAC && holder?.kind == DeviceKind.MAC && !seen.callHere
+        // Between two Macs, macOS decides while the other Mac is playing them. Not from an idle Mac:
+        // there macOS doesn't move them for a sound here (the rig, 2 Dec: a 30 s tone never did, from
+        // either MacBook; a Now Playing app got them linked only after 28 s), so this Mac takes them
+        // as any device does. Nor for a call: macOS doesn't move them to a Mac in the middle of one
+        // (Jeff, 2 Dec: on a Meet call on one MacBook, the AirPods stayed on the other, idle).
+        val otherMacPlays = holder?.state == Beacon.State.BUSY || holder?.state == Beacon.State.TAKING
+        val applesBusiness = self == DeviceKind.MAC && holder?.kind == DeviceKind.MAC && otherMacPlays && !seen.callHere
         val decision = when {
-            seen.here || applesBusiness -> Handoff.Decision.Leave(Handoff.Why.ALREADY_HERE)
+            seen.here -> Handoff.Decision.Leave(Handoff.Why.ALREADY_HERE)
+            applesBusiness -> Handoff.Decision.Leave(Handoff.Why.MACOS_DECIDES)
             // Their broadcast isn't heard: where they are and whether they're worn is a guess.
             !fresh -> Handoff.Decision.Leave(Handoff.Why.NOT_HEARD)
             // A take ended without them a moment ago (called off, or failed): not again on the next
@@ -680,7 +696,7 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
      */
     private fun takers(now: Long): List<Map.Entry<String, Said>> = said.entries.filter { (id, s) ->
         if (s.state != Beacon.State.TAKING) return@filter false
-        val stuck = now - s.since > takeTimeout(s.kind) + TAKING_GRACE
+        val stuck = now - s.since > longestTake(s.kind) + TAKING_GRACE
         if (stuck && staleTaking[id] != s.since) {
             staleTaking[id] = s.since
             hands.note("check: ${id.take(6)} has said it is taking them for ${(now - s.since) / 1000} s, longer than any take; not waiting on it")
@@ -693,6 +709,16 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
         Beacon.State.IDLE -> 2
         Beacon.State.AWAY -> 1
         Beacon.State.TAKING -> 0
+    }
+
+    /**
+     * How long this take may run: [takeTimeout], or for a PC whose earbuds came late,
+     * [PC_SOUND_AFTER_NAMED] from when their broadcast named it, up to [PC_TAKE_MOST].
+     */
+    private fun takeLimit(): Long {
+        val usual = takeTimeout(self)
+        if (self != DeviceKind.PC || takeNamedMeAt == NONE) return usual
+        return (takeNamedMeAt - takeStarted + PC_SOUND_AFTER_NAMED).coerceIn(usual, PC_TAKE_MOST)
     }
 
     private fun startTake(
@@ -714,6 +740,7 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
         if (!again) landRetries = 0
         verifyingSince = NONE
         takeStarted = now
+        takeNamedMeAt = NONE
         if (interrupting) overrule.tookFromBusy(now)
         if (announce) {
             takingSaidUntil = now + SAY_TAKING_FOR
@@ -793,13 +820,14 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
      * device: this device only has a link (the sound is with that device), so it doesn't count them
      * as its own, say it has them, or decline to take them for a sound. Not connected while the
      * broadcast names this device, with the link not known to be down: they're here. Between two
-     * Macs, macOS's business, a Mac's link is left as it was.
+     * Macs too: both list them as their output while each has a link, and the one the broadcast
+     * doesn't name only has a link (the rig, 2 Dec 14:38: a MacBook counted them as here while they
+     * played from the other, and never took them for its own sound).
      */
     private fun hereReally(raw: Seen, now: Long): Boolean {
         val named = namedHolder(raw)
         val me = namesMe(raw, named)
-        val macsOwn = self == DeviceKind.MAC && named != null && said.values.any { it.tag == named && it.kind == DeviceKind.MAC }
-        otherNamedSince = if (raw.here && me == false && !macsOwn) (if (otherNamedSince == NONE) now else otherNamedSince) else NONE
+        otherNamedSince = if (raw.here && me == false) (if (otherNamedSince == NONE) now else otherNamedSince) else NONE
         meNamedSince = if (!raw.here && me == true && raw.linkUp != false) (if (meNamedSince == NONE) now else meNamedSince) else NONE
         val linkOnly = otherNamedSince != NONE && now - otherNamedSince >= HOLDER_STABLE
         val namedNow = meNamedSince != NONE && now - meNamedSince >= HOLDER_STABLE
@@ -1122,6 +1150,7 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
         quietWaitSince = now
         troubleAt = now
         if (taking) takeStarted = now
+        if (takeNamedMeAt != NONE) takeNamedMeAt = now
         if (verifyingSince != NONE) verifyingSince = now
         otherNamedSince = NONE
         meNamedSince = NONE
@@ -1231,8 +1260,22 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
          */
         const val PC_TAKE_TIMEOUT = 42_000L
 
-        /** How long a take by a device of [kind] may run. */
+        /**
+         * A PC's take whose earbuds went to it late keeps going until this long after their
+         * broadcast first named the PC: Windows brings their sound up 30–35 s after they come,
+         * whenever that is. The rig, 2 Dec: after a phone took them from the PC without the PC
+         * letting go, the PC's leftover link held them off for about 20 s (until Windows dropped
+         * it), and once the earbuds dropped the PC's new link and came back 13.5 s in; both takes
+         * gave up at 42 s and the sound came about 5 s later.
+         */
+        const val PC_SOUND_AFTER_NAMED = 38_000L
+        /** The longest a PC's take runs, however late they came. */
+        const val PC_TAKE_MOST = 60_000L
+
+        /** How long a take by a device of [kind] runs when the earbuds come at once. */
         fun takeTimeout(kind: DeviceKind?): Long = if (kind == DeviceKind.PC) PC_TAKE_TIMEOUT else TAKE_TIMEOUT
+        /** The longest a take by a device of [kind] can run: what the others wait on, at most. */
+        fun longestTake(kind: DeviceKind?): Long = if (kind == DeviceKind.PC) PC_TAKE_MOST else TAKE_TIMEOUT
         /** After a take that didn't bring them, a sound doesn't try again for this long. */
         const val RETRY_AFTER = 60_000L
         /** After any take that ended without them, nothing starts another for this long. */
