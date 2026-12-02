@@ -704,31 +704,40 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
 
     /**
      * While the earbuds are here (connected, their sound connected, and the output), the tag they
-     * broadcast is this device's: learnt once it holds for [OWN_TAG_AFTER], or at once from a
-     * platform that knows its own address. A device with only a link to them (their sound with
-     * another device) never learns that device's tag as its own.
+     * broadcast is this device's: learnt once it holds for [OWN_TAG_AFTER]. A platform that knows
+     * its own address learns it at once, whenever they name it. A device with only a link to them
+     * (their sound with another device) never learns that device's tag as its own.
      */
     private fun learnOwnTag(seen: Seen, now: Long) {
-        val tag = seen.holder?.takeIf {
-            seen.here && Handoff.hostFromAirPods(seen.hostState) != Handoff.Host.NONE &&
-                seen.holderIsMe != false && seen.outputHere != false && seen.audioUp != false
-        } ?: run {
-            ownTagSeen = null
+        val named = seen.holder?.takeIf { Handoff.hostFromAirPods(seen.hostState) != Handoff.Host.NONE }
+        // A platform that knows its own address knows the tag is its own whenever they name it,
+        // their sound up or not: a PC whose take linked them but got no sound (the rig, 2 Dec) was
+        // named by them for a minute, and no other device knew who that was.
+        if (named != null && seen.holderIsMe == true) {
+            if (ownTag != named) learnt(named)
             return
         }
-        if (seen.holderIsMe == true && ownTag != tag) {
-            ownTag = tag
-            hands.note("the earbuds call this device $tag")
+        val tag = named?.takeIf { seen.here && seen.holderIsMe != false && seen.outputHere != false && seen.audioUp != false } ?: run {
+            ownTagSeen = null
             return
         }
         if (tag != ownTagSeen) {
             ownTagSeen = tag
             ownTagSince = now
         }
-        if (now - ownTagSince >= OWN_TAG_AFTER && ownTag != tag) {
-            ownTag = tag
-            hands.note("the earbuds call this device $tag")
-        }
+        if (now - ownTagSince >= OWN_TAG_AFTER && ownTag != tag) learnt(tag)
+    }
+
+    /**
+     * The garden hears this device's tag only with what it says, and the platform passes it on only
+     * when it says something: so say it again now. Waiting for the next change left a PC that had
+     * just learnt its tag unknown to the others for 50 s (the rig, 2 Dec), and an unknown holder
+     * counts as playing, so no other device took them for a sound the person hadn't started.
+     */
+    private fun learnt(tag: String) {
+        ownTag = tag
+        hands.note("the earbuds call this device $tag")
+        saying?.let(hands::say)
     }
 
     /** The device the earbuds' broadcast (heard lately) says has them, as its tag; null when it names none or can't be read. */

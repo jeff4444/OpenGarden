@@ -287,11 +287,39 @@ class HandoffEngineTest {
     }
 
     @Test
-    fun `a device learns what the earbuds call it, and says so`() = with(Device(DeviceKind.PHONE)) {
+    fun `a device learns what the earbuds call it, and says so at once`() = with(Device(DeviceKind.PHONE)) {
         here = true
         holder = "3ca723"
-        pass(2_500)
+        pass(500)
+        val said = did.count { it.startsWith("say") }
+        assertTrue(said > 0)
+        pass(2_000)
         assertEquals("3ca723", engine.ownTag)
+        // Its tag reaches the garden only with what it says: said again now, not at its next change.
+        assertTrue(did.count { it.startsWith("say") } > said)
+    }
+
+    @Test
+    fun `a PC that knows its own address learns its tag from them before their sound comes`() {
+        val did = ArrayList<String>()
+        val hands = object : HandoffEngine.Hands {
+            override fun take() {}
+            override fun release() {}
+            override fun pause() {}
+            override fun quiet(on: Boolean) {}
+            override fun say(state: Beacon.State?) { did += "say ${state ?: "nothing"}" }
+            override fun note(text: String) { did += text }
+        }
+        val engine = HandoffEngine(DeviceKind.PC, hands)
+        // Linked by a take whose sound never came: they name this PC, and it knows its own address.
+        engine.tick(HandoffEngine.Seen(here = false, heardEarbudsAgo = 100, worn = true, hostState = IDLE, playing = false, sinceTouched = 60_000,
+            holder = "f2a706", linkUp = true, audioUp = false, outputHere = false, holderIsMe = true), 1_000_000L)
+        assertEquals("f2a706", engine.ownTag)
+        // One that only might be it learns nothing without its sound.
+        val other = HandoffEngine(DeviceKind.PC, hands)
+        other.tick(HandoffEngine.Seen(here = false, heardEarbudsAgo = 100, worn = true, hostState = IDLE, playing = false, sinceTouched = 60_000,
+            holder = "f2a706", linkUp = true, audioUp = false, outputHere = false), 1_000_000L)
+        assertEquals(null, other.ownTag)
     }
 
     @Test
