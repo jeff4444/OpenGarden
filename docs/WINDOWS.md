@@ -133,9 +133,10 @@ instead.) Uninstalling leaves the two registry keys behind, like the Send to ent
   isn't it), then waits, with one backstop one-shot
   22 s after the swap if the sound still isn't there. A take there lasts about 30 s; it may go on
   until 38 s after the link, 40 s at most, and the core allows a PC 42 s. On a PC without the
-  offload there is no swap, and one-shots go from 16 s after the link, every 6 s. A take that begins on a
-  leftover link (Windows still linked, their output up, while the broadcast names another device)
-  has no swap coming either: it sends a one-shot at once, then every 6 s. Given up
+  offload there is no swap, and one-shots go from 16 s after the link, every 6 s. A take that
+  begins on a leftover link (Windows still linked, their output up, while the broadcast names
+  another device) drops it first and links afresh: on one, the AirPods moved only 8 to 13 s in,
+  one-shots or not, and Windows connected their sound 35 s after that. Given up
   sooner, the link closes, the AirPods are free, and a Mac takes them. Without the link first,
   the one-shot does nothing while another device holds them. Each take's stages and timings go into
   `handoff.log` (with the swap's time); one that failed while the broadcasts name another device
@@ -147,9 +148,10 @@ instead.) Uninstalling leaves the two registry keys behind, like the Send to ent
   stereo connection goes with it. Every default output that is theirs (media, console and
   communications, which Windows also moves to them) goes back to the one from before they came;
   if there was none (the app started with them already here), to another output that is up, the
-  speakers first. The same goes as soon as they've gone by themselves
-  (their broadcast names another device, or their sound has been down a second): Windows kept
-  them the default for about 20 s either way.
+  speakers first. The outputs go back as soon as they've gone by themselves too (their broadcast
+  names another device, or their sound has been down a second): Windows kept them the default
+  for about 20 s either way. And once the broadcast has named another device twice in a row, the
+  link they left behind is dropped, so the PC's next take starts afresh.
 - *What plays*: an app's sound session that isn't system sounds and isn't silent. A music or video
   app's counts at once, and goes on counting through a song's quiet moments (1.5 s); another app's
   counts once it has gone on 0.5 s, until 0.5 s after it stops, so a 1 s chime reads as 1 s.

@@ -1100,8 +1100,6 @@ Clock::time_point lastLook{}; // when the take last looked for the swap
 bool backstopSent = false;
 Clock::time_point linkDownSince{}; // while a take's link is down after it was up
 int relinks = 0;                   // times a take linked again after its link dropped
-bool staleAtStart = false;         // the take began on a leftover link, their output up, while another device has them
-bool staleShots = false;           // ...and so sends one-shots from the start, with no swap to wait for
 long long firstShotAt = 0; // ms after the start of the take
 Clock::time_point lastHold{};
 
@@ -1126,6 +1124,7 @@ bool singleShot = false;
 std::wstring rigNote; // what the rig set, at the start of the take's story
 
 std::wstring secondsText(long long ms);
+std::wstring dropLinkNow(uint64_t address);
 
 void readRig() {
     shotEvery = SHOT_EVERY;
@@ -1201,7 +1200,6 @@ std::wstring secondsText(long long ms) {
 std::wstring takeStory() {
     std::wstring link = linkedAfter >= 0 ? L"linked in " + secondsText(linkedAfter) : L"no Bluetooth link to them";
     if (!linkHow.empty()) link += L" (" + linkHow + L")";
-    if (staleAtStart) link += L", began on a leftover link (a one-shot at once)";
     if (relinks > 0) link += L", linked again " + std::to_wstring(relinks) + (relinks == 1 ? L" time" : L" times") + L" after it dropped";
     if (swapAfter >= 0) link += L", Windows made their output again at " + secondsText(swapAfter);
     std::wstring story = rigNote + link + L", " + std::to_wstring(shots) + (shots == 1 ? L" one-shot" : L" one-shots");
@@ -1271,8 +1269,7 @@ void waitForOutput() {
         if (linkDownSince == Clock::time_point{}) linkDownSince = Clock::now();
         if (millisSince(linkDownSince) >= 1000 && swapAfter != -2) {
             relinks++;
-            staleShots = false; // a new link: the swap may come, as on any other
-            swapAfter = -2;     // waiting for the link again
+            swapAfter = -2; // waiting for the link again
             backstopSent = false;
             stereoAtLink.clear();
             lastHold = {};
@@ -1285,7 +1282,7 @@ void waitForOutput() {
         }
     }
     // The swap: their stereo output made again (on this PC, moved to AMD's Bluetooth audio offload).
-    if (linkedAfter >= 0 && swapAfter == -1 && !staleShots && millisSince(lastLook) >= 500) {
+    if (linkedAfter >= 0 && swapAfter == -1 && millisSince(lastLook) >= 500) {
         lastLook = Clock::now();
         refreshOutputs();
         // One that was there at the link taken away (the classic one, on this PC; the new one may
@@ -1362,14 +1359,9 @@ void afterLink(BluetoothDevice const& device, winrt::event_token watch, bool up,
         linkedAfter = seen >= 0 ? seen : millisSince(takeStarted);
     }
     // No one-shot before SHOT_FROM after the link (and none at all if Windows makes their output
-    // again first, but a backstop BACKSTOP after that): until then, only hold it. On a leftover link
-    // the first went at the start, and they go on every SHOT_EVERY from it.
-    if (staleShots) {
-        firstShotAt = 0;
-    } else {
-        firstShotAt = (linkedAfter >= 0 ? linkedAfter : millisSince(takeStarted)) + shotFrom;
-        lastShot = {};
-    }
+    // again first, but a backstop BACKSTOP after that): until then, only hold it.
+    firstShotAt = (linkedAfter >= 0 ? linkedAfter : millisSince(takeStarted)) + shotFrom;
+    lastShot = {};
     lastHold = Clock::now();
     refreshOutputs();
     stereoAtLink = stereoIds;
@@ -1394,8 +1386,6 @@ void take() {
     backstopSent = false;
     linkDownSince = {};
     relinks = 0;
-    staleAtStart = false;
-    staleShots = false;
     activeSince = {};
     firstShotAt = 0;
     lastShot = {};
@@ -1416,28 +1406,33 @@ void take() {
         return;
     }
     // A leftover link: Windows still has them linked, with their output up, after another device took
-    // them. Their output is already the one AMD's offload makes, so no swap comes, and on the rig
-    // (13:29 on 2 Dec) the take waited for one-shots from 16 s after the link and had the sound only
-    // at 37.7 s. So the one-shot goes at once, and every SHOT_EVERY after.
-    if (linkState == 1 && outputUp() && elsewhere()) {
-        staleAtStart = true;
-        staleShots = true;
-        shoot();
-    }
+    // them. A take on it waits for them to move by themselves (8 and 13 s on the rig, 2 Dec, with or
+    // without one-shots), and Windows connects their sound 35 s after that: too late. So it is
+    // dropped first, and the take links afresh, as any other.
+    bool leftover = linkState == 1 && outputUp() && elsewhere();
     uint64_t address = paired->address;
     // For the rig: the take may query through the app's long-lived device instead of one of its own.
     BluetoothDevice shared = queryViaWatch && linkAddress == address ? linkDevice : BluetoothDevice{nullptr};
-    background([address, shared] {
+    background([address, shared, leftover] {
         using winrt::Windows::Foundation::AsyncStatus;
         BluetoothDevice device{nullptr};
         winrt::event_token watch{};
         bool up = false;
         std::wstring how;
+        std::wstring before; // what was done about a leftover link, for the story
         try {
             device = shared ? shared : BluetoothDevice::FromBluetoothAddressAsync(address).get();
             if (!device) {
                 how = L"Windows doesn't know them";
             } else {
+                if (leftover) {
+                    auto start = Clock::now();
+                    std::wstring wrong = dropLinkNow(address);
+                    // Gone in about 0.2 s on the rig; the query waits for it, 2 s at most.
+                    while (wrong.empty() && device.ConnectionStatus() == BluetoothConnectionStatus::Connected && millisSince(start) < 2000) Sleep(20);
+                    before = wrong.empty() ? L"began on a leftover link: dropped it first (" + secondsText(millisSince(start)) + L")"
+                                           : L"began on a leftover link, not dropped: " + wrong;
+                }
                 // Listening for the link, from before asking for it: it says the moment it is up,
                 // and without a listener Windows may not keep ConnectionStatus current.
                 watch = device.ConnectionStatusChanged([](BluetoothDevice const& changed, auto const&) {
@@ -1470,6 +1465,7 @@ void take() {
                     up = up || device.ConnectionStatus() == BluetoothConnectionStatus::Connected || linkSeenAt >= 0;
                     if (already) how = L"already linked, " + how;
                 }
+                if (!before.empty()) how = before + L"; " + how;
             }
         } catch (winrt::hresult_error const& e) {
             how = L"error " + std::wstring(e.message());
@@ -1512,21 +1508,27 @@ bool outputsBack() {
  * audio driver's one-shot disconnect alone left the link and their stereo audio up on this PC (a
  * send-away on the rig, 2 Dec: both still up 30 s later). On a background thread; says how it went.
  */
-void dropLink(uint64_t address) {
-    background([address] {
-        std::wstring how;
-        BLUETOOTH_FIND_RADIO_PARAMS params{sizeof(BLUETOOTH_FIND_RADIO_PARAMS)};
-        HANDLE radio = nullptr;
-        if (HBLUETOOTH_RADIO_FIND find = BluetoothFindFirstRadio(&params, &radio)) {
-            BluetoothFindRadioClose(find);
-            BTH_ADDR target = address;
-            DWORD returned = 0;
-            if (DeviceIoControl(radio, IOCTL_BTH_DISCONNECT_DEVICE, &target, sizeof(target), nullptr, 0, &returned, nullptr)) how = L"let go: their Bluetooth link dropped";
-            else how = L"let go: Windows refused to drop their Bluetooth link (error " + std::to_wstring(GetLastError()) + L")";
-            CloseHandle(radio);
-        } else {
-            how = L"let go: no Bluetooth radio to drop their link with";
-        }
+/** The drop itself, on the calling thread: empty if it went through, else what went wrong. */
+std::wstring dropLinkNow(uint64_t address) {
+    BLUETOOTH_FIND_RADIO_PARAMS params{sizeof(BLUETOOTH_FIND_RADIO_PARAMS)};
+    HANDLE radio = nullptr;
+    HBLUETOOTH_RADIO_FIND find = BluetoothFindFirstRadio(&params, &radio);
+    if (!find) return L"no Bluetooth radio to drop it with";
+    BluetoothFindRadioClose(find);
+    BTH_ADDR target = address;
+    DWORD returned = 0;
+    std::wstring wrong;
+    if (!DeviceIoControl(radio, IOCTL_BTH_DISCONNECT_DEVICE, &target, sizeof(target), nullptr, 0, &returned, nullptr)) {
+        wrong = L"Windows refused (error " + std::to_wstring(GetLastError()) + L")";
+    }
+    CloseHandle(radio);
+    return wrong;
+}
+
+void dropLink(uint64_t address, std::wstring const& why) {
+    background([address, why] {
+        std::wstring wrong = dropLinkNow(address);
+        std::wstring how = why + (wrong.empty() ? L"their Bluetooth link dropped" : L"their Bluetooth link not dropped: " + wrong);
         post([how] { note(how); });
     });
 }
@@ -1545,7 +1547,7 @@ void release() {
     if (paired) {
         uint64_t address = paired->address;
         after(1500, [address] {
-            if (!taking && linkState == 1 && paired && paired->address == address) dropLink(address);
+            if (!taking && linkState == 1 && paired && paired->address == address) dropLink(address, L"let go: ");
         });
     }
 }
@@ -1719,8 +1721,22 @@ void report() {
         // once it has been down a second; looked at until Windows would have moved it itself.
         static bool wasHere = false;
         static Clock::time_point leftAt{};
-        if (isHere) leftAt = {};
-        else if (wasHere) leftAt = Clock::now();
+        static Clock::time_point dropFor{}; // since they left, while the link they left behind may still go
+        if (isHere) {
+            leftAt = {};
+            dropFor = {};
+        } else if (wasHere) {
+            leftAt = Clock::now();
+            dropFor = leftAt;
+        }
+        // The link they left behind goes too, once their broadcast has named another device twice
+        // in a row: Windows kept it up, with their stereo audio, after a Mac took them, and the PC's
+        // next take began on it and waited for them to move (13 s on the rig, 14:30 on 2 Dec).
+        if (dropFor != Clock::time_point{} && !taking && linkState == 1 && elsewhere() && paired) {
+            dropLink(paired->address, L"they went: ");
+            dropFor = {};
+        }
+        if (dropFor != Clock::time_point{} && millisSince(dropFor) > 30000) dropFor = {};
         bool anyTheirs = isTheirs(defaultOutput()) || isTheirs(defaultOutput(eConsole)) || isTheirs(defaultOutput(eCommunications));
         if (leftAt != Clock::time_point{} && !taking && anyTheirs && (outputUp() || millisSince(leftAt) >= 1000)) {
             if (outputsBack()) note(L"they went: the output from before them is the default again");
