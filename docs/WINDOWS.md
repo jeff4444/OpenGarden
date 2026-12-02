@@ -147,8 +147,10 @@ instead.) Uninstalling leaves the two registry keys behind, like the Send to ent
   output that is up, the speakers first. The same goes as soon as they've gone by themselves
   (their broadcast names another device, or their sound has been down a second): Windows kept
   them the default for about 20 s either way.
-- *What plays*: an app's sound session that isn't system sounds and isn't silent. Pausing is the
-  system media controls, the ones the media keys drive.
+- *What plays*: an app's sound session that isn't system sounds and isn't silent. A music or video
+  app's counts at once, and goes on counting through a song's quiet moments (1.5 s); another app's
+  counts once it has gone on 0.5 s, until 0.5 s after it stops, so a 1 s chime reads as 1 s.
+  Pausing is the system media controls, the ones the media keys drive.
 - *Beacons*: Windows doesn't let an app broadcast a bare service UUID, so the PC advertises a
   Bluetooth service with that UUID instead; phones and Macs hear the same UUID either way. It
   needs a Bluetooth adapter that can advertise (most built-in ones can).

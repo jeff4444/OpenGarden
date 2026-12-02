@@ -13,7 +13,8 @@
 //                    media, call, sinceInput, bluetooth, link, audio, output, quieted}
 //                                 ten times a second: everything the engine needs to see. playing:
 //                                 a sound of the person's in the last moment (never Windows' own
-//                                 chimes); media: one of those from an app for music or video (a
+//                                 chimes), another app's only once it has gone on 0.5 s, so it reads
+//                                 as long as it played; media: one of those from an app for music or video (a
 //                                 browser, a player, OpenGarden's own Media), which may take the
 //                                 earbuds at once, where any other sound must go on a while first;
 //                                 call: an app (not OpenGarden) both listening to a microphone and
@@ -686,13 +687,24 @@ bool media(std::wstring const& program) {
 
 /** When a media app (see [media]) last made a sound. */
 Clock::time_point lastMedia{};
+/** When another app last made a sound, and since when it has gone on (with no gap longer than [OTHER_HOLD]). */
+Clock::time_point lastOther{};
+Clock::time_point otherSince{};
+// Another app's sound counts only once it has gone on OTHER_FROM, and only until OTHER_HOLD after it
+// stops: so how long it reads as playing is how long it played. With the 1.5 s a song's quiet
+// moments are held for, the rig's 1 s tone read as 1.53 s, over core's 1.5 s bar, and only the
+// take being called off kept a chime from moving them (2 Dec). A media app's counts at once, and is
+// held 1.5 s, so a song the person starts comes over quickly.
+constexpr long long OTHER_FROM = 500;
+constexpr long long OTHER_HOLD = 500;
 
 /** Whether what is playing now is a media app's: a sound of one in the last moment. Read after [playing]. */
 bool playingMedia() { return lastMedia != Clock::time_point{} && millisSince(lastMedia) < 1500; }
 
 /**
  * Whether the person's own sound is playing: a session that isn't system sounds, Windows' own
- * chimes or this app, with sound in the last moment. Notes whether that sound is a media app's too.
+ * chimes or this app, with sound in the last moment (a media app's), or going on a while (another
+ * app's). Notes whether that sound is a media app's too.
  */
 bool playing() {
     DWORD self = GetCurrentProcessId();
@@ -717,11 +729,18 @@ bool playing() {
             std::wstring program = programOf(pid);
             if (chimes(program)) continue;
             lastSound = Clock::now();
-            if (media(program)) lastMedia = lastSound;
+            if (media(program)) {
+                lastMedia = lastSound;
+            } else {
+                if (lastOther == Clock::time_point{} || millisSince(lastOther) > OTHER_HOLD) otherSince = lastSound;
+                lastOther = lastSound;
+            }
         }
     }
     // A song's quiet moments are still the song.
-    return lastSound != Clock::time_point{} && millisSince(lastSound) < 1500;
+    bool song = lastMedia != Clock::time_point{} && millisSince(lastMedia) < 1500;
+    bool other = lastOther != Clock::time_point{} && millisSince(lastOther) < OTHER_HOLD && millisSince(otherSince) >= OTHER_FROM;
+    return song || other;
 }
 
 /** The processes with a running session on any of [managers] (system sounds left out). */
