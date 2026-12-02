@@ -870,6 +870,23 @@ class HandoffEngineTest {
     }
 
     @Test
+    fun `a flicker of here during its own take isn't them being taken mid-song`() = with(Device(DeviceKind.PC)) {
+        // The rig, 2 Dec 15:15: during a PC's take, its leftover endpoint and one broadcast naming
+        // it read as here for half a second, then as them leaving while its sound played.
+        pass(1_000)
+        touch(); play()
+        pass(300)
+        assertTrue(took())
+        pass(10_000)
+        here = true
+        pass(500)
+        here = false
+        pass(2_000)
+        assertFalse("pause" in did, "its own sound plays on")
+        assertTrue(playing)
+    }
+
+    @Test
     fun `a call the earbuds report is believed unless the device they're with says it isn't on one`() {
         // The rig, 2 Dec: WhatsApp for Mac brings their hands-free sound up for anything that plays,
         // so the other MacBook's test tones read as a call, and the PC never took them.

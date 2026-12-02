@@ -439,8 +439,12 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
         said.values.removeAll { now - it.at > HEARD_FOR }
 
         // What changed since last time.
+        // A device in the middle of its own take isn't being taken from: a flicker of "here" then
+        // "gone" while it waits for them is the take's own doing (the rig, 2 Dec 15:15: a PC's
+        // leftover sound endpoint and one broadcast naming it read as here for half a second
+        // during its take, then as them leaving mid-song, which pauses the sound here).
         if (before == null || seen.here != before.here) {
-            if (seen.here) arrived(now) else if (before != null) lost(seen, now)
+            if (seen.here) arrived(now) else if (before != null && !taking) lost(seen, now)
         }
         if (seen.here) lastHereAt = now
         if (seen.playing && before?.playing != true) {
