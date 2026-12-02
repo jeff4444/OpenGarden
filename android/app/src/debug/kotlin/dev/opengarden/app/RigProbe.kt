@@ -22,6 +22,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.media.AudioAttributes
+import android.media.AudioDeviceInfo
 import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioTrack
@@ -97,6 +98,15 @@ class RigProbe : BroadcastReceiver() {
             session = made
         }
 
+        /** Sends the call's sound to a Bluetooth headset's hands-free side, if one is there and it isn't already. */
+        private fun handsFree(audio: AudioManager) {
+            runCatching {
+                if (audio.communicationDevice?.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO) return
+                val headset = audio.availableCommunicationDevices.firstOrNull { it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO } ?: return
+                Log.i(TAG, "call: to the headset's hands-free side: ${audio.setCommunicationDevice(headset)}")
+            }
+        }
+
         @Synchronized
         private fun sound(context: Context, hz: Int, ms: Int, call: Boolean) {
             stop()
@@ -130,10 +140,16 @@ class RigProbe : BroadcastReceiver() {
                     }
                     n += chunk.size
                     track.write(chunk, 0, chunk.size)
+                    // Like a real call app: its sound goes to a headset's hands-free side once
+                    // there is one (Android leaves a call app's sound on the earpiece otherwise).
+                    if (call && n % (RATE / 2) < chunk.size) handsFree(audio)
                 }
                 track.stop()
                 track.release()
-                if (call) audio.mode = AudioManager.MODE_NORMAL
+                if (call) {
+                    runCatching { audio.clearCommunicationDevice() }
+                    audio.mode = AudioManager.MODE_NORMAL
+                }
                 if (!stopping) session?.setPlaybackState(state(PlaybackState.STATE_STOPPED))
                 Log.i(TAG, "${if (call) "call" else "tone"} ended")
             }.also { it.start() }

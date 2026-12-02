@@ -626,4 +626,16 @@ class HandoffEngineTest {
         pass(1_700)
         assertEquals(2, did.count { it == "take" })
     }
+
+    @Test
+    fun `a device on a call never gives way to another device taking them`() = with(Device(DeviceKind.PHONE)) {
+        // The rig, 2 Dec: the 6a, on a call, gave them to a PC whose take was failing, three times in 6 s.
+        here = true
+        callHere = true
+        touch()
+        pass(1_000)
+        pass(6_000, during = { engine.heard("pc", DeviceKind.PC, Beacon.State.TAKING, now) })
+        assertFalse("release" in did)
+        assertFalse("pause" in did)
+    }
 }
