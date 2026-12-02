@@ -1007,7 +1007,8 @@ Clock::time_point lastHold{};
 // ms; 0: not at all once it is up; -1: every 2 s until the first one-shot, then not at all), the
 // longest a take may go on ("takeMost", ms, up to 60 s; the core gives up on it at 26 s, but a late
 // success still reaches it), and whether the take lets go of its own Bluetooth device object at
-// the first one-shot, as a finished take does before the health check's connect ("release": true) and how long after the link the take goes on ("linkedFor", ms),
+// the first one-shot, as a finished take does before the health check's connect ("release": true), and
+// whether the take queries through the app's long-lived device rather than one of its own ("queryVia": "watch") and how long after the link the take goes on ("linkedFor", ms),
 // so these can be compared without a new build. Nothing else is read from it.
 long long shotEvery = SHOT_EVERY;
 long long shotFrom = SHOT_FROM;
@@ -1015,6 +1016,7 @@ long long holdEvery = HOLD_EVERY;
 bool holdUntilShot = false;
 long long takeMost = TAKE_MOST;
 bool releaseAtShot = false;
+bool queryViaWatch = false; // the take queries through the app's long-lived device, not one of its own
 long long linkedFor = LINKED_FOR;
 bool singleShot = false;
 std::wstring rigNote; // what the rig set, at the start of the take's story
@@ -1028,6 +1030,7 @@ void readRig() {
     holdUntilShot = false;
     takeMost = TAKE_MOST;
     releaseAtShot = false;
+    queryViaWatch = false;
     linkedFor = LINKED_FOR;
     singleShot = false;
     rigNote.clear();
@@ -1046,6 +1049,10 @@ void readRig() {
     bool set = false;
     if (rig.HasKey(L"takeMost")) {
         takeMost = std::clamp(static_cast<long long>(number(rig, L"takeMost")), TAKE_FOR, 60000LL);
+        set = true;
+    }
+    if (rig.HasKey(L"queryVia")) {
+        queryViaWatch = text(rig, L"queryVia") == L"watch";
         set = true;
     }
     if (rig.HasKey(L"release")) {
@@ -1075,7 +1082,8 @@ void readRig() {
     if (set) {
         rigNote = L"rig: " + (singleShot ? std::wstring(L"one one-shot") : L"a one-shot every " + secondsText(shotEvery)) + L" from " + secondsText(shotFrom) +
                   L", the link held " + (holdUntilShot ? std::wstring(L"until the first one-shot") : holdEvery > 0 ? L"every " + secondsText(holdEvery) : std::wstring(L"only until it is up")) + L", until " + secondsText(linkedFor) +
-                  L" after the link (" + secondsText(takeMost) + L" at most)" + (releaseAtShot ? std::wstring(L", the take's own device let go at the first one-shot") : std::wstring()) + L"; ";
+                  L" after the link (" + secondsText(takeMost) + L" at most)" + (releaseAtShot ? std::wstring(L", the take's own device let go at the first one-shot") : std::wstring()) +
+                  (queryViaWatch ? std::wstring(L", queried through the app's long-lived device") : std::wstring()) + L"; ";
     }
 }
 
@@ -1242,14 +1250,16 @@ void take() {
         return;
     }
     uint64_t address = paired->address;
-    background([address] {
+    // For the rig: the take may query through the app's long-lived device instead of one of its own.
+    BluetoothDevice shared = queryViaWatch && linkAddress == address ? linkDevice : BluetoothDevice{nullptr};
+    background([address, shared] {
         using winrt::Windows::Foundation::AsyncStatus;
         BluetoothDevice device{nullptr};
         winrt::event_token watch{};
         bool up = false;
         std::wstring how;
         try {
-            device = BluetoothDevice::FromBluetoothAddressAsync(address).get();
+            device = shared ? shared : BluetoothDevice::FromBluetoothAddressAsync(address).get();
             if (!device) {
                 how = L"Windows doesn't know them";
             } else {
@@ -1476,6 +1486,18 @@ void report() {
         putText(seen, L"address", addressText(paired->address));
         isHere = here();
         putFlag(seen, L"here", isHere);
+        // Gone to another device while Windows still lists their output (it keeps it for up to 20 s,
+        // and the default with it): the output from before they came is the default again at once,
+        // so nothing plays into an output that has left.
+        static bool wasHere = false;
+        if (wasHere && !isHere && outputUp() && elsewhere() && !outputBefore.empty() && isTheirs(defaultOutput())) {
+            winrt::com_ptr<IMMDevice> before;
+            if (sound && SUCCEEDED(sound->GetDevice(outputBefore.c_str(), before.put())) && stateOf(before.get()) == DEVICE_STATE_ACTIVE) {
+                makeDefault(outputBefore);
+                log(L"they went to another device: the output from before them is the default again");
+            }
+        }
+        wasHere = isHere;
         // For the health checks.
         int link = linkState.load();
         if (link >= 0) putFlag(seen, L"link", link == 1);
