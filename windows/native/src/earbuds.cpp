@@ -187,6 +187,11 @@ winrt::event_token linkToken{};
 bool linkPending = false;
 std::atomic<uint64_t> linkAddress{0};
 std::atomic<int> linkState{-1}; // -1 not known yet, 0 down, 1 up; any thread
+// Windows still shows their link up, but it's gone: dropping it found no connection (another device
+// took them without this PC letting go; Windows keeps the link "connected" for up to 20 s). Said as
+// down to the core until Windows' status next changes, so its count of how long this PC's link has
+// been up starts from a real one.
+std::atomic<bool> linkDead{false};
 
 // What media.pause paused (each app's ID in the system media controls), for media.play.
 std::mutex pausedLock;
@@ -1765,7 +1770,9 @@ std::wstring dropLinkNow(uint64_t address) {
     DWORD returned = 0;
     std::wstring wrong;
     if (!DeviceIoControl(radio, IOCTL_BTH_DISCONNECT_DEVICE, &target, sizeof(target), nullptr, 0, &returned, nullptr)) {
-        wrong = L"Windows refused (error " + std::to_wstring(GetLastError()) + L")";
+        DWORD error = GetLastError();
+        if (error == ERROR_DEVICE_NOT_CONNECTED) linkDead = true;
+        wrong = L"Windows refused (error " + std::to_wstring(error) + L")";
     }
     CloseHandle(radio);
     return wrong;
@@ -1822,7 +1829,10 @@ void watchLink() {
             device = BluetoothDevice::FromBluetoothAddressAsync(address).get();
             if (device) {
                 token = device.ConnectionStatusChanged([address](BluetoothDevice const& changed, auto const&) {
-                    if (linkAddress == address) linkState = changed.ConnectionStatus() == BluetoothConnectionStatus::Connected ? 1 : 0;
+                    if (linkAddress == address) {
+                        linkState = changed.ConnectionStatus() == BluetoothConnectionStatus::Connected ? 1 : 0;
+                        linkDead = false;
+                    }
                 });
                 if (linkAddress == address) linkState = device.ConnectionStatus() == BluetoothConnectionStatus::Connected ? 1 : 0;
             }
@@ -2010,7 +2020,7 @@ void report() {
         wasHere = isHere;
         // For the health checks.
         int link = linkState.load();
-        if (link >= 0) putFlag(seen, L"link", link == 1);
+        if (link >= 0) putFlag(seen, L"link", link == 1 && !linkDead);
         putFlag(seen, L"audio", outputUp());
         putFlag(seen, L"output", outputTheirs());
     }
