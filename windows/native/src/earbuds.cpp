@@ -1004,11 +1004,12 @@ Clock::time_point lastHold{};
 // For the test rig only: %LOCALAPPDATA%\OpenGarden\rig.json may set, for each take, how far apart
 // its one-shots go ("shotEvery", ms; 0 or less: just one), how long after the link the first one
 // goes ("shotFrom", ms), how often the link is held with a service query once it is up ("holdEvery",
-// ms; 0: not at all once it is up) and how long after the link the take goes on ("linkedFor", ms),
+// ms; 0: not at all once it is up; -1: every 2 s until the first one-shot, then not at all) and how long after the link the take goes on ("linkedFor", ms),
 // so these can be compared without a new build. Nothing else is read from it.
 long long shotEvery = SHOT_EVERY;
 long long shotFrom = SHOT_FROM;
 long long holdEvery = HOLD_EVERY;
+bool holdUntilShot = false;
 long long linkedFor = LINKED_FOR;
 bool singleShot = false;
 std::wstring rigNote; // what the rig set, at the start of the take's story
@@ -1019,6 +1020,7 @@ void readRig() {
     shotEvery = SHOT_EVERY;
     shotFrom = SHOT_FROM;
     holdEvery = HOLD_EVERY;
+    holdUntilShot = false;
     linkedFor = LINKED_FOR;
     singleShot = false;
     rigNote.clear();
@@ -1051,12 +1053,13 @@ void readRig() {
     }
     if (rig.HasKey(L"holdEvery")) {
         double every = number(rig, L"holdEvery");
-        holdEvery = every <= 0 ? 0 : std::clamp(static_cast<long long>(every), 500LL, 20000LL);
+        holdUntilShot = every < 0;
+        holdEvery = every < 0 ? HOLD_EVERY : every == 0 ? 0 : std::clamp(static_cast<long long>(every), 500LL, 20000LL);
         set = true;
     }
     if (set) {
         rigNote = L"rig: " + (singleShot ? std::wstring(L"one one-shot") : L"a one-shot every " + secondsText(shotEvery)) + L" from " + secondsText(shotFrom) +
-                  L", the link held " + (holdEvery > 0 ? L"every " + secondsText(holdEvery) : std::wstring(L"only until it is up")) + L", until " + secondsText(linkedFor) +
+                  L", the link held " + (holdUntilShot ? std::wstring(L"until the first one-shot") : holdEvery > 0 ? L"every " + secondsText(holdEvery) : std::wstring(L"only until it is up")) + L", until " + secondsText(linkedFor) +
                   L" after the link; ";
     }
 }
@@ -1148,7 +1151,8 @@ void waitForOutput() {
         } else {
             if (millisSince(takeStarted) >= firstShotAt && millisSince(lastShot) >= shotEvery && !(singleShot && shots > 0)) shoot();
             // Held until the link is up, then as the rig says (the built-in value holds it all along).
-            if ((linkedAfter < 0 || holdEvery > 0) && millisSince(lastHold) >= (holdEvery > 0 ? holdEvery : HOLD_EVERY)) holdLink();
+            bool holding = linkedAfter < 0 || (holdUntilShot ? shots == 0 : holdEvery > 0);
+            if (holding && millisSince(lastHold) >= (holdEvery > 0 ? holdEvery : HOLD_EVERY)) holdLink();
         }
     }
     long long deadline = linkedAfter < 0 ? TAKE_FOR : std::clamp(linkedAfter + linkedFor, TAKE_FOR, TAKE_MOST);
