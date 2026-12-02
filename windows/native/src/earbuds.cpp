@@ -26,7 +26,9 @@
 //                                 audio, one of their sound outputs is there; output, the default
 //                                 output is theirs; quieted, this PC's speakers are silenced by
 //                                 hand-off
-//   earbuds.take {}               connect them here and make them the sound output
+//   earbuds.take {forSound?}      connect them here and make them the sound output; forSound: the take is
+//                                 for a sound here, so it ends at once, not taken, if nothing has
+//                                 played for 0.7 s (the decision may have read a moment-old sound)
 //   -> earbuds.took {ok, seconds, why}   why: which stage it got to, and how long each took
 //   earbuds.release {}            let them go
 //   earbuds.repair {what}         put one missing piece right, as hand-off's health check asks (not
@@ -1526,8 +1528,14 @@ void registerEarbuds() {
         findPaired();
         answer(JsonObject());
     });
-    on(L"earbuds.take", [](JsonObject const&, Answer const& answer) {
-        take();
+    on(L"earbuds.take", [](JsonObject const& ask, Answer const& answer) {
+        // A take for a sound here, decided on a reading that may be a moment old: not if it has stopped since.
+        if (flag(ask, L"forSound") && !taking && (lastSound == Clock::time_point{} || millisSince(lastSound) > 700)) {
+            takeStarted = Clock::now();
+            finishTake(false, L"the sound here had stopped before the take began");
+        } else {
+            take();
+        }
         answer(JsonObject());
     });
     on(L"earbuds.release", [](JsonObject const&, Answer const& answer) {
