@@ -323,6 +323,36 @@ class HandoffEngineTest {
     }
 
     @Test
+    fun `a device still linked as they move to another never learns that one's tag`() = with(Device(DeviceKind.PHONE)) {
+        here = true
+        holder = "3ca723"
+        pass(2_500)
+        assertEquals("3ca723", engine.ownTag)
+        // The PC takes them: it says its tag, and for a few seconds this phone is still linked while they name the PC.
+        engine.heard("pc", DeviceKind.PC, Beacon.State.TAKING, now, tag = "f2a706")
+        holder = "f2a706"
+        pass(3_000, during = { engine.heard("pc", DeviceKind.PC, Beacon.State.TAKING, now, tag = "f2a706") })
+        assertEquals("3ca723", engine.ownTag)
+    }
+
+    @Test
+    fun `a PC sure of its tag by its address keeps it when another member claims it`() {
+        val hands = object : HandoffEngine.Hands {
+            override fun take() {}
+            override fun release() {}
+            override fun pause() {}
+            override fun quiet(on: Boolean) {}
+            override fun say(state: Beacon.State?) {}
+        }
+        val engine = HandoffEngine(DeviceKind.PC, hands)
+        engine.me = "pc"
+        engine.tick(HandoffEngine.Seen(here = false, heardEarbudsAgo = 100, worn = true, hostState = IDLE, playing = false, sinceTouched = 60_000,
+            holder = "f2a706", linkUp = true, audioUp = false, outputHere = false, holderIsMe = true), 1_000_000L)
+        engine.heard("phone", DeviceKind.PHONE, Beacon.State.IDLE, 1_000_100L, tag = "f2a706")
+        assertEquals("f2a706", engine.ownTag)
+    }
+
+    @Test
     fun `a Mac leaves another Mac's earbuds to macOS, a phone does not`() {
         with(Device(DeviceKind.MAC)) {
             pass(500, during = { holderSays(Beacon.State.IDLE, DeviceKind.MAC) })
