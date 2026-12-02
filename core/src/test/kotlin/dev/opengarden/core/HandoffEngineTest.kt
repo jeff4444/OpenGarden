@@ -402,6 +402,20 @@ class HandoffEngineTest {
     }
 
     @Test
+    fun `a Mac with only a link takes them from the idle Mac the broadcast names`() = with(Device(DeviceKind.MAC)) {
+        // The rig, 2 Dec 14:38: both MacBooks listed the AirPods as their output (each had a link),
+        // the broadcast named the other one, and this one counted them as here: its own tone never
+        // took them.
+        here = true
+        holder = "256e84"
+        val otherMac = { engine.heard("other mac", DeviceKind.MAC, Beacon.State.IDLE, now, tag = "256e84") }
+        pass(10_000, during = otherMac)
+        play()
+        pass(2_500, during = otherMac)
+        assertTrue(took(), "its sound takes them from the Mac they play from")
+    }
+
+    @Test
     fun `a Mac takes them from an idle Mac, as macOS doesn't`() {
         // The rig, 2 Dec 13:37, 13:42 and 14:19: a 30 s tone on one MacBook never brought the
         // AirPods from the other, idle, MacBook; macOS skipped it ("source activity low").

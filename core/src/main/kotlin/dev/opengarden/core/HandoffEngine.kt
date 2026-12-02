@@ -797,13 +797,14 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
      * device: this device only has a link (the sound is with that device), so it doesn't count them
      * as its own, say it has them, or decline to take them for a sound. Not connected while the
      * broadcast names this device, with the link not known to be down: they're here. Between two
-     * Macs, macOS's business, a Mac's link is left as it was.
+     * Macs too: both list them as their output while each has a link, and the one the broadcast
+     * doesn't name only has a link (the rig, 2 Dec 14:38: a MacBook counted them as here while they
+     * played from the other, and never took them for its own sound).
      */
     private fun hereReally(raw: Seen, now: Long): Boolean {
         val named = namedHolder(raw)
         val me = namesMe(raw, named)
-        val macsOwn = self == DeviceKind.MAC && named != null && said.values.any { it.tag == named && it.kind == DeviceKind.MAC }
-        otherNamedSince = if (raw.here && me == false && !macsOwn) (if (otherNamedSince == NONE) now else otherNamedSince) else NONE
+        otherNamedSince = if (raw.here && me == false) (if (otherNamedSince == NONE) now else otherNamedSince) else NONE
         meNamedSince = if (!raw.here && me == true && raw.linkUp != false) (if (meNamedSince == NONE) now else meNamedSince) else NONE
         val linkOnly = otherNamedSince != NONE && now - otherNamedSince >= HOLDER_STABLE
         val namedNow = meNamedSince != NONE && now - meNamedSince >= HOLDER_STABLE
