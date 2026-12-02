@@ -453,8 +453,10 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
         // connection (a PC too, as long as it brings its Bluetooth link up first: seen with a 10
         // Pro, dropped within a second of the PC's link). Between two Macs macOS does all this itself. Not in the middle of a take of
         // its own: two devices each giving way to the other leaves the earbuds with neither.
+        // Never during a call here: a call isn't given up for anything (seen on the rig, 2 Dec: a 6a
+        // on a call gave them to a PC whose take was failing, three times in 6 s).
         if (seen.here && someoneTaking && !taking && givingTo == null && now >= releasingUntil && now - yieldedAt > YIELD_EVERY &&
-            !(self == DeviceKind.MAC && takers.any { it.value.kind == DeviceKind.MAC })
+            !seen.callHere && !(self == DeviceKind.MAC && takers.any { it.value.kind == DeviceKind.MAC })
         ) {
             yieldedAt = now
             // The song here was the reason this device took them; it isn't a reason to take them
