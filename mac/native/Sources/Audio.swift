@@ -93,6 +93,18 @@ enum Audio {
         (number(id, kAudioDevicePropertyDeviceIsRunningSomewhere) ?? 0) != 0
     }
 
+    /// Bundle IDs of the apps on a call right now: listening to a microphone and playing sound at
+    /// once (FaceTime, Zoom, Meet in a browser, Teams). One that only listens isn't a call: "Hey
+    /// Siri", Sound Recognition and a voice memo keep a microphone open without one.
+    static func callingApps() -> [String] {
+        list(system, kAudioHardwarePropertyProcessObjectList).compactMap { process in
+            guard (number(process, kAudioProcessPropertyIsRunningInput) ?? 0) != 0,
+                  (number(process, kAudioProcessPropertyIsRunningOutput) ?? 0) != 0 else { return nil }
+            let bundle = string(process, kAudioProcessPropertyBundleID)
+            return bundle.isEmpty ? "pid \(number(process, kAudioProcessPropertyPID) ?? 0)" : bundle
+        }
+    }
+
     /// Bundle IDs of the apps playing sound right now (macOS 14.2 and later).
     static func playingApps() -> [String] {
         list(system, kAudioHardwarePropertyProcessObjectList).compactMap { process in
