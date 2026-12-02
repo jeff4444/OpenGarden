@@ -489,6 +489,24 @@ class HandoffEngineTest {
     }
 
     @Test
+    fun `a call isn't held off by a take for a sound that failed a moment ago`() = with(Device(DeviceKind.PC)) {
+        // The rig, 2 Dec 13:08: a take for the PC's tone failed, and a call on the PC 50 s later
+        // never asked for them: the minute after a failed take held it off like another song.
+        host = PLAYING
+        engine.heard("phone", DeviceKind.PHONE, Beacon.State.IDLE, now)
+        pass(1_000)
+        touch(); play()
+        pass(2_000)
+        assertEquals(1, did.count { it == "take" })
+        engine.takeEnded(false, "they stayed with another device")
+        playing = false
+        pass(20_000)
+        play(); callHere = true
+        pass(2_000)
+        assertEquals(2, did.count { it == "take" }, "the call asks for them at once")
+    }
+
+    @Test
     fun `a failed bring-over ahead of time doesn't make the person's own play wait`() = with(Device(DeviceKind.PC, settings = Handoff.Settings(follow = true))) {
         // A PC, 17 Nov: it tried to bring the AirPods over while Jeff used it (nothing playing),
         // that failed, and his press of play a moment later was told "didn't come" for a minute.
