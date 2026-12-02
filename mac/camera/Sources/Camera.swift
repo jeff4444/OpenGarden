@@ -87,12 +87,11 @@ final class DeviceSource: NSObject, CMIOExtensionDeviceSource {
     private let queue = DispatchQueue(label: "dev.opengarden.mac.camera.frames", qos: .userInteractive)
     private var timer: DispatchSourceTimer?
     private var pools: [Int: CVPixelBufferPool] = [:]
-    private var descriptions: [Int: CMFormatDescription] = [:]
     /// How many apps are reading.
     private var readers = 0
     /// When the last picture came in from OpenGarden; the card shows when none has for a moment.
     private var lastFed: UInt64 = 0
-    private var card: [Int: CVPixelBuffer] = [:]
+    private var card: [Int: (picture: CVPixelBuffer, description: CMFormatDescription)] = [:]
 
     init(localizedName: String) {
         super.init()
@@ -105,7 +104,6 @@ final class DeviceSource: NSObject, CMIOExtensionDeviceSource {
             var description: CMFormatDescription?
             CMVideoFormatDescriptionCreate(allocator: kCFAllocatorDefault, codecType: pixelFormat, width: size.width, height: size.height, extensions: nil, formatDescriptionOut: &description)
             guard let description else { continue }
-            descriptions[index] = description
             let attributes: NSDictionary = [
                 kCVPixelBufferWidthKey: size.width,
                 kCVPixelBufferHeightKey: size.height,
@@ -180,17 +178,19 @@ final class DeviceSource: NSObject, CMIOExtensionDeviceSource {
         let now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
         guard now - lastFed > 500_000_000 else { return }
         let index = source.activeFormatIndex
-        guard let picture = card[index] ?? makeCard(index), let description = descriptions[index] else { return }
-        card[index] = picture
+        guard let shown = card[index] ?? makeCard(index) else { return }
+        card[index] = shown
         var timing = CMSampleTimingInfo(duration: CMTime(value: 1, timescale: fps), presentationTimeStamp: CMClockGetTime(CMClockGetHostTimeClock()), decodeTimeStamp: .invalid)
         var sample: CMSampleBuffer?
-        let made = CMSampleBufferCreateForImageBuffer(allocator: kCFAllocatorDefault, imageBuffer: picture, dataReady: true, makeDataReadyCallback: nil, refcon: nil, formatDescription: description, sampleTiming: &timing, sampleBufferOut: &sample)
+        let made = CMSampleBufferCreateForImageBuffer(allocator: kCFAllocatorDefault, imageBuffer: shown.picture, dataReady: true, makeDataReadyCallback: nil, refcon: nil, formatDescription: shown.description, sampleTiming: &timing, sampleBufferOut: &sample)
         guard made == noErr, let sample else { return }
         source.stream.send(sample, discontinuity: [], hostTimeInNanoseconds: now)
     }
 
-    /// The card, drawn in colour and turned into NV12 once per size.
-    private func makeCard(_ index: Int) -> CVPixelBuffer? {
+    /// The card, drawn in colour and turned into NV12 once per size, with a description made from
+    /// the picture itself: the colour conversion marks it as BT.709, and a sample whose description
+    /// doesn't say the same is refused, which left apps with a black picture.
+    private func makeCard(_ index: Int) -> (picture: CVPixelBuffer, description: CMFormatDescription)? {
         guard let pool = pools[index] else { return nil }
         var buffer: CVPixelBuffer?
         CVPixelBufferPoolCreatePixelBuffer(kCFAllocatorDefault, pool, &buffer)
@@ -203,7 +203,11 @@ final class DeviceSource: NSObject, CMIOExtensionDeviceSource {
         VTPixelTransferSessionCreate(allocator: kCFAllocatorDefault, pixelTransferSessionOut: &transfer)
         guard let transfer else { return nil }
         defer { VTPixelTransferSessionInvalidate(transfer) }
-        return VTPixelTransferSessionTransferImage(transfer, from: drawn, to: buffer) == noErr ? buffer : nil
+        guard VTPixelTransferSessionTransferImage(transfer, from: drawn, to: buffer) == noErr else { return nil }
+        var description: CMFormatDescription?
+        CMVideoFormatDescriptionCreateForImageBuffer(allocator: kCFAllocatorDefault, imageBuffer: buffer, formatDescriptionOut: &description)
+        guard let description else { return nil }
+        return (buffer, description)
     }
 }
 
