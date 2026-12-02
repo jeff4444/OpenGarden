@@ -317,6 +317,30 @@ class HandoffEngineTest {
     }
 
     @Test
+    fun `a Mac on a call takes them from an idle phone the AirPods went back to by themselves`() {
+        // Jeff, 1 Dec: out of the case, the AirPods reconnected to the 6a (the last device they
+        // were with) while his other MacBook was on a Google Meet call, and stayed there: the Mac
+        // never said it was on a call.
+        with(Device(DeviceKind.MAC)) {
+            host = IDLE
+            holder = "3ca723"
+            pass(1_000, during = { holderSays(Beacon.State.IDLE, DeviceKind.PHONE) })
+            assertFalse(took())
+            callHere = true
+            pass(200, during = { holderSays(Beacon.State.IDLE, DeviceKind.PHONE) })
+            assertTrue(took())
+        }
+        // Out of the case with nobody holding them, the device on a call goes first, before a phone
+        // that is merely in use.
+        with(Device(DeviceKind.MAC)) {
+            host = 0
+            callHere = true
+            pass(3_000)
+            assertTrue(took())
+        }
+    }
+
+    @Test
     fun `asking for them by hand takes them whatever the rules say`() = with(Device()) {
         host = PLAYING
         pass(500)

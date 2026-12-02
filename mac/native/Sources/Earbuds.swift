@@ -76,6 +76,13 @@ final class Earbuds: NSObject {
         "com.plexapp", "tv.plex", "com.netflix", "dev.opengarden.mac.media",
     ]
 
+    /// Whether this Mac is on a call: an app listening and playing at once. A call outranks
+    /// everything in hand-off but a call on the device that has the earbuds (core's HandoffEngine),
+    /// and before this a Mac never said so, so a phone that had the AirPods kept them through it.
+    static func calling() -> Bool {
+        Audio.callingApps().contains { !ignoredApps.contains($0) && !$0.hasPrefix("dev.opengarden") }
+    }
+
     /// What plays here: whether anything the person might be playing, and whether it is media.
     static func sounding() -> (playing: Bool, media: Bool) {
         let apps = Audio.playingApps().filter { !ignoredApps.contains($0) }
@@ -243,6 +250,7 @@ final class Earbuds: NSObject {
         let sound = Self.sounding()
         seen["playing"] = sound.playing
         seen["media"] = sound.media
+        seen["call"] = Self.calling()
         // Since the last key press, click or move of the pointer on this Mac.
         let idle = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!)
         seen["sinceInput"] = Int(idle * 1000)

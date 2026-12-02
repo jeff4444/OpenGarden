@@ -206,6 +206,9 @@ class DesktopHandoff(
                 worn = flag("worn"),
                 hostState = message["state"]?.jsonPrimitive?.int ?: 0,
                 playing = playing,
+                // On a call (an app listening and playing at once): ahead of everything but a call
+                // on the device that has the earbuds. A native layer that can't tell says nothing.
+                callHere = flag("call"),
                 sinceTouched = message["sinceInput"]?.jsonPrimitive?.int?.toLong() ?: Long.MAX_VALUE / 4,
                 // A native layer that can't tell media from a chime doesn't say: its sounds wait.
                 media = flag("media"),
