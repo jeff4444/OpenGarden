@@ -976,6 +976,47 @@ constexpr long long SHOT_EVERY = 1500;
 long long firstShotAt = 0; // ms after the start of the take
 Clock::time_point lastHold{};
 
+// For the test rig only: %LOCALAPPDATA%\OpenGarden\rig.json may set, for each take, how far apart
+// its one-shots go ("shotEvery", ms; 0 or less: just one) and how long after the link it goes on
+// ("linkedFor", ms), so spacings can be compared without a new build. Nothing else is read from it.
+long long shotEvery = SHOT_EVERY;
+long long linkedFor = LINKED_FOR;
+bool singleShot = false;
+std::wstring rigNote; // what the rig set, at the start of the take's story
+
+std::wstring secondsText(long long ms);
+
+void readRig() {
+    shotEvery = SHOT_EVERY;
+    linkedFor = LINKED_FOR;
+    singleShot = false;
+    rigNote.clear();
+    wchar_t base[MAX_PATH];
+    DWORD got = GetEnvironmentVariableW(L"LOCALAPPDATA", base, MAX_PATH);
+    if (got == 0 || got >= MAX_PATH) return;
+    HANDLE file = CreateFileW((std::wstring(base) + L"\\OpenGarden\\rig.json").c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (file == INVALID_HANDLE_VALUE) return;
+    std::string bytes(4096, '\0');
+    DWORD read = 0;
+    ReadFile(file, bytes.data(), static_cast<DWORD>(bytes.size()), &read, nullptr);
+    CloseHandle(file);
+    bytes.resize(read);
+    JsonObject rig;
+    if (!JsonObject::TryParse(winrt::to_hstring(bytes), rig) || !rig) return;
+    bool set = false;
+    if (rig.HasKey(L"shotEvery")) {
+        double every = number(rig, L"shotEvery");
+        if (every <= 0) singleShot = true;
+        else shotEvery = std::clamp(static_cast<long long>(every), 500LL, 20000LL);
+        set = true;
+    }
+    if (rig.HasKey(L"linkedFor")) {
+        linkedFor = std::clamp(static_cast<long long>(number(rig, L"linkedFor")), 5000LL, TAKE_MOST);
+        set = true;
+    }
+    if (set) rigNote = L"rig: " + (singleShot ? std::wstring(L"one one-shot") : L"a one-shot every " + secondsText(shotEvery)) + L", until " + secondsText(linkedFor) + L" after the link; ";
+}
+
 std::wstring secondsText(long long ms) {
     wchar_t text[32];
     swprintf_s(text, L"%.1f s", ms / 1000.0);
@@ -986,7 +1027,7 @@ std::wstring secondsText(long long ms) {
 std::wstring takeStory() {
     std::wstring link = linkedAfter >= 0 ? L"linked in " + secondsText(linkedAfter) : L"no Bluetooth link to them";
     if (!linkHow.empty()) link += L" (" + linkHow + L")";
-    return link + L", " + std::to_wstring(shots) + (shots == 1 ? L" one-shot" : L" one-shots");
+    return rigNote + link + L", " + std::to_wstring(shots) + (shots == 1 ? L" one-shot" : L" one-shots");
 }
 
 void finishTake(bool ok, std::wstring const& why) {
@@ -1044,11 +1085,11 @@ void waitForOutput() {
             // Windows usually switches by itself; if the output is there and it hasn't, switch.
             if (millisSince(activeSince) > 1000) makeDefault(id);
         } else {
-            if (millisSince(takeStarted) >= firstShotAt && millisSince(lastShot) >= SHOT_EVERY) shoot();
+            if (millisSince(takeStarted) >= firstShotAt && millisSince(lastShot) >= shotEvery && !(singleShot && shots > 0)) shoot();
             if (millisSince(lastHold) >= HOLD_EVERY) holdLink();
         }
     }
-    long long deadline = linkedAfter < 0 ? TAKE_FOR : std::clamp(linkedAfter + LINKED_FOR, TAKE_FOR, TAKE_MOST);
+    long long deadline = linkedAfter < 0 ? TAKE_FOR : std::clamp(linkedAfter + linkedFor, TAKE_FOR, TAKE_MOST);
     if (millisSince(takeStarted) > deadline) {
         bool came = !theirOutputs.empty() && stateOf(theirOutputs.front().get()) == DEVICE_STATE_ACTIVE;
         std::wstring holder = holderText();
@@ -1083,6 +1124,7 @@ void afterLink(BluetoothDevice const& device, winrt::event_token watch, bool up,
 
 void take() {
     if (taking) return;
+    readRig();
     takeStarted = Clock::now();
     linkedAfter = -1;
     linkSeenAt = -1;
