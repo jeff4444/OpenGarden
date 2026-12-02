@@ -335,7 +335,9 @@ def calls(devs):
     bring("6a", "start on the 6a")
     play("6a", secs=120)
     time.sleep(4)
-    ask("pc", "call", hz=NOTE["pc"], secs=45)
+    # Long enough to outlast the PC's take (up to a minute) and the checks after it (the rig, 2 Dec
+    # 15:22: a 45 s call ended during "media on the 6a doesn't take them", and the 6a rightly took them).
+    ask("pc", "call", hz=NOTE["pc"], secs=100)
     until_has("pc", time.time(), "a call on the PC takes them from the playing 6a")
     s = state()["devices"].get("pc", {})
     result("the PC's call uses their mic", "pass" if "airpods" in str(s.get("inc", "")).lower() else "fail", f"communications mic: {s.get('inc')}, mic: {s.get('in')}")
