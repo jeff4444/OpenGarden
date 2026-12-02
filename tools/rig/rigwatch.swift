@@ -228,7 +228,8 @@ func phoneState(_ adb: String, _ serial: String) -> [String: String]? {
     if let comm = lines.first(where: { $0.contains("Active communication device:") }), let type = comm.range(of: "type:") {
         now["in"] = String(comm[type.upperBound...].prefix { $0 != " " })
     }
-    now["out"] = a2dpActive ? "earbuds (stereo)" : (hfpActive && call ? "earbuds (hands-free)" : "phone")
+    // During a call Android keeps the earbuds as A2DP's active device too: hands-free comes first.
+    now["out"] = hfpActive && call ? "earbuds (hands-free)" : (a2dpActive ? "earbuds (stereo)" : "phone")
     return now
 }
 func watchLogcat(_ adb: String, _ serial: String) {

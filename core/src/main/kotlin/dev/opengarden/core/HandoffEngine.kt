@@ -1166,7 +1166,11 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
 
     /** The earbuds left this device. If it wasn't this device's doing, don't let its sound burst out of the speakers. */
     private fun lost(seen: Seen, now: Long) {
-        leftAt = now
+        // The aftermath is the sound that was playing here when they left; a device that had been
+        // silent has none. The rig, 2 Dec 13:40: a PC's leftover link dropped 17 s after the earbuds
+        // had gone to a phone, which read as leaving again, and the PC's own 30 s tone 4.5 s later
+        // never took them.
+        if (seen.playing || now - silentSince < AFTERMATH) leftAt = now
         chosenHere = false
         hands.note("they left this device${if (now < releasingUntil) " (let go)" else ""}; ${situation(now)}")
         if (overrule.lost(now, seen.playing)) hands.note("taken straight back: not taking from a playing device for a while")

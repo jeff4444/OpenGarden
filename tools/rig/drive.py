@@ -342,8 +342,16 @@ def calls(devs):
     result("the PC's mic is back after the call", "pass" if "airpods" not in str(s.get("inc", "")).lower() else "fail", f"communications mic: {s.get('inc')}")
     ask("6a", "call", hz=NOTE["6a"], secs=30)
     until_has("6a", time.time(), "a call on the 6a takes them from the PC")
-    s = state()["devices"].get("6a", {})
-    result("the 6a's call is on hands-free", "pass" if s.get("out") == "earbuds (hands-free)" else "fail", f"6a out: {s.get('out')}, hfp: {s.get('hfp')}")
+    # The phone's state comes every few seconds: wait for one that shows the call (the rig, 2 Dec
+    # 13:31: judged 1 s into the call, on a state from before it).
+    s, waited = {}, time.time()
+    while time.time() - waited < 15:
+        s = state()["devices"].get("6a", {})
+        if str(s.get("call")).lower() == "true":
+            break
+        time.sleep(1)
+    on_earbuds = s.get("out") == "earbuds (hands-free)" or str(s.get("in", "")).lower() == "bt_sco"
+    result("the 6a's call is on hands-free", "pass" if on_earbuds else "fail", f"6a call {s.get('call')}, out: {s.get('out')}, mic: {s.get('in')}, hfp: {s.get('hfp')}")
     stop("6a")
 
 
