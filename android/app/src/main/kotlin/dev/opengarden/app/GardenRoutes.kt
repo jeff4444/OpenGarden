@@ -519,6 +519,26 @@ private fun rememberClipboardView(state: Member.State): ClipboardView {
     }
 }
 
+/** "Share hand-off log": what hand-off did here and why, for a bug report (no names, nothing played). */
+@Composable
+private fun HandoffLogRow() {
+    val context = LocalContext.current
+    val look = LocalLook.current
+    Section("Moving between your devices") {
+        Row(
+            Modifier.fillMaxWidth().padding(start = 16.dp, end = 14.dp, top = 12.dp, bottom = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Say("Hand-off log", look.type.bodyStrong)
+                Say("What this phone did with them and why, to send with a bug report. No names, nothing played.", look.type.small, color = look.colors.quiet)
+            }
+            PillButton("Share", { HandoffLogShare.share(context) }, strong = false)
+        }
+    }
+}
+
 /**
  * Without the helper, what is copied on this phone goes when the person sends it: Android lets an
  * app read the clipboard only while it is in front. Also in the notification and Quick Settings.
@@ -813,6 +833,10 @@ fun DevicePageRoute(
                 Section("What this phone allows") { AllowRows(allowances) }
             } else if (!isEarbuds && record != null) {
                 TextsFromHere(id, record.name)
+            } else if (isEarbuds && local != null) {
+                // Here too, not only on their fuller page: that page opens only while they're
+                // connected to this phone, and the log is wanted most when they didn't come.
+                HandoffLogRow()
             }
         }
         if (confirming && record != null) {
