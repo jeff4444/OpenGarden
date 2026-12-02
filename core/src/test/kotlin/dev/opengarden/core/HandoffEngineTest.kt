@@ -336,6 +336,36 @@ class HandoffEngineTest {
     }
 
     @Test
+    fun `a device the PC takes from never learns its tag, though the PC has said nothing since it last had them`() = with(Device(DeviceKind.PHONE)) {
+        here = true
+        holder = "3ca723"
+        pass(2_500)
+        assertEquals("3ca723", engine.ownTag)
+        // The PC had them earlier and said so, then fell silent: long past [HandoffEngine.HEARD_FOR].
+        engine.heard("pc", DeviceKind.PC, Beacon.State.BUSY, now, tag = "f2a706")
+        engine.heard("pc", DeviceKind.PC, null, now)
+        pass(60_000)
+        // Now it takes them without a word, and this phone stays linked for a few seconds while they name it.
+        holder = "f2a706"
+        pass(3_000)
+        assertEquals("3ca723", engine.ownTag)
+    }
+
+    @Test
+    fun `a tag another member said last goes to that member alone`() = with(Device(DeviceKind.PHONE)) {
+        engine.me = "phone"
+        // The 6a once claimed the PC's tag by mistake; then the PC said it.
+        engine.heard("6a", DeviceKind.PHONE, Beacon.State.IDLE, now, tag = "f2a706")
+        engine.heard("pc", DeviceKind.PC, Beacon.State.BUSY, now, tag = "f2a706")
+        engine.heard("6a", DeviceKind.PHONE, Beacon.State.IDLE, now, tag = "3ca723")
+        // This phone's own tag is neither: it still learns its own.
+        here = true
+        holder = "d68f93"
+        pass(2_500)
+        assertEquals("d68f93", engine.ownTag)
+    }
+
+    @Test
     fun `a PC sure of its tag by its address keeps it when another member claims it`() {
         val hands = object : HandoffEngine.Hands {
             override fun take() {}

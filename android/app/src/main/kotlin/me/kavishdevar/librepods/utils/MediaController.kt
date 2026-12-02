@@ -52,6 +52,23 @@ object MediaController {
     private var mediaWasPlaying = false
     /** Whether media is playing on the phone right now, as of the last playback callback. */
     val mediaPlaying: Boolean get() = mediaWasPlaying
+
+    /**
+     * Whether a media player is playing now, asked of Android rather than taken from the last
+     * callback. Android leaves a player its app has muted out of the list an app is given (a feed's
+     * autoplay video, which took the AirPods on the 10 Pro on 2 Dec; seen on the 6a the same day:
+     * the list is empty while a muted track plays, though "music active" stays true), and no
+     * callback need say the player went quiet.
+     */
+    fun mediaListedNow(): Boolean =
+        ::audioManager.isInitialized && audioManager.isMusicActive && audioManager.activePlaybackConfigurations.any(::isMedia)
+
+    /** A player of media or game sound. Apps get anonymised copies: usage is all they can go by. */
+    private fun isMedia(config: AudioPlaybackConfiguration): Boolean {
+        val usage = config.audioAttributes?.usage
+        return usage == android.media.AudioAttributes.USAGE_MEDIA || usage == android.media.AudioAttributes.USAGE_GAME
+    }
+
     /** Called when media starts or stops playing on the phone. */
     var onMediaPlayingChanged: (Boolean) -> Unit = {}
 
@@ -82,10 +99,7 @@ object MediaController {
         this.audioManager = audioManager
         this.sharedPreferences = sharedPreferences
         // Media may already be playing when LibrePods starts.
-        mediaWasPlaying = audioManager.isMusicActive && audioManager.activePlaybackConfigurations.any {
-            val usage = it.audioAttributes?.usage
-            usage == android.media.AudioAttributes.USAGE_MEDIA || usage == android.media.AudioAttributes.USAGE_GAME
-        }
+        mediaWasPlaying = audioManager.isMusicActive && audioManager.activePlaybackConfigurations.any(::isMedia)
         // (Was `MediaController.musicPlayed`, the property assigned to itself, so the service's
         // callback was never kept.)
         this.musicPlayed = musicPlayed
@@ -132,10 +146,7 @@ object MediaController {
             // pressing play can arrive before the player is listed, and the ones that list it
             // then fell inside the debounce below, so the AirPods were never asked for. Any media
             // counts, podcasts (speech) included, not only music and films.
-            val mediaNow = isActive && configs?.any {
-                val usage = it.audioAttributes?.usage
-                usage == android.media.AudioAttributes.USAGE_MEDIA || usage == android.media.AudioAttributes.USAGE_GAME
-            } == true
+            val mediaNow = isActive && configs?.any(::isMedia) == true
             val mediaStarted = mediaNow && !mediaWasPlaying
             val mediaChanged = mediaNow != mediaWasPlaying
             mediaWasPlaying = mediaNow

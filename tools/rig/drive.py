@@ -228,17 +228,28 @@ def pc(devs):
 
 def pctakes(devs):
     """The PC's take alone, for trying its settings: from the quiet 6a, the PC plays and should take
-    them; four times, 95 s apart (a failed take lasts up to 25 s and holds off the next for 60 s after it ends)."""
+    them; four times, 95 s apart (a failed take lasts up to 25 s and holds off the next for 60 s after it ends;
+    with --give-up for longer takes, that much more apart)."""
     if "pc" not in devs or "6a" not in devs:
         return say("needs the PC and the 6a")
     wear()
+    apart = GIVE_UP + 70  # 95 s at the usual 25 s
     last = -1e9
     for n in range(4):
-        time.sleep(max(0.0, last + 95 - 14 - time.time()))  # bringing them to the 6a takes about 14 s
-        bring("6a", f"take {n + 1}: start on 6a")
-        time.sleep(max(0.0, last + 95 - time.time()))
+        if args.quiet is None:
+            time.sleep(max(0.0, last + apart - 14 - time.time()))  # bringing them to the 6a takes about 14 s
+            bring("6a", f"take {n + 1}: start on 6a")
+            time.sleep(max(0.0, last + apart - time.time()))
+        else:
+            # --quiet: the PC plays that long after the 6a took them (a failed take still holds off the
+            # next for 60 s after it ends), to tell "since the link" from "since the PC lost them".
+            free_at = last + GIVE_UP + 65
+            time.sleep(max(0.0, free_at - args.quiet - 12 - time.time()))
+            bring("6a", f"take {n + 1}: start on 6a, {args.quiet:.0f} s before the PC plays")
+            had = time.time() - 6  # bring() waits 6 s after the 6a has them
+            time.sleep(max(0.0, max(had + args.quiet, free_at) - time.time()))
         last = time.time()
-        play("pc")
+        play("pc", secs=GIVE_UP + 10)
         until_has("pc", last, f"take {n + 1}: 6a→pc")
         time.sleep(2)
         stop("pc")
@@ -259,6 +270,12 @@ def chimes(devs):
             # playing something (rightly): a notification's chime is what this is about.
             ask(other, "chime" if other in PHONES else "tone", hz=NOTE[other], secs=1)
             stays(holder, 8, f"a 1 s sound on {other} while {holder} has them")
+            if other in PHONES:
+                # A feed's autoplay video while the person scrolls: media its app mutes after a moment
+                # (Reddit took them on the 10 Pro, 2 Dec). "using" stands in for the unlocked screen.
+                ask(other, "using", secs=15)
+                ask(other, "muted", hz=NOTE[other], secs=10)
+                stays(holder, 12, f"a muted video on {other} while {holder} has them")
 
 
 def newest(devs):
@@ -386,7 +403,7 @@ SCENARIOS = {f.__name__: f for f in (ring, pc, pctakes, chimes, newest, calls, f
 
 
 def main():
-    global args
+    global args, GIVE_UP
     parser = argparse.ArgumentParser()
     parser.add_argument("scenario", nargs="?")
     parser.add_argument("--list", action="store_true")
@@ -394,9 +411,12 @@ def main():
     parser.add_argument("--repeat", type=int, default=1)
     parser.add_argument("--worn", action="store_true", help="the person already has them in and said so: don't ask first")
     parser.add_argument("--wait", type=int, default=900, help="how long to wait for the person to start, in seconds")
+    parser.add_argument("--give-up", type=float, default=GIVE_UP, help="how long a device gets to take them, in seconds")
+    parser.add_argument("--quiet", type=float, help="pctakes: seconds from the 6a having them to the PC playing (default: about 11)")
     parser.add_argument("--url", default=os.environ.get("RIG_URL", "http://127.0.0.1:8787"))
     parser.add_argument("--token", default=os.environ.get("RIG_TOKEN"))
     args = parser.parse_args()
+    GIVE_UP = args.give_up
     if args.list or not args.scenario:
         for name, f in SCENARIOS.items():
             print(f"{name:9} {f.__doc__.strip()}")

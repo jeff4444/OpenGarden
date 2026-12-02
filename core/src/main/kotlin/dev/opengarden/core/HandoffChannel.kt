@@ -69,7 +69,8 @@ class HandoffChannel(
     /** Says [state] about [earbuds] to every linked member, and keeps saying it; null stops. [chosen], [call]: see [Word.c], [Word.k]. */
     fun say(earbuds: String, state: Beacon.State?, tag: String? = null, chosen: Boolean = false, call: Boolean = false) {
         if (state == null) saying.remove(earbuds) else saying[earbuds] = state
-        if (tag != null) tags[earbuds] = tag
+        // No tag: this device doesn't know it (or forgot a wrong one), so it stops saying the old one.
+        if (tag != null) tags[earbuds] = tag else tags.remove(earbuds)
         this.chosen[earbuds] = chosen
         calls[earbuds] = call
         send(null, earbuds, state)

@@ -368,7 +368,7 @@ func doOnPhone(_ adb: String, _ serial: String, _ what: String, _ ask: [String: 
     let hz = String(Int(number(ask["hz"], 523, 100...2000))), ms = String(Int(number(ask["secs"], 6, 0.2...600) * 1000))
     let key = ["play": "KEYCODE_MEDIA_PLAY", "pause": "KEYCODE_MEDIA_PAUSE", "wake": "KEYCODE_WAKEUP"]
     switch what {
-    case "tone", "call", "chime":
+    case "tone", "call", "chime", "muted", "using":
         let said = run(adb, probe + ["--es", "what", what, "--ei", "hz", hz, "--ei", "ms", ms])
         return said.contains("result=0") ? "\(what) \(hz) Hz for \(ms) ms" : "RigProbe didn't answer (a debug build has it)"
     case "stop":

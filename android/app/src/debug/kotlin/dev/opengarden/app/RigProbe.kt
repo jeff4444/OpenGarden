@@ -62,6 +62,10 @@ class RigProbe : BroadcastReceiver() {
             "call" -> sound(context.applicationContext, hz, ms, call = true)
             // A notification's sound: not media, so not taken as the person playing something.
             "chime" -> sound(context.applicationContext, hz, ms, call = false, chime = true)
+            // A feed's autoplay video: media its app keeps muted, after a moment unmuted at the start.
+            "muted" -> sound(context.applicationContext, hz, ms, call = false, muted = true)
+            // The person using the phone (screen on and unlocked), for [ms]: the lab phone stays locked.
+            "using" -> RigUse.until = System.currentTimeMillis() + ms
             else -> stop()
         }
     }
@@ -110,7 +114,7 @@ class RigProbe : BroadcastReceiver() {
         }
 
         @Synchronized
-        private fun sound(context: Context, hz: Int, ms: Int, call: Boolean, chime: Boolean = false) {
+        private fun sound(context: Context, hz: Int, ms: Int, call: Boolean, chime: Boolean = false, muted: Boolean = false) {
             stop()
             stopping = false
             last = Triple(hz, ms, call)
@@ -129,6 +133,7 @@ class RigProbe : BroadcastReceiver() {
                 if (call) audio.mode = AudioManager.MODE_IN_COMMUNICATION
                 track.play()
                 Log.i(TAG, "${if (call) "call" else "tone"} started")
+                val mutedFrom = SystemClock.elapsedRealtime() + 100
                 // 0.6 s of the note, 0.4 s of silence, with soft edges; the track keeps running
                 // through the silence, so the phone counts it as playing all along.
                 val chunk = ShortArray(RATE / 50)
@@ -141,7 +146,13 @@ class RigProbe : BroadcastReceiver() {
                         chunk[i] = (sin(2 * PI * hz * (n + i) / RATE) * 0.1 * Short.MAX_VALUE * edge).toInt().toShort()
                     }
                     n += chunk.size
+                    if (muted && SystemClock.elapsedRealtime() >= mutedFrom) track.setVolume(0f)
                     track.write(chunk, 0, chunk.size)
+                    // What an app (not the shell) is told about playing players, for the rig's log.
+                    if (n % RATE < chunk.size && n / RATE in 1L..3L) {
+                        Log.i(TAG, "app view: music active ${audio.isMusicActive}; " +
+                            audio.activePlaybackConfigurations.joinToString(" | ") { it.toString().substringBefore(", audioAttributes") })
+                    }
                     // Like a real call app: its sound goes to a headset's hands-free side once
                     // there is one (Android leaves a call app's sound on the earpiece otherwise).
                     if (call && n % (RATE / 2) < chunk.size) handsFree(audio)

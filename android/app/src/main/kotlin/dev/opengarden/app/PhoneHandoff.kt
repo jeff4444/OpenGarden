@@ -234,6 +234,8 @@ class PhoneHandoff(private val context: Context, private val garden: GardenHost,
 
     // Since when the phone has been out of the person's hands.
     private var lastInUse = System.currentTimeMillis()
+    // When a media player was first seen in Android's list, this time round (0: none listed).
+    private var listedSince = 0L
 
     // Says how to let this phone recognise the AirPods, when that's why they can't come.
     private val connectOnce = ConnectOnceNotice(context)
@@ -287,14 +289,20 @@ class PhoneHandoff(private val context: Context, private val garden: GardenHost,
     /** One look at everything, for every pair. True if it is worth looking again soon. */
     private fun tick(): Boolean {
         val now = System.currentTimeMillis()
-        val inUse = phone.inUse()
+        val inUse = phone.inUse() || now < RigUse.until
         if (inUse) lastInUse = now
         // While hand-off has muted the phone (waiting to take the AirPods, so the song doesn't play on
         // the speaker meanwhile), Android leaves the muted player out of the list MediaController
         // watches: "playing" went off, the engine unmuted, it came back on, and so on every tick, so
         // the wait restarted forever, the volume pumped and the AirPods never came. Android's own
         // "music active" stays true through the mute.
-        val playing = MediaController.mediaPlaying || (quieted && audio.isMusicActive)
+        // A feed's autoplay video starts with its sound up for a moment, then its app mutes it and
+        // Android drops it from the list: on the 10 Pro (2 Dec) Reddit's took the AirPods while Jeff
+        // scrolled, since a sound the person starts needs only 150 ms. So a player counts once it has
+        // stayed listed for [PLAYER_SETTLES], and as soon as it leaves the list, whatever the callbacks say.
+        val listed = MediaController.mediaPlaying && MediaController.mediaListedNow()
+        listedSince = if (!listed) 0L else listedSince.takeIf { it != 0L } ?: now
+        val playing = (listed && now - listedSince >= PLAYER_SETTLES) || (quieted && audio.isMusicActive)
         val onCall = phone.onCall()
         val known = phone.airPods()
 
@@ -346,7 +354,7 @@ class PhoneHandoff(private val context: Context, private val garden: GardenHost,
 
         // Members this phone has no link to are heard by their beacons, while there is a reason to listen.
         // A health check counting down (worn AirPods nobody has, a take being checked) looks often too.
-        val lively = phone.screenOn() || playing || onCall || current.any { it.engine.watching }
+        val lively = phone.screenOn() || playing || listed || onCall || current.any { it.engine.watching }
         val wanted = HashMap<UUID, Heard>()
         if (lively) for (pair in current) for ((uuid, said) in garden.member.beacons(pair.address)) wanted[uuid] = Heard(pair, said.first, said.second)
         listen(wanted)
@@ -447,5 +455,15 @@ class PhoneHandoff(private val context: Context, private val garden: GardenHost,
 
     private companion object {
         const val TAG = "PhoneHandoff"
+        /** A muted feed video is listed for about 0.4 s (6a, 2 Dec); a song plays on. */
+        const val PLAYER_SETTLES = 500L
     }
+}
+
+/**
+ * The rig (RigProbe, in debug builds) can say the person is using this phone, which a locked lab
+ * phone can't otherwise show. Release builds never set it.
+ */
+internal object RigUse {
+    @Volatile var until = 0L
 }
