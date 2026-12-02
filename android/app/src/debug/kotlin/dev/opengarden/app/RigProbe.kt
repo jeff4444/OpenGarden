@@ -60,6 +60,8 @@ class RigProbe : BroadcastReceiver() {
         when (what) {
             "tone" -> sound(context.applicationContext, hz, ms, call = false)
             "call" -> sound(context.applicationContext, hz, ms, call = true)
+            // A notification's sound: not media, so not taken as the person playing something.
+            "chime" -> sound(context.applicationContext, hz, ms, call = false, chime = true)
             else -> stop()
         }
     }
@@ -108,16 +110,16 @@ class RigProbe : BroadcastReceiver() {
         }
 
         @Synchronized
-        private fun sound(context: Context, hz: Int, ms: Int, call: Boolean) {
+        private fun sound(context: Context, hz: Int, ms: Int, call: Boolean, chime: Boolean = false) {
             stop()
             stopping = false
             last = Triple(hz, ms, call)
-            if (!call) session(context).apply { isActive = true; setPlaybackState(state(PlaybackState.STATE_PLAYING)) }
+            if (!call && !chime) session(context).apply { isActive = true; setPlaybackState(state(PlaybackState.STATE_PLAYING)) }
             val audio = context.getSystemService(AudioManager::class.java)
             playing = Thread {
                 val attributes = AudioAttributes.Builder()
-                    .setUsage(if (call) AudioAttributes.USAGE_VOICE_COMMUNICATION else AudioAttributes.USAGE_MEDIA)
-                    .setContentType(if (call) AudioAttributes.CONTENT_TYPE_SPEECH else AudioAttributes.CONTENT_TYPE_MUSIC)
+                    .setUsage(if (call) AudioAttributes.USAGE_VOICE_COMMUNICATION else if (chime) AudioAttributes.USAGE_NOTIFICATION else AudioAttributes.USAGE_MEDIA)
+                    .setContentType(if (call) AudioAttributes.CONTENT_TYPE_SPEECH else if (chime) AudioAttributes.CONTENT_TYPE_SONIFICATION else AudioAttributes.CONTENT_TYPE_MUSIC)
                     .build()
                 val format = AudioFormat.Builder().setSampleRate(RATE).setEncoding(AudioFormat.ENCODING_PCM_16BIT)
                     .setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build()

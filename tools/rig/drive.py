@@ -236,7 +236,9 @@ def chimes(devs):
         for other in devs:
             if other in (holder, "p10"):
                 continue
-            ask(other, "tone", hz=NOTE[other], secs=1)
+            # A phone's own screen is always on here, so a media tone there counts as the person
+            # playing something (rightly): a notification's chime is what this is about.
+            ask(other, "chime" if other in PHONES else "tone", hz=NOTE[other], secs=1)
             stays(holder, 8, f"a 1 s sound on {other} while {holder} has them")
 
 
