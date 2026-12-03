@@ -278,7 +278,8 @@ internal class Server(
                 running.remove(key)
             }
         }
-        running[key] = task
+        // The asker sends a look again when it hears nothing: one still being worked on is let be.
+        if (running.putIfAbsent(key, task) != null) return
         try {
             pool.execute(task)
         } catch (e: RejectedExecutionException) {

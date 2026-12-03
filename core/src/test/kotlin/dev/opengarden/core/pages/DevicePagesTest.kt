@@ -5,6 +5,7 @@ import dev.opengarden.core.Invite
 import dev.opengarden.core.Member
 import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.TimeUnit
 import kotlin.random.Random
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -565,6 +566,35 @@ class DevicePagesTest {
         assertEquals(first.await(), second.await())
         // Once it is here, the copy is used again.
         assertEquals(first.await(), mac.pages.open(phone.id, entry).await())
+    }
+
+    @Test
+    fun `a look lost on the way is asked again`() {
+        val mac = mac()
+        val phone = phone()
+        join(phone, mac)
+        val storage = files(phone)
+        File(storage.documents, "plans.pdf").writeText("plans")
+        val lost = java.util.concurrent.atomic.AtomicInteger()
+        phone.services.lose = { frame -> frame.string("op") == "files.list" && lost.getAndIncrement() == 0 }
+        val started = System.currentTimeMillis()
+        val page = mac.pages.list(phone.id, storage.documents.path).get(15, TimeUnit.SECONDS)
+        assertEquals("plans.pdf", page.items.single().name)
+        assertTrue(System.currentTimeMillis() - started < 12_000, "well before the ask's time is up")
+        assertEquals(2, lost.get())
+    }
+
+    @Test
+    fun `a slow look asked again is worked on once`() {
+        val mac = mac()
+        val phone = phone()
+        join(phone, mac)
+        val storage = files(phone)
+        File(storage.documents, "plans.pdf").writeText("plans")
+        storage.listDelayMs = 9_000
+        val page = mac.pages.list(phone.id, storage.documents.path).get(20, TimeUnit.SECONDS)
+        assertEquals("plans.pdf", page.items.single().name)
+        assertEquals(1, storage.lists.get())
     }
 
     @Test

@@ -154,7 +154,8 @@ internal class Client(
         val id = ids.getAndIncrement()
         val waiting = Pending(device, timeoutMs, onAnswer)
         pending[id] = waiting
-        link.post(device, Wire.ASK, Wire.header("id" to id, "op" to op, "a" to args)).thenAccept { sent ->
+        val header = Wire.header("id" to id, "op" to op, "a" to args)
+        link.post(device, Wire.ASK, header).thenAccept { sent ->
             if (sent || pending.remove(id) == null) return@thenAccept
             // Linked, yet the garden won't carry pages to it: an older app, which hasn't proven who it is.
             val why = if (link.linked(device)) ServiceError(ServiceError.Code.NOT_OFFERED, "${link.name(device)} needs a newer OpenGarden for its page to show here.") else away(device)
@@ -162,12 +163,27 @@ internal class Client(
         }
         // Nothing ticks while nothing is asked: each ask has a timer of its own, until it is answered.
         val timeout = if (timeoutMs > 0) timer.schedule({ runCatching { expire(id) } }, timeoutMs, TimeUnit.MILLISECONDS) else null
+        // A look that hears nothing back is asked once more, in case the first was lost.
+        val again = if (op in LOOKS && onAnswer == null && (timeoutMs <= 0 || timeoutMs > AGAIN_MS)) timer.schedule({ runCatching { again(id, header) } }, AGAIN_MS, TimeUnit.MILLISECONDS) else null
         // A page that stops waiting (it scrolled away) stops the work there too.
         waiting.future.whenComplete { _, error ->
             timeout?.cancel(false)
+            again?.cancel(false)
             if (error is CancellationException && pending.remove(id) != null) link.post(device, Wire.CANCEL, Wire.header("id" to id))
         }
         return waiting.future
+    }
+
+    /**
+     * Sends a look again, under the same id, when nothing of its answer has come. An ask written
+     * onto a link just as the two ends settle on another one is lost without a word (seen right
+     * after a Mac's OpenGarden restarted: "didn't answer", then Try again worked at once). The
+     * other end works on only one of the two: a copy of one still being worked on is let go.
+     */
+    private fun again(id: Long, header: JsonObject) {
+        val waiting = pending[id] ?: return
+        if (waiting.buffer != null || !link.linked(waiting.device)) return
+        link.post(waiting.device, Wire.ASK, header)
     }
 
     /** An answer, or its first part. On the link's thread: quick. */
@@ -754,6 +770,15 @@ internal class Client(
         private val EMPTY = JsonObject(emptyMap())
         private val random = SecureRandom()
         const val ASK_MS = 20_000L
+        /** How long a look waits for its first word back before it is asked again. */
+        internal const val AGAIN_MS = 6_000L
+        /** Asks that only look, so asking twice does no harm: the ones sent again if lost. */
+        internal val LOOKS = setOf(
+            "overview.get", "files.roots", "files.list", "files.search", "files.stat", "files.thumb",
+            "photos.albums", "photos.list", "photos.thumb", "photos.preview", "photos.stat",
+            "contacts.list", "contacts.photo", "notifications.list", "notifications.icon",
+            "messages.conversations", "messages.thread", "messages.attachmentThumb", "messages.rcs",
+        )
 
         /** What long answers may say they need, all together (see [budget]): room for a few of the largest. */
         internal const val ANSWERS_BUDGET = 3L * Wire.ANSWER_MAX

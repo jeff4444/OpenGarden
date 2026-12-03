@@ -80,6 +80,8 @@ class DeviceServices(
     /** Where what other devices do here is told (set by the app); see [dev.opengarden.core.activity.Activities]. */
     @Volatile var activities: dev.opengarden.core.activity.Activities? = null
 
+    /** For the tests: asks this returns true for are lost on the way, as a link going can lose them. */
+    @Volatile internal var lose: ((Wire.Frame) -> Boolean)? = null
     private val server = Server(link, sources, store, streams, timer, writers, folder) { activities }
     private val client = Client(link, kept, streams, timer, writers, File(folder, "opened"), ownContacts = { sources.contacts })
     private val engine = Engine(link, client, server, File(folder, "transfers"), timer, { link.here.toSet() }, { downloads })
@@ -190,7 +192,7 @@ class DeviceServices(
         when (frame.kind) {
             Wire.CATALOGUE -> client.catalogueHeard(from, frame)
             Wire.HELLO -> server.linked(from)
-            Wire.ASK -> server.ask(from, frame)
+            Wire.ASK -> if (lose?.invoke(frame) != true) server.ask(from, frame)
             Wire.ANSWER -> client.answer(from, frame)
             Wire.MORE -> client.more(from, frame)
             Wire.CANCEL -> {

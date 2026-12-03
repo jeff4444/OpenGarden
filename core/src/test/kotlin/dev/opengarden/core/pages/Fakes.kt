@@ -40,7 +40,10 @@ class FakeFiles(val root: File) : FilesSource {
 
     @Volatile var listDelayMs = 0L
 
+    val lists = AtomicInteger()
+
     override fun list(path: String, sort: Sort, cursor: String?, limit: Int): Page<FileEntry> {
+        lists.incrementAndGet()
         failNext?.let { failNext = null; throw it }
         if (listDelayMs > 0) Thread.sleep(listDelayMs)
         val all = File(path).listFiles().orEmpty().sortedWith(compareBy({ !it.isDirectory }, { it.name })).map(::entry)
