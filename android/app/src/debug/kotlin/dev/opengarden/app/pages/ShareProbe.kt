@@ -19,18 +19,20 @@
 package dev.opengarden.app.pages
 
 import android.app.Activity
+import android.content.ContentValues
 import android.content.Intent
 import android.os.Bundle
+import android.provider.MediaStore
 import android.util.Log
-import androidx.core.content.FileProvider
 import dev.opengarden.ui.ShareTargets
 import me.kavishdevar.librepods.LibrePodsApplication
-import java.io.File
 import kotlin.random.Random
 
 /**
  * Debug builds only: the share sheet from adb, with a made-up file (random bytes), never one of
- * the person's. Logs under the tag ShareProbe.
+ * the person's. Logs under the tag ShareProbe. The made-up files are put in Download/OpenGarden
+ * share probe through Android's media store, as another app's file would come: ShareActivity
+ * rightly refuses an item of OpenGarden's own providers. Each run takes away the last run's.
  *
  *     adb shell am start -n dev.opengarden.dev/dev.opengarden.app.pages.ShareProbe --es what sheet
  *         Android's own share sheet for a made-up file (--es name og-share-test.bin, --ei size 300000,
@@ -51,11 +53,19 @@ class ShareProbe : Activity() {
         val size = intent.getIntExtra("size", 300_000).coerceIn(0, 200_000_000)
         val name = intent.getStringExtra("name") ?: "og-share-test.bin"
         fun files(): ArrayList<android.net.Uri> {
-            val folder = File(cacheDir, "share-probe").apply { deleteRecursively(); mkdirs() }
+            val downloads = MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+            // The last run's made-up files (only this app's own items can be taken away unasked).
+            runCatching { contentResolver.delete(downloads, "${MediaStore.MediaColumns.RELATIVE_PATH} = ?", arrayOf(FOLDER)) }
             return ArrayList((1..count).map { n ->
-                val file = File(folder, if (count == 1) name else name.substringBeforeLast('.') + "-$n." + name.substringAfterLast('.', "bin"))
-                file.writeBytes(Random.nextBytes(size))
-                FileProvider.getUriForFile(this, "$packageName.provider", file)
+                val file = if (count == 1) name else name.substringBeforeLast('.') + "-$n." + name.substringAfterLast('.', "bin")
+                val item = contentResolver.insert(downloads, ContentValues().apply {
+                    put(MediaStore.MediaColumns.DISPLAY_NAME, file)
+                    put(MediaStore.MediaColumns.RELATIVE_PATH, FOLDER)
+                    put(MediaStore.MediaColumns.IS_PENDING, 1)
+                }) ?: error("the media store took no file")
+                contentResolver.openOutputStream(item)!!.use { it.write(Random.nextBytes(size)) }
+                contentResolver.update(item, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
+                item
             })
         }
         fun share(uris: ArrayList<android.net.Uri>) = (if (uris.size == 1) Intent(Intent.ACTION_SEND).putExtra(Intent.EXTRA_STREAM, uris[0]) else Intent(Intent.ACTION_SEND_MULTIPLE).putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris))
@@ -80,5 +90,9 @@ class ShareProbe : Activity() {
 
     private fun say(words: String) {
         Log.i("ShareProbe", words)
+    }
+
+    private companion object {
+        const val FOLDER = "Download/OpenGarden share probe/"
     }
 }
