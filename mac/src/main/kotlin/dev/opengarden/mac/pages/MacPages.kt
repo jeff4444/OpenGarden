@@ -149,6 +149,9 @@ internal class Words(private val name: () -> String) {
 
     fun notShared() = "That isn't in a folder $device shares."
 
+    /** macOS is holding a look into [folder] until the person on this Mac answers its question. */
+    fun macAsking(folder: String) = "macOS is asking on $device whether OpenGarden may open $folder. Answer it there, then try again."
+
     fun gone(what: String) = "That $what isn't on $device any more."
 
     fun busy() = "$device is busy. Try again in a moment."

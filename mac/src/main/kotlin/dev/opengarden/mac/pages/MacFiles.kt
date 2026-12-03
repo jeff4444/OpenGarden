@@ -54,6 +54,11 @@ import java.util.concurrent.TimeUnit
  * question isn't asked behind their back: until this Mac's page has been asked for them (another
  * device pressed Ask, which brings up macOS's question here), those three answer NEEDS_PERMISSION
  * without being touched. Once asked, a folder macOS keeps closed says where to open it.
+ *
+ * A look into a folder that macOS holds while its question waits for the person (Desktop,
+ * Documents or Downloads after the app's signature changed, Music's or Movies' library) is given
+ * a few seconds; then that place answers "macOS is asking" at once until the look gets through,
+ * so one unanswered question never takes the threads that every other request needs (finding 2).
  */
 class MacFiles(
     home: File,
@@ -72,6 +77,35 @@ class MacFiles(
     @Volatile private var asked: Set<String> = runCatching { askedFile.readLines().filter { it in GUARDED }.toSet() }.getOrDefault(emptySet())
 
     private val canSearch = File("/usr/bin/mdfind").canExecute()
+
+    /** Looks macOS is holding (its question about a folder, waiting for the person), by what they look at. */
+    private val held = java.util.concurrent.ConcurrentHashMap<Path, java.util.concurrent.CompletableFuture<*>>()
+
+    /** Where looks into the places run, so that one macOS holds can be left waiting. */
+    private val lookers = java.util.concurrent.Executors.newCachedThreadPool { java.lang.Thread(it, "pages-files-look").apply { isDaemon = true } }
+
+    /**
+     * Runs [work], which looks at [key], for at most [ms]: what it gives, or null when it took
+     * longer (it is then left to finish, [key] counts as held meanwhile, and [freed] runs when it
+     * does). Null at once while an earlier look at [key] is held. Its own exceptions come out as
+     * they are.
+     */
+    private fun <T> inTime(key: Path, ms: Long, freed: () -> Unit, work: () -> T): Result<T>? {
+        if (held[key]?.isDone == false) return null
+        val look = java.util.concurrent.CompletableFuture.supplyAsync({ work() }, lookers)
+        return try {
+            Result.success(look.get(ms, TimeUnit.MILLISECONDS))
+        } catch (e: java.util.concurrent.TimeoutException) {
+            held[key] = look
+            look.whenComplete { _, _ ->
+                held.remove(key, look)
+                runCatching(freed)
+            }
+            null
+        } catch (e: java.util.concurrent.ExecutionException) {
+            Result.failure(e.cause ?: e)
+        }
+    }
 
     @Volatile private var lastSearch: Pair<String, List<FileEntry>>? = null
 
@@ -142,17 +176,20 @@ class MacFiles(
     /**
      * Brings up macOS's question for each guarded folder not yet asked about, one after another
      * (each waits for the person's answer). If all were asked already and some are still closed,
-     * opens Files & Folders in System Settings instead, where they are turned on.
+     * opens Files & Folders in System Settings instead, where they are turned on. Returns at once:
+     * the waiting is done on a thread of its own, never on one that answers requests.
      */
     internal fun ask() {
+        // A question macOS already has up for one of them waits for the person there.
+        if (GUARDED.any { held[home.resolve(it)]?.isDone == false }) return
         val unasked = GUARDED.filter { it !in asked }
         if (unasked.isEmpty()) {
-            if (GUARDED.all { open(home.resolve(it)) }) {
-                changedAll()
-                return
-            }
-            pages.openSettings("Privacy_FilesAndFolders")
             thread {
+                if (GUARDED.all { open(home.resolve(it)) }) {
+                    changedAll()
+                    return@thread
+                }
+                pages.openSettings("Privacy_FilesAndFolders")
                 for (attempt in 1..150) {
                     Thread.sleep(2_000)
                     if (GUARDED.all { open(home.resolve(it)) }) {
@@ -163,11 +200,11 @@ class MacFiles(
             }
             return
         }
-        for (name in unasked) {
-            markAsked(name)
-            open(home.resolve(name))
+        for (name in unasked) markAsked(name)
+        thread {
+            for (name in unasked) open(home.resolve(name))
+            changedAll()
         }
-        changedAll()
     }
 
     private fun thread(run: () -> Unit) = kotlin.concurrent.thread(name = "pages-files", isDaemon = true) { run() }
@@ -218,8 +255,19 @@ class MacFiles(
         return at
     }
 
-    /** Runs [work] on something in [path]'s place, turning macOS's refusals into words. */
-    private fun <T> guarded(path: Path, work: () -> T): T = try {
+    /**
+     * Runs [work] on something in [path]'s place, turning macOS's refusals into words. Held by
+     * macOS's question for longer than [HELD_MS], or while an earlier look in the same place is,
+     * it says macOS is asking; the place's listing is told to refresh once the look gets through.
+     */
+    private fun <T> guarded(path: Path, work: () -> T): T {
+        val (root, name) = rootOf(path) ?: (path to (path.fileName?.toString() ?: "it"))
+        val result = inTime(root, HELD_MS, freed = { pages.changes.folderChanged(root.toString()) }) { refusals(path, work) }
+            ?: throw failed(pages.words.macAsking(name), ServiceError.Code.NEEDS_PERMISSION)
+        return result.getOrThrow()
+    }
+
+    private fun <T> refusals(path: Path, work: () -> T): T = try {
         work()
     } catch (e: ServiceError) {
         throw e
@@ -255,10 +303,13 @@ class MacFiles(
         )
     }
 
-    /** How many things a folder shows, up to a point. */
-    private fun count(folder: Path): Int? = runCatching {
+    /**
+     * How many things a folder shows, up to a point; null if it can't be told quickly (Music's
+     * own library, which macOS asks about before anyone may look in, says nothing until answered).
+     */
+    private fun count(folder: Path): Int? = inTime(folder, COUNT_MS, freed = {}) {
         Files.newDirectoryStream(folder).use { stream -> stream.asSequence().take(10_000).count { !hidden(it.fileName.toString()) } }
-    }.getOrNull()
+    }?.getOrNull()
 
     private fun spotlight(query: String): List<FileEntry> {
         val found = LinkedHashSet<String>()
@@ -313,6 +364,12 @@ class MacFiles(
 
         /** The folders macOS asks about before an app may look in them. */
         val GUARDED = setOf("Desktop", "Documents", "Downloads")
+
+        /** How long a look into a place may be held by macOS's question before it says macOS is asking. */
+        const val HELD_MS = 5_000L
+
+        /** How long a folder's count may take before it is left out. */
+        const val COUNT_MS = 1_500L
 
         private const val SEARCH_MAX = 1000
 

@@ -78,6 +78,11 @@ internal class Server(
 
     private val workers = pool("pages-serve", 4, LinkedBlockingQueue(128))
     private val thumbs = pool("pages-thumb", 4, LinkedBlockingQueue(512))
+    /**
+     * Files coming in and copies starting, kept apart from [workers] so a look that hangs (macOS
+     * holding a folder until someone answers its question) never holds up a file on its way.
+     */
+    private val movers = pool("pages-move", 2, LinkedBlockingQueue(64))
     private val streamers = ThreadPoolExecutor(0, 8, 30, TimeUnit.SECONDS, SynchronousQueue()) { Thread(it, "pages-stream").apply { isDaemon = true } }
 
     /** Asks being worked on, so CANCEL and a dropped link can stop them. */
@@ -188,7 +193,7 @@ internal class Server(
 
     fun unlinked(member: String) {
         for ((category, set) in watchers) if (set.remove(member)) watchersChanged(category)
-        for ((key, task) in running.entries.toList()) if (key.first == member) task.cancel(true)
+        for (key in running.keys.toList()) if (key.first == member) stop(key)
     }
 
     // ---- Watching -----------------------------------------------------------------------------
@@ -262,6 +267,7 @@ internal class Server(
         val pool = when {
             op.endsWith(".thumb") || op == "contacts.photo" || op == "notifications.icon" || op == "photos.preview" -> thumbs
             op == "stream.read" -> streamers
+            op == "stream.write" || op == "copy.start" -> movers
             else -> workers
         }
         val key = from to id
@@ -281,8 +287,16 @@ internal class Server(
         }
     }
 
-    fun cancel(from: String, id: Long) {
-        running[from to id]?.cancel(true)
+    fun cancel(from: String, id: Long) = stop(from to id)
+
+    /**
+     * Stops an ask. One still waiting its turn is taken out of the queue too: a cancelled task
+     * that never starts never reaches its own clean-up, and would keep its place in the queue.
+     */
+    private fun stop(key: Pair<String, Long>) {
+        val task = running.remove(key) ?: return
+        task.cancel(true)
+        for (pool in listOf(workers, thumbs, movers)) pool.remove(task)
     }
 
     private fun serve(call: Call) {
@@ -634,6 +648,7 @@ internal class Server(
     fun close() {
         workers.shutdownNow()
         thumbs.shutdownNow()
+        movers.shutdownNow()
         streamers.shutdownNow()
         for (h in held.values) runCatching { h.incoming.abort() }
         held.clear()

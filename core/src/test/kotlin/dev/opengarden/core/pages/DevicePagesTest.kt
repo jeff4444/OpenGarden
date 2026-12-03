@@ -567,6 +567,24 @@ class DevicePagesTest {
         assertEquals(first.await(), mac.pages.open(phone.id, entry).await())
     }
 
+    @Test
+    fun `a file sent still arrives while looks there hang`() {
+        val mac = mac()
+        val phone = phone()
+        join(phone, mac)
+        val storage = files(phone)
+        // macOS holding folders until someone answers: every look there hangs, and more queue up.
+        storage.listDelayMs = 60_000
+        val hung = (1..8).map { mac.pages.list(phone.id, storage.documents.path) }
+        Thread.sleep(300)
+        val file = File(mac.home, "notes.txt").apply { writeText("for the phone") }
+        mac.pages.transfers.send(phone.id, listOf(file))
+        eventually("it arrives", seconds = 15) { mac.pages.transfers.all.all { it.state == Transfer.State.DONE } }
+        assertEquals("for the phone", File(storage.download, "notes.txt").readText())
+        assertTrue(hung.none { it.isDone }, "the looks are still waiting")
+        hung.forEach { it.cancel(true) }
+    }
+
     // ---- Transfers ----------------------------------------------------------------------------
 
     @Test
