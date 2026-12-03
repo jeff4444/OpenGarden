@@ -23,9 +23,15 @@ import com.sun.jna.Library
 import com.sun.jna.Native
 import com.sun.jna.WString
 import dev.opengarden.desktop.DragOutPlatform
+import java.awt.Component
+import java.awt.Container
+import java.awt.Window
+import java.awt.dnd.DropTarget
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
+import javax.swing.SwingUtilities
+import javax.swing.Timer
 
 /**
  * Dragging files and photos that are on another device out of OpenGarden's window into Explorer:
@@ -86,9 +92,42 @@ internal object WindowsDragOut : DragOutPlatform {
         val token = tokens.getAndIncrement()
         drags[token] = fetch
         going[token] = System.currentTimeMillis()
+        stillDrops()
         val begun = library.og_drag_begin(token, names.size, names.map(::WString).toTypedArray(), sizes.map { it.coerceAtLeast(0) }.toLongArray()) == 1
-        if (!begun) going.remove(token)
+        if (!begun) {
+            going.remove(token)
+            wakeDrops()
+        }
         return begun
+    }
+
+    /** The app's drop targets switched off for its own drag, to switch back on after it. */
+    private val stilled = ArrayList<DropTarget>()
+
+    /**
+     * Switches off every drop target in the app's windows for as long as its own drag lasts: let
+     * go over its own window, Java's drop handling would take the dragged files into %TEMP%,
+     * fetching every byte from the other device (finding 18). Switched off, a window answers the
+     * drag with "no drop" and Windows never offers it the files. On the window's (Java's) thread.
+     */
+    private fun stillDrops() {
+        fun still(component: Component) {
+            component.dropTarget?.takeIf { it.isActive }?.let {
+                it.isActive = false
+                stilled += it
+            }
+            if (component is Container) component.components.forEach(::still)
+        }
+        Window.getWindows().forEach(::still)
+        // A drag never heard to end still lets the windows take drops again in the end.
+        Timer(DRAG_LONGEST_MS.toInt() + 1_000) { wakeDrops() }.apply { isRepeats = false }.start()
+    }
+
+    /** Lets the app's windows take drops again, once none of its drags is under way. */
+    private fun wakeDrops() = SwingUtilities.invokeLater {
+        if (dragging) return@invokeLater
+        stilled.forEach { it.isActive = true }
+        stilled.clear()
     }
 
     /**
@@ -98,6 +137,7 @@ internal object WindowsDragOut : DragOutPlatform {
     private fun fetched(token: Int, index: Int) {
         if (index < 0) {
             going.remove(token)
+            wakeDrops()
             return
         }
         val library = library ?: return

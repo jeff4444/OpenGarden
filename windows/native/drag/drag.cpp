@@ -35,7 +35,9 @@
  * it can be used asynchronously, so Explorer copies after the drop without holding the drag up.
  * Each file's stream is made on a thread of the multithreaded apartment: Explorer's reads then
  * arrive on COM's own threads, and one that waits for a file still on its way never holds up the
- * window.
+ * window. The app's own windows are never handed the files: while the drag is under way, a window
+ * of this process under the pointer is refused them (the app also stops its windows taking drops
+ * for that time; WindowsDragOut.kt).
  */
 
 #include <windows.h>
@@ -65,6 +67,25 @@ namespace {
 
 OGFetch fetcher = nullptr;
 const UINT WM_OG_DRAG = WM_APP + 0x4f47;
+
+/** Drags of ours whose loop is running: the button is still held, or the drop is being made. */
+std::atomic<int> looping{0};
+
+/**
+ * Whether one of our drags is under way with the pointer over a window of this app. Explorer
+ * (or the desktop) asks for the bytes with the pointer over itself, or, asynchronously, once the
+ * loop is over; only the app's own window asks while over itself.
+ */
+bool overOwnWindow() {
+    if (looping.load() <= 0) return false;
+    POINT at;
+    if (!GetCursorPos(&at)) return false;
+    HWND window = WindowFromPoint(at);
+    if (!window) return false;
+    DWORD process = 0;
+    GetWindowThreadProcessId(GetAncestor(window, GA_ROOT), &process);
+    return process == GetCurrentProcessId();
+}
 
 /** One file being fetched for a drag: where it will be, and whether it is there yet. */
 struct Item {
@@ -304,6 +325,9 @@ public:
 
     STDMETHODIMP GetData(FORMATETC *format, STGMEDIUM *medium) override {
         ZeroMemory(medium, sizeof(*medium));
+        // Never to the app itself: let go over its own window, Java's drop handling would take
+        // the files into %TEMP%, fetching every byte from the other device (finding 18).
+        if ((format->cfFormat == descriptor || format->cfFormat == contents) && overOwnWindow()) return DV_E_FORMATETC;
         if (format->cfFormat == descriptor && (format->tymed & TYMED_HGLOBAL)) {
             medium->tymed = TYMED_HGLOBAL;
             medium->hGlobal = descriptors();
@@ -433,7 +457,9 @@ LRESULT CALLBACK windowProcedure(HWND window, UINT message, WPARAM wParam, LPARA
         if (drag && (GetAsyncKeyState(GetSystemMetrics(SM_SWAPBUTTON) ? VK_RBUTTON : VK_LBUTTON) & 0x8000)) {
             auto *data = new Data(drag);
             DWORD done = DROPEFFECT_NONE;
+            ++looping;
             SHDoDragDrop(window, data, nullptr, DROPEFFECT_COPY, &done);
+            --looping;
             data->Release();
         }
         // Let go (or never begun): the app's window may take drops again. Explorer may still be
