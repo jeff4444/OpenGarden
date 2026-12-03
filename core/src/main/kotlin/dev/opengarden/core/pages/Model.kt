@@ -57,6 +57,12 @@ data class Offer(
     val needs: String? = null,
     /** Extra abilities within the category, by name (see [Abilities]). */
     val abilities: Set<String> = emptySet(),
+    /**
+     * Not shared yet: the person on that device hasn't chosen to share it (a new phone's Photos,
+     * say), whatever its system allows. Asking puts that choice to them. Readiness is then
+     * [Readiness.NEEDS_PERMISSION], which older apps read as before.
+     */
+    val waiting: Boolean = false,
 )
 
 /** The names [Offer.abilities] uses. */

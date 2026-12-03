@@ -111,7 +111,7 @@ internal class Server(
                 // What it takes from them (files sent here) it takes meanwhile.
                 return@mapNotNull if (sharing.waiting(category) && sources.asker != null) {
                     val takes = runCatching { source.abilities() }.getOrDefault(emptySet()).filter { it == Abilities.WRITE }.toSet()
-                    Offer(category, Readiness.NEEDS_PERMISSION, notYet(category), takes)
+                    Offer(category, Readiness.NEEDS_PERMISSION, notYet(category), takes, waiting = true)
                 } else null
             }
             val (readiness, needs) = runCatching { source.readiness() }.getOrDefault(Readiness.READY to null)
@@ -121,10 +121,12 @@ internal class Server(
 
     @Volatile private var lastCatalogue: String? = null
 
-    /** False if it couldn't go: the link isn't one pages may travel on yet. */
+    /**
+     * False if it couldn't go: the link isn't one pages may travel on yet. What one device heard
+     * isn't what all did: a change sent to one as it linked still goes to the others.
+     */
     fun sendCatalogue(to: String): Boolean {
         val text = Wire.json.encodeToString(catalogue())
-        lastCatalogue = text
         return link.send(to, Wire.CATALOGUE, Wire.json.parseToJsonElement(text) as JsonObject)
     }
 

@@ -67,14 +67,14 @@ internal fun Gate(model: DevicePageModel, category: Category, compact: Boolean, 
             if (!compact) PaneHead(PageWords.tab(category), null)
             Empty("${model.name} doesn’t share ${PageWords.tab(category).lowercase()} any more. Its own page has the switch.")
         }
-        offer.readiness == Readiness.NEEDS_PERMISSION -> NeedsPermission(model, category, offer.needs, compact)
+        offer.readiness == Readiness.NEEDS_PERMISSION -> NeedsPermission(model, category, offer.needs, compact, waiting = offer.waiting)
         else -> content()
     }
 }
 
 /** What a tab needs on the device before it can show anything, and the button that asks there. */
 @Composable
-internal fun NeedsPermission(model: DevicePageModel, category: Category, needs: String?, compact: Boolean) {
+internal fun NeedsPermission(model: DevicePageModel, category: Category, needs: String?, compact: Boolean, waiting: Boolean = false) {
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     var asked by remember(model.id, category) { mutableStateOf<String?>(null) }
     var stopping by remember(model.id, category) { mutableStateOf(false) }
@@ -97,7 +97,7 @@ internal fun NeedsPermission(model: DevicePageModel, category: Category, needs: 
                     Icon(tabIcon(category), look.colors.accent, 24.dp)
                 }
                 Say(needs ?: "${PageWords.tab(category)} need a permission on $name", look.type.askHeading, Modifier.semantics { heading() }, align = TextAlign.Center)
-                val asking = asking(model.device.kind, category, name, what, app)
+                val asking = asking(model.device.kind, category, name, what, app, waiting)
                 Say(
                     asking.lead,
                     look.type.note,
@@ -149,11 +149,17 @@ internal class Asking(val lead: String, val asked: String, val steps: List<Strin
 /**
  * How [kind] of device asks for [category]: a phone puts up a notification that opens the switch;
  * a Mac asks with macOS's own question, or opens System Settings where there is no question
- * (Full Disk Access, for Messages).
+ * (Full Disk Access, for Messages). [waiting]: the person there hasn't chosen to share it yet,
+ * which is put to them first (and the system's own question after, if it has one).
  */
-internal fun asking(kind: DeviceKind, category: Category, name: String, what: String, app: String): Asking {
+internal fun asking(kind: DeviceKind, category: Category, name: String, what: String, app: String, waiting: Boolean = false): Asking {
     val notYet = "OpenGarden on $app hasn’t been allowed to ${reach(category)} yet."
     return when {
+        waiting && kind == DeviceKind.PHONE -> Asking(
+            "Your $what on $name aren’t shared with your garden yet. Ask, and a notification on $name lets you choose.",
+            "Asked. Look for the notification on $name.",
+            listOf("A notification from OpenGarden appears on $name.", "Tap it, read what would be shared, then Continue (and Allow, if Android asks).", "The $what show here as soon as they’re shared."),
+        )
         kind == DeviceKind.PHONE -> Asking(
             "$notYet Ask, and a notification on $name takes you straight to the switch.",
             "Asked. Look for the notification on $name.",
