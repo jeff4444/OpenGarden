@@ -103,7 +103,10 @@ class ClipboardSync(private val member: Member, private val local: Local) : Memb
 
     private val sharing = HashSet<String>()
 
-    private class Held(val clip: Clipboard.Clip, val files: List<File>)
+    private class Held(val clip: Clipboard.Clip, val files: List<File>) {
+        /** Each item's own digest ([part]), worked out the first time a copy is held up against them. */
+        val parts: List<String> by lazy { clip.items.mapIndexed { i, item -> part(item, files[i]) } }
+    }
     private class Incoming(val clip: Clipboard.Clip, val files: List<File>, val outputs: List<OutputStream>, val received: LongArray, val digest: MessageDigest)
 
     private val clock = Clipboard.Clock()
@@ -131,13 +134,17 @@ class ClipboardSync(private val member: Member, private val local: Local) : Memb
     /**
      * The platform saw a new copy on this device's clipboard. [items] describe it and [files] hold
      * each item's bytes; the files become this object's to delete. Does nothing if it is what this
-     * device already holds (its own write coming back).
+     * device already holds (its own write coming back), or the same text with fewer of its formats:
+     * a program on Windows that empties the clipboard and puts it back puts back fewer of them.
      */
     fun copied(items: List<Clipboard.Item>, files: List<File>, sensitive: Boolean) {
         val digest = digest(items, files)
+        val text = items.any { it.kind == Clipboard.Kind.TEXT }
+        val parts = if (text) items.mapIndexed { i, item -> part(item, files[i]) } else emptyList()
         val now: Held
         synchronized(this) {
-            val same = digest == held?.clip?.digest || incoming.values.any { it.clip.digest == digest }
+            val fewer = text && held?.parts?.containsAll(parts) == true
+            val same = digest == held?.clip?.digest || fewer || incoming.values.any { it.clip.digest == digest }
             val tooBig = files.size > Clipboard.MAX_FILES || files.sumOf { it.length() } > Clipboard.MAX_BYTES
             if (!enabled || same || tooBig || items.isEmpty()) {
                 files.forEach { it.delete() }
@@ -319,6 +326,9 @@ class ClipboardSync(private val member: Member, private val local: Local) : Memb
         private val json = Json { ignoreUnknownKeys = true }
 
         private fun message(kind: Int, body: String): ByteArray = byteArrayOf(kind.toByte()) + body.toByteArray(Charsets.UTF_8)
+
+        /** Names one item of a copy by what is in it, as [digest] names the whole. */
+        private fun part(item: Clipboard.Item, file: File): String = digest(listOf(item), listOf(file))
 
         /** Names a copy by what is in it, so the same contents are known again wherever they turn up. */
         fun digest(items: List<Clipboard.Item>, files: List<File>): String {

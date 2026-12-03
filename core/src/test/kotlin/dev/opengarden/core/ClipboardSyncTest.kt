@@ -113,6 +113,33 @@ class ClipboardSyncTest {
     }
 
     @Test
+    fun `the same text put back with fewer of its formats is not a new copy, but one of two files is`() {
+        val (pc, pixel) = garden("PC", "Pixel")
+        fun copy(device: Device, vararg items: Pair<Clipboard.Item, ByteArray>) {
+            val files = items.map { (_, bytes) -> File(device.clips, "copied-${Random.nextLong().toULong()}").apply { parentFile.mkdirs(); writeBytes(bytes) } }
+            device.clipboard.copied(items.map { it.first }, files, false)
+        }
+        val plain = Clipboard.Item(Clipboard.Kind.TEXT, "text/plain") to "hello".toByteArray()
+        val rich = Clipboard.Item(Clipboard.Kind.HTML, "text/html") to "<b>hello</b>".toByteArray()
+        copy(pc, plain, rich)
+        eventually("the phone has it") { pixel.written.size == 1 }
+        // Another program empties the PC's clipboard and puts back only the text.
+        copy(pc, plain)
+        Thread.sleep(400)
+        assertEquals(1, pixel.written.size)
+        // Other text still goes out.
+        pc.copy("hello again")
+        eventually("the phone has the new text") { pixel.text == "hello again" }
+
+        val first = Clipboard.Item(Clipboard.Kind.FILE, "text/plain", "a.txt") to "a".toByteArray()
+        val second = Clipboard.Item(Clipboard.Kind.FILE, "text/plain", "b.txt") to "b".toByteArray()
+        copy(pc, first, second)
+        eventually("the phone has both files") { pixel.written.lastOrNull()?.first?.items?.size == 2 }
+        copy(pc, first)
+        eventually("the phone has the one file") { pixel.written.lastOrNull()?.first?.items?.map { it.name } == listOf("a.txt") }
+    }
+
+    @Test
     fun `a device that starts later is not handed what was copied before, only what is copied after`() {
         val (mac, pixel) = garden("Mac", "Pixel")
         mac.copy("copied before the 6a was there")
