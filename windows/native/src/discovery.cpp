@@ -57,6 +57,17 @@ VOID WINAPI resolved(DWORD status, PVOID context, PDNS_SERVICE_INSTANCE instance
             wchar_t text[INET_ADDRSTRLEN];
             if (InetNtopW(AF_INET, &address, text, INET_ADDRSTRLEN)) hosts.Append(JsonValue::CreateStringValue(text));
         }
+        if (instance->ip6Address) {
+            // After IPv4: on some Wi-Fi two devices can't reach each other over IPv4 (no answer
+            // to ARP) but still can over IPv6. Link-local (fe80::/10) needs its network named, so
+            // it is left out; Java would take the name below to its IPv4 address first anyway.
+            const BYTE* bytes = instance->ip6Address->IP6Byte;
+            bool linkLocal = bytes[0] == 0xfe && (bytes[1] & 0xc0) == 0x80;
+            bool unset = true;
+            for (int i = 0; i < 16; i++) unset = unset && bytes[i] == 0;
+            wchar_t text[INET6_ADDRSTRLEN];
+            if (!linkLocal && !unset && InetNtopW(AF_INET6, bytes, text, INET6_ADDRSTRLEN)) hosts.Append(JsonValue::CreateStringValue(text));
+        }
         if (instance->pszHostName && *instance->pszHostName) {
             // The name too: Windows can look it up again by mDNS if the address changes.
             std::wstring host = instance->pszHostName;

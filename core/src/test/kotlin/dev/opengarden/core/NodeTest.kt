@@ -29,8 +29,8 @@ class NodeTest {
     private fun node(garden: Garden, events: Node.Events = object : Node.Events {}) =
         Node(garden, events).also { it.start(); nodes += it }
 
-    private fun eventually(what: String, check: () -> Boolean) {
-        val until = System.currentTimeMillis() + 5_000
+    private fun eventually(what: String, timeoutMs: Long = 5_000, check: () -> Boolean) {
+        val until = System.currentTimeMillis() + timeoutMs
         while (System.currentTimeMillis() < until) {
             if (check()) return
             Thread.sleep(20)
@@ -121,6 +121,18 @@ class NodeTest {
         eventually("the frame arrives") { seen.frames.isNotEmpty() }
         assertEquals(Triple(first.selfId, 16, "copied text"), seen.frames.single())
         assertFalse(a.send("00".repeat(16), 16, "to nobody".toByteArray()))
+    }
+
+    @Test
+    fun `an address that doesn't answer is passed over for the next one found`() {
+        // As on a Wi-Fi where two devices can't reach each other over IPv4 but can over IPv6,
+        // which discovery gives after it: 192.0.2.1 is kept for documentation and never answers.
+        val first = Garden.start(device("A"))
+        val second = first.letIn(device("B"))
+        val a = node(first)
+        val b = node(second)
+        a.found(second.selfId, listOf("192.0.2.1") + here, b.port)
+        eventually("linked at the second address", timeoutMs = 10_000) { a.linked() == setOf(second.selfId) }
     }
 
     @Test

@@ -58,18 +58,34 @@ enum Bonjour {
         }
 
         func netServiceDidResolveAddress(_ sender: NetService) {
-            // IPv4 addresses only: a link-local IPv6 address is no use without its network.
-            var hosts: [String] = []
+            // IPv4 first, then the IPv6 addresses that need no network named: on some Wi-Fi two
+            // devices can't reach each other over IPv4 (no answer to ARP) but still can over IPv6.
+            // Link-local IPv6 (fe80::/10) is no use without its network, so it is left out.
+            var v4: [String] = []
+            var v6: [String] = []
             for data in sender.addresses ?? [] {
                 data.withUnsafeBytes { raw in
-                    guard let base = raw.baseAddress, raw.count >= MemoryLayout<sockaddr_in>.size else { return }
-                    let address = base.assumingMemoryBound(to: sockaddr_in.self).pointee
-                    guard address.sin_family == sa_family_t(AF_INET) else { return }
-                    var ip = address.sin_addr
-                    var text = [CChar](repeating: 0, count: Int(INET_ADDRSTRLEN))
-                    if inet_ntop(AF_INET, &ip, &text, socklen_t(INET_ADDRSTRLEN)) != nil { hosts.append(String(cString: text)) }
+                    guard let base = raw.baseAddress, raw.count >= MemoryLayout<sockaddr>.size else { return }
+                    switch Int32(base.assumingMemoryBound(to: sockaddr.self).pointee.sa_family) {
+                    case AF_INET where raw.count >= MemoryLayout<sockaddr_in>.size:
+                        var ip = base.assumingMemoryBound(to: sockaddr_in.self).pointee.sin_addr
+                        var text = [CChar](repeating: 0, count: Int(INET_ADDRSTRLEN))
+                        if inet_ntop(AF_INET, &ip, &text, socklen_t(INET_ADDRSTRLEN)) != nil { v4.append(String(cString: text)) }
+                    case AF_INET6 where raw.count >= MemoryLayout<sockaddr_in6>.size:
+                        var ip = base.assumingMemoryBound(to: sockaddr_in6.self).pointee.sin6_addr
+                        let first = withUnsafeBytes(of: ip) { ($0[0], $0[1]) }
+                        if first.0 == 0xfe && first.1 & 0xc0 == 0x80 { return }
+                        var text = [CChar](repeating: 0, count: Int(INET6_ADDRSTRLEN))
+                        if inet_ntop(AF_INET6, &ip, &text, socklen_t(INET6_ADDRSTRLEN)) != nil {
+                            let address = String(cString: text)
+                            if address != "::1" && !v6.contains(address) { v6.append(address) }
+                        }
+                    default:
+                        return
+                    }
                 }
             }
+            let hosts = v4 + v6
             var txt: [String: String] = [:]
             if let record = sender.txtRecordData() {
                 for (key, value) in NetService.dictionary(fromTXTRecord: record) { txt[key] = String(data: value, encoding: .utf8) ?? "" }
