@@ -463,7 +463,7 @@ internal class Client(
         writers.execute { kept.keepOverview(device, overview) }
     }
 
-    override fun roots(device: String) = call(device, "files.roots", ListSerializer(Root.serializer())) { keep(device, "roots", ListSerializer(Root.serializer()), it) }
+    override fun roots(device: String) = call(device, "files.roots", ListSerializer(Root.serializer())) { keep(device, ROOTS, ListSerializer(Root.serializer()), it) }
 
     override fun list(device: String, path: String, sort: Sort, cursor: String?) =
         call(device, "files.list", Page.serializer(FileEntry.serializer()), Wire.header("path" to path, "sort" to sort.name.lowercase(), "cursor" to cursor)) {
@@ -606,7 +606,7 @@ internal class Client(
     override fun rcs(device: String) = call(device, "messages.rcs", RcsPairing.serializer().nullable)
     override fun setRcs(device: String, on: Boolean) = call(device, "messages.setRcs", RcsPairing.serializer().nullable, Wire.header("on" to on), SEND_MS)
 
-    override fun keptRoots(device: String) = keptOf(device, "roots", ListSerializer(Root.serializer()))
+    override fun keptRoots(device: String) = keptOf(device, ROOTS, ListSerializer(Root.serializer()))
     override fun keptList(device: String, path: String, sort: Sort) = keptOf(device, "list|$path|$sort", Page.serializer(FileEntry.serializer()))
     override fun keptAlbums(device: String) = keptOf(device, "albums", ListSerializer(Album.serializer()))
     override fun keptPhotos(device: String, album: String?) = keptOf(device, "photos|$album", Page.serializer(Photo.serializer()))
@@ -770,6 +770,12 @@ internal class Client(
         private val EMPTY = JsonObject(emptyMap())
         private val random = SecureRandom()
         const val ASK_MS = 20_000L
+        /**
+         * Where a device's places are kept. Places kept before they said whether they ask (a Mac's
+         * Desktop) read as never asking, and a computer opened the first one straight away, setting
+         * off macOS's question there: those are left where they were, unread.
+         */
+        internal const val ROOTS = "roots.asks"
         /** How long a look waits for its first word back before it is asked again. */
         internal const val AGAIN_MS = 6_000L
         /** Asks that only look, so asking twice does no harm: the ones sent again if lost. */

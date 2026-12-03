@@ -569,6 +569,24 @@ class DevicePagesTest {
     }
 
     @Test
+    fun `places kept before they said whether they ask are left unread`() {
+        val mac = mac()
+        val phone = phone()
+        join(phone, mac)
+        val storage = files(phone)
+        // Kept by an older OpenGarden, whose places didn't say whether they ask: read now, a Mac's
+        // Desktop would seem not to ask, and a computer would open it at once.
+        val old = kotlinx.serialization.json.buildJsonArray {
+            add(kotlinx.serialization.json.buildJsonObject { put("path", kotlinx.serialization.json.JsonPrimitive(storage.documents.path)); put("name", kotlinx.serialization.json.JsonPrimitive("Documents")) })
+        }
+        KeptStore(File(mac.home, "pages/kept")).put(phone.id, "kept|roots", old.toString().toByteArray())
+        assertEquals(null, mac.pages.keptRoots(phone.id))
+        // Asked afresh, they are kept again, and read back.
+        val roots = mac.pages.roots(phone.id).await()
+        eventually("they are kept") { mac.pages.keptRoots(phone.id)?.value == roots }
+    }
+
+    @Test
     fun `a look lost on the way is asked again`() {
         val mac = mac()
         val phone = phone()
