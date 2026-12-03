@@ -178,6 +178,11 @@ internal fun CameraTab(model: DevicePageModel, nav: PageNavigation, compact: Boo
             offer is CameraOffer.Needs -> CameraNote(offer.words, CameraWords.needsLead(model.name), compact)
             else -> CameraNote(CameraWords.offTitle(model.name), CameraWords.OFF_LEAD, compact)
         }
+        // "Use as this computer's camera" left on for this device stays where it can be turned off,
+        // though the camera can't show here now. Decided on opening, so it stays once turned off.
+        val webcam = LocalWebcam.current
+        val armed = remember(model.id, webcam) { webcam?.device == model.id }
+        if (armed) Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { WebcamSwitch(model, live, null, CameraWords.WEBCAM_NOTHING) }
     }
 }
 
@@ -482,9 +487,9 @@ private fun fitted(picture: ImageBitmap, turns: Int, room: Size): Rect {
     return Rect(Offset((room.width - size.width) / 2, (room.height - size.height) / 2), size)
 }
 
-/** "Use as this Mac's camera", where this computer has a [Webcam]: on while this device feeds it. */
+/** "Use as this Mac's camera", where this computer has a [Webcam]: on while this device feeds it. [idle] says why it can't, when it can't. */
 @Composable
-private fun WebcamSwitch(model: DevicePageModel, live: Live, camera: String?) {
+private fun WebcamSwitch(model: DevicePageModel, live: Live, camera: String?, idle: String? = null) {
     val webcam = LocalWebcam.current ?: return
     val scope = rememberCoroutineScope()
     var changes by remember(webcam) { mutableIntStateOf(0) }
@@ -507,6 +512,7 @@ private fun WebcamSwitch(model: DevicePageModel, live: Live, camera: String?) {
             Say(title, look.type.itemStrong, lines = 1)
             val problem = webcam.problem?.takeIf { on && !inUse }
             if (problem != null) Say(problem, look.type.tinyStrong, color = look.colors.danger, lines = 2)
+            else if (on && idle != null) Say(idle, look.type.tinyStrong, color = look.colors.quiet, lines = 2)
             else Say(CameraWords.webcamLine(on, inUse, webcam.user, webcam.name), look.type.tinyStrong, color = if (on) look.colors.accent else look.colors.quiet, lines = 1)
         }
         Toggle(on, title, { want ->

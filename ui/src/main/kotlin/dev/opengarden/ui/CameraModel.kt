@@ -275,6 +275,9 @@ object CameraWords {
     /** The Camera tab's line while the device's camera feeds this computer's: "In use as this Mac’s camera". */
     fun feeding(here: String): String = "In use as ${PageWords.whose(here)} camera"
 
+    /** Under the webcam switch left on while the device's camera can't be used: apps would get no picture. */
+    const val WEBCAM_NOTHING = "No picture until the camera is on there"
+
     /** Above the menu bar card's state: "Pixel 10 Pro as this Mac’s camera". */
     fun asCamera(device: String, here: String): String = "$device as ${PageWords.whose(here)} camera"
 }

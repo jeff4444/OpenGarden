@@ -264,6 +264,8 @@ internal object CameraSamples {
         macPage("mac-camera-narrow", PRO, live(Role.MACBOOK), width = 920, height = 700, webcam = webcam(null)),
         // Its Camera switch off there; a permission still to give.
         macPage("mac-camera-off", PRO, live(Role.MACBOOK, off = setOf(Role.PIXEL_10_PRO))),
+        // Off there, with "Use as this Mac's camera" left on for it: the switch stays to turn off.
+        macPage("mac-camera-off-webcam-on", PRO, live(Role.MACBOOK, off = setOf(Role.PIXEL_10_PRO)), webcam = webcam(PRO, user = null)),
         macPage("mac-camera-needs-dark", PRO, live(Role.MACBOOK, needing = setOf(Role.PIXEL_10_PRO)), dark = true),
         macPage("mac-camera-away", SIX, live(Role.MACBOOK)),
         // The tab in the list, on another tab, while the camera feeds this Mac.
