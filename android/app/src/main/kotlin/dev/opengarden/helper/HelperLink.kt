@@ -472,6 +472,9 @@ class HelperLink(context: Context) {
         publish()
     }
 
+    /** True when the last start failed because the phone no longer accepts this app's key: only pairing again helps. */
+    fun keyRefused(): Boolean = lock.withLock { reason == HelperText.STOPPED_KEY_REFUSED }
+
     /** Starting the helper failed for [why] (in the person's terms), or null: it worked. */
     fun launchResult(why: String?) = lock.withLock {
         reason = why

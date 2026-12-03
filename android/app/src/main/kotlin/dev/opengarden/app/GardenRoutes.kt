@@ -73,6 +73,7 @@ import dev.opengarden.ui.AddView
 import dev.opengarden.helper.HelperLaunch
 import dev.opengarden.helper.HelperLink
 import dev.opengarden.helper.HelperState
+import dev.opengarden.helper.HelperText
 import dev.opengarden.ui.ClipboardRows
 import dev.opengarden.ui.ClipboardSetupScreen
 import dev.opengarden.ui.ClipboardView
@@ -514,7 +515,8 @@ private fun rememberClipboardView(state: Member.State): ClipboardView {
             on = null,
             line = "Not running. Copies from your other devices still arrive.",
             problem = now.reason ?: "It stopped. It starts again by itself when it can; Reconnect tries now.",
-            action = "Reconnect",
+            // A key the phone no longer accepts can't reconnect: only pairing again helps.
+            action = if (now.reason == HelperText.STOPPED_KEY_REFUSED) "Set up again" else "Reconnect",
         )
     }
 }

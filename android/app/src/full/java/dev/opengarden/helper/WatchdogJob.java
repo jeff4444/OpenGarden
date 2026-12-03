@@ -42,23 +42,29 @@ public final class WatchdogJob extends JobService {
         final String tag = boot ? "boot-reconnect: " : "watchdog: ";
         new Thread(() -> {
             boolean ok = false;
+            boolean refused = false;
             try {
                 if (!HelperStore.isSetUp(this)) {
                     ok = true; // nothing to do until setup has been completed
                     return;
                 }
                 int attempts = boot ? 5 : 1;
-                for (int i = 0; i < attempts && !ok && !stopped; i++) {
+                for (int i = 0; i < attempts && !ok && !refused && !stopped; i++) {
                     if (i > 0) Thread.sleep(8_000);
                     ok = Reconnector.ensureRunning(this, false, m -> android.util.Log.i(TAG, tag + m));
+                    // A key the phone no longer accepts stays refused: trying again only wakes the phone for nothing.
+                    refused = !ok && HelperLink.of(this).keyRefused();
                 }
-                android.util.Log.i(TAG, tag + (ok ? "helper is running" : "not yet (is Wireless debugging on?)"));
+                android.util.Log.i(TAG, tag + (ok ? "helper is running"
+                    : refused ? "this phone no longer accepts the key; waiting to be set up again"
+                    : "not yet (is Wireless debugging on?)"));
             } catch (InterruptedException ignored) {
             } catch (Throwable t) {
                 android.util.Log.w(TAG, tag + t.getClass().getSimpleName());
             } finally {
-                // For the boot job, ask for a retry (with backoff) if we could not bring it up.
-                jobFinished(params, boot && !ok);
+                // For the boot job, ask for a retry (with backoff) if we could not bring it up, unless
+                // the phone refused the key: then nothing changes until it is set up again.
+                jobFinished(params, boot && !ok && !refused);
             }
         }, boot ? "boot-reconnect" : "watchdog").start();
         return true; // work continues on the thread
