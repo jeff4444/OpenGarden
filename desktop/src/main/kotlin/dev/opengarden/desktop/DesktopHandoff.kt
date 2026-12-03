@@ -236,6 +236,8 @@ class DesktopHandoff(
                 outputHere = maybe("output"),
                 quieted = maybe("quieted"),
                 holderIsMe = maybe("holderIsMe"),
+                // Since the last click, tap or key: a native layer that can't tell says nothing.
+                sincePressed = message["sincePress"]?.jsonPrimitive?.doubleOrNull?.toLong(),
             ),
             now,
         )

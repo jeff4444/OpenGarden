@@ -133,6 +133,13 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
         val quieted: Boolean? = null,
         /** [holder] is this device: for a platform that knows its own Bluetooth address (a Mac, a PC). */
         val holderIsMe: Boolean? = null,
+        /**
+         * How long since the person last pressed something here: a click, a tap, a key. Moving the
+         * pointer or scrolling isn't pressing: a video that plays when the pointer rests on it
+         * (YouTube's previews) isn't the person pressing play. Null when the platform can't tell;
+         * [sinceTouched] stands in for it then.
+         */
+        val sincePressed: Long? = null,
     )
 
     /**
@@ -200,6 +207,8 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
     private val overrule = Handoff.Overrule()
 
     private var was: Seen? = null
+    /** When the person pressed something here lately, oldest first ([Seen.sincePressed]). */
+    private val presses = ArrayDeque<Long>()
     private var playingSince = 0L
     private var wornSince = 0L
     private var silentSince = 0L
@@ -449,6 +458,12 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
             if (seen.here) arrived(now) else if (before != null && !taking) lost(seen, now)
         }
         if (seen.here) lastHereAt = now
+        // Each press, once: the same press reads a few milliseconds apart from one look to the next.
+        seen.sincePressed?.takeIf { it <= PRESSES_KEPT }?.let { ago ->
+            val at = now - ago
+            if (presses.isEmpty() || at - presses.last() > SAME_PRESS) presses.addLast(at)
+        }
+        while (presses.isNotEmpty() && now - presses.first() > PRESSES_KEPT) presses.removeFirst()
         if (seen.playing && before?.playing != true) {
             playingSince = now
             // Just after the earbuds left, a sound here is their aftermath, not the person: Chrome
@@ -645,6 +660,13 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
 
         val since = maxOf(playingSince, wornSince)
         val touchedAt = now - seen.sinceTouched
+        // Where the platform can tell, only pressing something starts a sound: on a Mac (3 Dec)
+        // YouTube's preview of a video the pointer rested on played 1.5 s under a moving pointer,
+        // which read as the person starting it, and took the AirPods from the 10 Pro mid-song.
+        val startedAt = seen.sincePressed?.let { now - it } ?: touchedAt
+        // Interrupting a device that plays takes a press just before the sound began, not one a
+        // while before: opening the page (a click) comes a few seconds before its preview plays.
+        val pressedToStart = seen.sincePressed?.let { presses.any { it - since in -Handoff.PRESSED_WITHIN..Handoff.PRESSED_AFTER } }
         // Which member the earbuds themselves say they're with, when they say and it told us its
         // name for them. When they name a device that hasn't (a member this one can't hear, a
         // computer outside the garden), nothing is known of what it's doing: a PC doesn't even
@@ -670,7 +692,8 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
             },
             soundHere = seen.playing && armed,
             soundFor = now - since,
-            startedByPerson = touchedAt - since > -Handoff.STARTED_WITHIN,
+            startedByPerson = startedAt - since > -Handoff.STARTED_WITHIN,
+            pressedToStart = pressedToStart,
             soundIsMedia = seen.media,
             inUse = seen.sinceTouched < IN_USE_NOW,
             overruled = overrule.active(now),
@@ -1232,6 +1255,13 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
             } ?: ""),
             if (seen.playing) "sound here for ${(now - playingSince) / 1000.0} s" else "silent here",
             "touched ${seen.sinceTouched / 1000} s ago",
+            // When the last press came, against when the sound here began.
+            seen.sincePressed?.let { ago ->
+                val at = now - ago
+                if (ago > PRESSES_KEPT) "not pressed lately"
+                else if (seen.playing) "pressed %.1f s %s it began".format(java.util.Locale.ROOT, kotlin.math.abs(playingSince - at) / 1000.0, if (at <= playingSince) "before" else "after")
+                else "pressed ${ago / 1000} s ago"
+            },
             if (seen.callHere) "call here" else null,
             others,
         ).filterNotNull().joinToString(", ")
@@ -1374,6 +1404,10 @@ class HandoffEngine(private val self: DeviceKind, private val hands: Hands, @Vol
         const val TAKE_BACK_WITHIN = 30_000L
         /** ...once the device that took them has done nothing with them for this long. */
         const val TAKE_BACK_AFTER = 3_000L
+        /** Presses are remembered this long ([Seen.sincePressed]). */
+        private const val PRESSES_KEPT = 60_000L
+        /** Two presses read this close together are one. */
+        private const val SAME_PRESS = 150L
         /** After the person sent them away from this device by hand, it doesn't connect them by itself for this long. */
         const val MANUAL_FOR = 5 * 60_000L
         /** A take that said it worked must have landed within this. */

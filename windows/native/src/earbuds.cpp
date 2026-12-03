@@ -1956,6 +1956,45 @@ void watchRadio() {
     });
 }
 
+// ---- Presses ----
+
+// When the person last pressed something on this PC (GetTickCount64; 0: not since starting): a
+// click of any mouse button, a key, a media key. Moving the pointer and scrolling aren't presses:
+// a video that plays when the pointer rests on it (YouTube's previews) isn't the person pressing
+// play, and mustn't take the earbuds from a device that is playing (a Mac did, 3 Dec).
+std::atomic<ULONGLONG> pressedAt{0};
+// Windows lets this window see presses made anywhere (raw input, "input sink"): no hook, no permission.
+bool pressesWatched = false;
+
+void watchPresses() {
+    if (pressesWatched) return;
+    RAWINPUTDEVICE devices[3] = {
+        {0x01, 0x02, RIDEV_INPUTSINK, window()}, // mice
+        {0x01, 0x06, RIDEV_INPUTSINK, window()}, // keyboards
+        {0x0C, 0x01, RIDEV_INPUTSINK, window()}, // media keys (consumer controls)
+    };
+    if (!RegisterRawInputDevices(devices, 3, sizeof(RAWINPUTDEVICE))) {
+        log(L"earbuds: can't see presses (" + std::to_wstring(GetLastError()) + L"); any input counts");
+        return;
+    }
+    pressesWatched = true;
+    onMessage(WM_INPUT, [](WPARAM, LPARAM l) {
+        UINT size = 0;
+        auto handle = reinterpret_cast<HRAWINPUT>(l);
+        if (GetRawInputData(handle, RID_INPUT, nullptr, &size, sizeof(RAWINPUTHEADER)) != 0 || size == 0) return;
+        std::vector<BYTE> buffer(size);
+        if (GetRawInputData(handle, RID_INPUT, buffer.data(), &size, sizeof(RAWINPUTHEADER)) == static_cast<UINT>(-1)) return;
+        auto const* input = reinterpret_cast<RAWINPUT const*>(buffer.data());
+        constexpr USHORT downs = RI_MOUSE_LEFT_BUTTON_DOWN | RI_MOUSE_RIGHT_BUTTON_DOWN | RI_MOUSE_MIDDLE_BUTTON_DOWN |
+            RI_MOUSE_BUTTON_4_DOWN | RI_MOUSE_BUTTON_5_DOWN;
+        bool press = false;
+        if (input->header.dwType == RIM_TYPEMOUSE) press = (input->data.mouse.usButtonFlags & downs) != 0;
+        else if (input->header.dwType == RIM_TYPEKEYBOARD) press = (input->data.keyboard.Flags & RI_KEY_BREAK) == 0;
+        else if (input->header.dwType == RIM_TYPEHID) press = true; // a media key's report (pressed or let go)
+        if (press) pressedAt = GetTickCount64();
+    });
+}
+
 // ---- Reporting ----
 
 void report() {
@@ -2052,6 +2091,11 @@ void report() {
     LASTINPUTINFO input{sizeof(LASTINPUTINFO)};
     double idle = GetLastInputInfo(&input) ? static_cast<double>(GetTickCount() - input.dwTime) : 0;
     putNumber(seen, L"sinceInput", idle);
+    // Since the last click or key (not a move of the pointer): only when Windows lets this see them.
+    if (pressesWatched) {
+        ULONGLONG at = pressedAt.load();
+        putNumber(seen, L"sincePress", at ? static_cast<double>(GetTickCount64() - at) : 86400000.0);
+    }
     say(L"earbuds.seen", seen);
 }
 
@@ -2108,6 +2152,7 @@ void registerEarbuds() {
             micForCall = !observing && !readMicFile().empty();
             watchRadio();
             startWatching();
+            watchPresses();
             every(100, report);
             every(2000, [] {
                 refreshOutputs();

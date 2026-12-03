@@ -30,6 +30,9 @@ class HandoffEngineTest {
         var holderIsMe: Boolean? = null
         var linkUp: Boolean? = null
         var audioUp: Boolean? = null
+        /** The platform tells a press (a click, a key) from moving the pointer, as a Mac and a PC do. */
+        var tellsPresses = false
+        var pressedAt = Long.MIN_VALUE / 4
         val engine = HandoffEngine(kind, this, settings)
 
         override fun take() { did += "take" }
@@ -45,10 +48,13 @@ class HandoffEngineTest {
             repeat((ms / 100).toInt()) {
                 now += 100
                 during()
-                engine.tick(HandoffEngine.Seen(here, if (heardEarbuds) 100 else null, worn, host, playing, now - touchedAt, callHere, media = playing && media, holder = holder, linkUp = linkUp, audioUp = audioUp, holderIsMe = holderIsMe), now)
+                engine.tick(HandoffEngine.Seen(here, if (heardEarbuds) 100 else null, worn, host, playing, now - touchedAt, callHere, media = playing && media, holder = holder, linkUp = linkUp, audioUp = audioUp, holderIsMe = holderIsMe,
+                    sincePressed = if (tellsPresses) now - pressedAt else null), now)
             }
         }
         fun touch() { touchedAt = now }
+        /** A click or a key: touching too. */
+        fun press() { pressedAt = now; touchedAt = now }
         fun play() { playing = true }
         fun connected() { here = true; engine.takeEnded(true) }
         fun holderSays(state: Beacon.State?, kind: DeviceKind = DeviceKind.PHONE) = engine.heard("other", kind, state, now)
@@ -134,6 +140,62 @@ class HandoffEngineTest {
         pass(300, during = { holderSays(Beacon.State.BUSY) })
         assertTrue(took())
         assertTrue(did.indexOf("say TAKING") in 0 until did.indexOf("take"))
+    }
+
+    @Test
+    fun `a video that plays when the pointer rests on it doesn't take them from a playing device`() = with(Device()) {
+        // mbp, 3 Dec 12:20: Jeff opened YouTube while the 10 Pro played music; a video's preview
+        // played under the moving pointer, read as him starting it ("touched 0 s ago"), and the
+        // Mac took the AirPods mid-song.
+        tellsPresses = true
+        host = PLAYING
+        pass(500, during = { holderSays(Beacon.State.BUSY) })
+        press() // opens the page
+        pass(3_000, during = { touch(); holderSays(Beacon.State.BUSY) })
+        play() // the preview, the pointer resting on it and moving on
+        pass(10_000, during = { touch(); holderSays(Beacon.State.BUSY) })
+        assertFalse(took())
+        assertFalse("say TAKING" in did)
+    }
+
+    @Test
+    fun `pressing play still takes them from a playing device, and so does a press a moment after the sound is first seen`() {
+        with(Device()) {
+            tellsPresses = true
+            host = PLAYING
+            pass(500, during = { holderSays(Beacon.State.BUSY) })
+            press()
+            pass(1_200, during = { touch(); holderSays(Beacon.State.BUSY) }) // a video page opening
+            play()
+            pass(1_400, during = { touch(); holderSays(Beacon.State.BUSY) })
+            assertFalse(took())
+            pass(300, during = { holderSays(Beacon.State.BUSY) })
+            assertTrue(took())
+            assertTrue(did.indexOf("say TAKING") in 0 until did.indexOf("take"))
+        }
+        with(Device()) {
+            tellsPresses = true
+            host = PLAYING
+            pass(500, during = { holderSays(Beacon.State.BUSY) })
+            play()
+            pass(300, during = { holderSays(Beacon.State.BUSY) })
+            press() // seen pressed only at the next look after the sound began
+            pass(2_000, during = { holderSays(Beacon.State.BUSY) })
+            assertTrue(took())
+        }
+    }
+
+    @Test
+    fun `a press long after the sound began doesn't let it interrupt a playing device`() = with(Device()) {
+        // A preview playing, then a click on its menu ("Watch later") while it plays.
+        tellsPresses = true
+        host = PLAYING
+        pass(500, during = { holderSays(Beacon.State.BUSY) })
+        play()
+        pass(4_000, during = { touch(); holderSays(Beacon.State.BUSY) })
+        press()
+        pass(5_000, during = { holderSays(Beacon.State.BUSY) })
+        assertFalse(took())
     }
 
     @Test

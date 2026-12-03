@@ -107,6 +107,14 @@ object Handoff {
         /** The person started that sound: they touched this device just before it began, or since. */
         val startedByPerson: Boolean = false,
         /**
+         * They pressed something (a click, a tap, a key) at most [PRESSED_WITHIN] before the sound
+         * began, or a moment after. Only that lets it interrupt a device that is playing: a page's
+         * preview plays when the pointer rests on a video, a few seconds after the click that
+         * opened the page. Null when the device can't tell a press from moving the pointer:
+         * [startedByPerson] stands alone then.
+         */
+        val pressedToStart: Boolean? = null,
+        /**
          * The sound is known to be media: a player's or a browser's, not a notification's or an
          * app's chime. Only then does a touch just before it make it take at once; a device that
          * can't tell says false, and its sounds must last [SUSTAIN_OTHERWISE] first.
@@ -154,6 +162,15 @@ object Handoff {
     const val SUSTAIN_OTHERWISE = 1_500L
     /** A touch this close before a sound began counts as starting it. */
     const val STARTED_WITHIN = 5_000L
+    /**
+     * To interrupt a device that is playing, a press must come at most this long before the sound
+     * began: a click on play, a key, a video opened from a list. Opening YouTube and resting the
+     * pointer on a video starts its preview only after the page has loaded and the pointer has
+     * rested a moment, a few seconds after the click.
+     */
+    const val PRESSED_WITHIN = 2_500L
+    /** ...or at most this long after it was first seen: a look at this device comes every so often. */
+    const val PRESSED_AFTER = 1_000L
     /** A device says it is in use for this long after the last touch... */
     const val IN_USE_FOR = 10_000L
     /** ...and offers the earbuds ("away") only once it has also been silent this long: a press on a stem may be about to resume what was paused there. */
@@ -177,7 +194,7 @@ object Handoff {
             Host.ON_CALL -> Decision.Leave(Why.HOST_ON_CALL)
             Host.PLAYING -> when {
                 !settings.takeFromBusy -> Decision.Leave(Why.HOST_PLAYING)
-                !now.startedByPerson -> Decision.Leave(Why.NOT_STARTED_BY_PERSON)
+                !now.startedByPerson || now.pressedToStart == false -> Decision.Leave(Why.NOT_STARTED_BY_PERSON)
                 now.overruled -> Decision.Leave(Why.OVERRULED)
                 else -> after(SUSTAIN_OTHERWISE, now, Why.NEWEST_PLAY, interrupting = true)
             }

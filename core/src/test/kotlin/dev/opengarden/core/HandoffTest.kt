@@ -66,6 +66,17 @@ class HandoffTest {
     }
 
     @Test
+    fun aSoundStartedOnlyByMovingThePointerNeverInterruptsAPlayingDevice() {
+        // A preview that plays where the pointer rests: touched, but nothing pressed just before.
+        val hovered = elsewhere(Host.PLAYING).copy(soundHere = true, startedByPerson = true, pressedToStart = false, soundFor = 10_000)
+        assertEquals(Decision.Leave(Why.NOT_STARTED_BY_PERSON), Handoff.decide(hovered))
+        // The same sound with the other device idle still moves them, once it has lasted.
+        val idle = elsewhere(Host.IDLE).copy(soundHere = true, startedByPerson = false, pressedToStart = false, soundIsMedia = true)
+        assertTrue(Handoff.decide(idle.copy(soundFor = 1_000)) is Decision.Wait)
+        assertEquals(Decision.Take(Why.SOUND_LASTED), Handoff.decide(idle.copy(soundFor = 1_500)))
+    }
+
+    @Test
     fun aCallIsNeverInterrupted() {
         val pressed = elsewhere(Host.ON_CALL).copy(soundHere = true, startedByPerson = true, soundFor = 60_000)
         assertEquals(Decision.Leave(Why.HOST_ON_CALL), Handoff.decide(pressed))

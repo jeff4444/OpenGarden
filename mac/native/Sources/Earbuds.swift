@@ -96,6 +96,20 @@ final class Earbuds: NSObject {
         mediaApps.contains { app == $0 || app.hasPrefix($0 + ".") || app.hasPrefix($0) }
     }
 
+    /// What a press is: a click (any button, a tap on the trackpad), a key, or a media key (play,
+    /// volume: "system defined"). Moving the pointer and scrolling aren't: a video that plays when
+    /// the pointer rests on it, as YouTube's previews do, isn't the person pressing play.
+    private static let pressTypes: [CGEventType] = [.leftMouseDown, .rightMouseDown, .otherMouseDown, .keyDown] +
+        [CGEventType(rawValue: 14)].compactMap { $0 }
+
+    /// The most any "since" is said to be, in seconds (a day): never pressed reads as that.
+    private static let longAgo: Double = 86_400
+
+    /// Seconds since the person last pressed something on this Mac (see [pressTypes]).
+    static func sincePress() -> Double {
+        pressTypes.map { CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: $0) }.min() ?? longAgo
+    }
+
     /// What plays here: whether anything the person might be playing, and whether it is media.
     static func sounding() -> (playing: Bool, media: Bool) {
         let apps = Audio.playingApps().filter { !ignoredApps.contains($0) }
@@ -272,6 +286,7 @@ final class Earbuds: NSObject {
         // Since the last key press, click or move of the pointer on this Mac.
         let idle = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!)
         seen["sinceInput"] = Int(idle * 1000)
+        seen["sincePress"] = Int(min(Self.sincePress(), Self.longAgo) * 1000)
         Bridge.say("earbuds.seen", seen)
     }
 
