@@ -109,6 +109,9 @@ internal object AppKit {
     /** The windows [HERE] moved, by address, with the collection behavior each had before. Touched on the main thread only. */
     private val moved = HashMap<Long, Long>()
 
+    /** Whether a [SETTLE] is on its way. Main thread only. */
+    private var settling = false
+
     /** The app's windows, from AppKit: called on the main thread. */
     private fun windows(app: MemorySegment): List<MemorySegment> {
         val list = sendForObject?.invokeWithArguments(app, sel("windows")) as MemorySegment? ?: return emptyList()
@@ -156,26 +159,41 @@ internal object AppKit {
                     val can = sendAsking?.invokeWithArguments(app, sel("respondsToSelector:"), sel("yieldActivationToApplication:")) as Boolean? ?: false
                     if (other != null && other.address() != 0L && can) sendWithObject?.invokeWithArguments(app, sel("yieldActivationToApplication:"), other)
                 }
-                // A window left on another Space (another app's full-screen one, where it opened
-                // while the app was in the menu bar only) comes to the one the person is on:
-                // macOS moves a window that may go to the active Space when it is ordered front.
-                // Then the app comes forward, with its window already here.
+                // A window left on another Space (another app's full-screen one, where it opened)
+                // comes to the one the person is on: macOS moves a window that may go to the
+                // active Space when it is ordered front. Then the app comes forward, with its
+                // window already here. A window already here is left as it is.
                 HERE -> {
+                    var any = false
                     for (window in windows(app)) {
                         if (sendForYesNo?.invokeWithArguments(window, sel("isVisible")) != true) continue
                         if (sendForYesNo?.invokeWithArguments(window, sel("isOnActiveSpace")) == true) continue
                         val style = sendForNumber?.invokeWithArguments(window, sel("styleMask")) as Long? ?: continue
                         if (style and TITLED == 0L || style and FULL_SCREEN != 0L) continue
-                        val behavior = sendForNumber?.invokeWithArguments(window, sel("collectionBehavior")) as Long? ?: continue
-                        if (behavior and (ALL_SPACES or TO_ACTIVE_SPACE) != 0L) continue
-                        moved[window.address()] = behavior
-                        sendWithFlags?.invokeWithArguments(window, sel("setCollectionBehavior:"), behavior or TO_ACTIVE_SPACE)
+                        if (window.address() !in moved) {
+                            val behavior = sendForNumber?.invokeWithArguments(window, sel("collectionBehavior")) as Long? ?: continue
+                            if (behavior and (ALL_SPACES or TO_ACTIVE_SPACE) != 0L) continue
+                            moved[window.address()] = behavior
+                            sendWithFlags?.invokeWithArguments(window, sel("setCollectionBehavior:"), behavior or TO_ACTIVE_SPACE)
+                        }
                         sendWithObject?.invokeWithArguments(window, sel("orderFront:"), MemorySegment.NULL)
+                        any = true
                     }
-                    sendWithYesNo?.invokeWithArguments(app, sel("activateIgnoringOtherApps:"), true)
+                    if (any) {
+                        sendWithYesNo?.invokeWithArguments(app, sel("activateIgnoringOtherApps:"), true)
+                        if (!settling) {
+                            settling = true
+                            java.util.Timer("settle", true).schedule(object : java.util.TimerTask() {
+                                override fun run() {
+                                    onMain(SETTLE)
+                                }
+                            }, 1_500)
+                        }
+                    }
                 }
                 // Once moved, each goes back to how macOS had it (only windows still open are touched).
                 SETTLE -> {
+                    settling = false
                     for (window in windows(app)) {
                         val behavior = moved[window.address()] ?: continue
                         sendWithFlags?.invokeWithArguments(window, sel("setCollectionBehavior:"), behavior)
@@ -215,14 +233,9 @@ internal object AppKit {
         onMain(FORWARD)
     }
 
-    /** Brings the app's window to the Space the person is on, and the app to the front. */
+    /** Brings a window of the app that is on another Space to the one the person is on, and the app to the front; nothing if none is. */
     fun bringHere() {
         onMain(HERE)
-        java.util.Timer("settle", true).schedule(object : java.util.TimerTask() {
-            override fun run() {
-                onMain(SETTLE)
-            }
-        }, 1_500)
     }
 
     /**

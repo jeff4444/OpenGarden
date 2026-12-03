@@ -203,9 +203,11 @@ interface Host {
     fun comeForward() {}
 
     /**
-     * The person asked for the garden window: it comes to where they are and to the front. On a
-     * Mac that is the Space they are on, even if the window was left on another (it opens on
-     * another app's full-screen Space when that is where the person was).
+     * The garden window comes to where the person is, if it was left elsewhere: on a Mac, the
+     * Space they are on (it opens on another app's full-screen Space when that is where the
+     * person was, and macOS may then take them to the desktop without it). Nothing if it is
+     * already there. Asked each time the person asks for the window, and for a moment after it
+     * opens.
      */
     fun bringHere() {}
 

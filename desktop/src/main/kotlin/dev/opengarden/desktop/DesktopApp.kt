@@ -435,6 +435,15 @@ fun desktopApp(host: Host, args: Array<String>) {
                     }
                     window.toFront()
                 }
+                // Just opened from another app's full-screen Space, the window lands there, and macOS
+                // then takes the person to the desktop without it: for two seconds it follows them.
+                LaunchedEffect(ready) {
+                    if (!ready) return@LaunchedEffect
+                    repeat(20) {
+                        delay(100)
+                        host.bringHere()
+                    }
+                }
                 if (debug) {
                     // For tests: writes the window's own picture to window.png when a file named "snap" appears beside the garden.
                     LaunchedEffect(Unit) {
