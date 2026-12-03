@@ -462,28 +462,43 @@ internal class Client(
         return picture(device, "thumb|file|${entry.path}|${entry.modified}|${entry.size}|$size", "files.thumb", Wire.header("path" to entry.path, "size" to size))
     }
 
+    /**
+     * Files being opened now, by where their copy goes: a second open of the same file (a
+     * double-click) waits for the first rather than pulling into the same partial copy, which
+     * left one of them with "It couldn't be saved here" and could mix the two (finding 5).
+     */
+    private val opening = ConcurrentHashMap<File, CompletableFuture<File>>()
+
     override fun open(device: String, entry: FileEntry): CompletableFuture<File> {
         if (entry.folder) return failed(ServiceError(ServiceError.Code.NOT_FOUND, "Only files can be opened."))
         val dir = File(opened, Wire.sha("$device|${entry.path}".toByteArray()).take(16))
         val file = File(dir, Names.safe(entry.name))
+        opening[file]?.let { return it }
         if (file.exists() && file.length() == entry.size && file.lastModified() / 1000 == entry.modified / 1000) return done(file)
         if (!link.linked(device)) return failed(away(device))
+        val out = CompletableFuture<File>()
+        opening.putIfAbsent(file, out)?.let { return it }
+        fun finish(result: File?, error: Throwable?) {
+            opening.remove(file, out)
+            if (result != null) out.complete(result) else out.completeExceptionally(error)
+        }
         dir.mkdirs()
         val partial = File(dir, ".${file.name}.part").apply { delete() }
-        val out = CompletableFuture<File>()
-        pull(device, Remote.FileAt(entry.path), partial, entry.size, entry.modified, prefix = null, progress = {}).done.whenComplete { _, error ->
+        val pulling = runCatching { pull(device, Remote.FileAt(entry.path), partial, entry.size, entry.modified, prefix = null, progress = {}).done }
+            .getOrElse { finish(null, it); return out }
+        pulling.whenComplete { _, error ->
             if (error != null) {
                 partial.delete()
-                out.completeExceptionally(shown(error, device))
+                finish(null, shown(error, device))
                 return@whenComplete
             }
             file.delete()
             if (!partial.renameTo(file)) {
-                out.completeExceptionally(ServiceError(ServiceError.Code.FAILED, "It couldn't be saved here."))
+                finish(null, ServiceError(ServiceError.Code.FAILED, "It couldn't be saved here."))
                 return@whenComplete
             }
             if (entry.modified > 0) file.setLastModified(entry.modified)
-            out.complete(file)
+            finish(file, null)
         }
         return out
     }

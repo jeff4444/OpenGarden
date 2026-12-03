@@ -155,6 +155,9 @@ class DevicePagesTest {
         val photos = catalogue.offer(Category.PHOTOS)!!
         assertEquals(Readiness.NEEDS_PERMISSION, photos.readiness)
         assertEquals("Photos aren't shared from Pixel 10 Pro yet", photos.needs)
+        // Said as not shared yet, not as a permission the phone lacks.
+        assertTrue(photos.waiting)
+        assertFalse(catalogue.offer(Category.OVERVIEW)!!.waiting)
         // What it takes from the others it says it takes; what it shows waits.
         assertEquals(setOf(Abilities.WRITE), photos.abilities)
         assertEquals(setOf(Abilities.WRITE), catalogue.offer(Category.FILES)!!.abilities)
@@ -542,6 +545,26 @@ class DevicePagesTest {
         assertEquals("Look", messages.sent.single().first)
         assertContentEquals(picture.readBytes(), messages.sent.single().second.single())
         assertTrue(File(phone.home, "pages/spool").walk().none { it.isFile }, "the spooled picture is gone once sent")
+    }
+
+    @Test
+    fun `a file opened twice at once comes whole to both`() {
+        val mac = mac()
+        val phone = phone()
+        join(phone, mac)
+        val storage = files(phone)
+        val bytes = Random(5).nextBytes(3 * 1024 * 1024)
+        File(storage.documents, "plans.pdf").writeBytes(bytes)
+        storage.slowMs = 5
+        val entry = mac.pages.list(phone.id, storage.documents.path).await().items.single()
+        // A double-click: the second open comes while the first is still on its way.
+        val first = mac.pages.open(phone.id, entry)
+        val second = mac.pages.open(phone.id, entry)
+        assertContentEquals(bytes, first.await().readBytes())
+        assertContentEquals(bytes, second.await().readBytes())
+        assertEquals(first.await(), second.await())
+        // Once it is here, the copy is used again.
+        assertEquals(first.await(), mac.pages.open(phone.id, entry).await())
     }
 
     // ---- Transfers ----------------------------------------------------------------------------
