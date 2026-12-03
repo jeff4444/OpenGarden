@@ -79,28 +79,35 @@ internal fun FilesTab(model: DevicePageModel, nav: PageNavigation, compact: Bool
                 }
             }
             is Load.Ready -> {
-                // A computer always has a folder open: the first place, until another is chosen.
-                if (!compact && nav.folder.isEmpty() && roots.value.isNotEmpty()) nav.folder = listOf(roots.value.first())
-                if (compact && nav.folder.isEmpty()) PlacesList(model, nav, roots.value) else Folder(model, nav, roots.value, compact)
+                // A computer has a folder open: the first place, until another is chosen. Not one its
+                // system asks about first (a Mac's Desktop): its places show then, as on a phone,
+                // so the person there isn't asked before anyone here picked that folder.
+                val opening = roots.value.firstOrNull()?.takeIf { !it.asks }
+                if (!compact && nav.folder.isEmpty() && opening != null) nav.folder = listOf(opening)
+                if (nav.folder.isEmpty()) PlacesList(model, nav, roots.value, compact) else Folder(model, nav, roots.value, compact)
             }
         }
     }
 }
 
-/** A phone's first Files screen: the device's places, and its newest files. */
+/**
+ * A phone's first Files screen, and a computer's whose first place asks first: the device's places,
+ * and its newest files. Places that ask aren't looked in until picked.
+ */
 @Composable
-private fun PlacesList(model: DevicePageModel, nav: PageNavigation, roots: List<Root>) {
+private fun PlacesList(model: DevicePageModel, nav: PageNavigation, roots: List<Root>, compact: Boolean) {
     val files = model.files
-    LaunchedEffect(roots) { files.findRecent(roots) }
+    LaunchedEffect(roots) { files.findRecent(roots.filter { !it.asks }) }
     val scroll = rememberScrollState()
     Column(Modifier.fillMaxSize().verticalScroll(scroll), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        if (!compact) PaneHead("Files", null)
         if (!model.device.here) AwayCard(model.name, PageWords.awayTab(Category.FILES, model.overview?.at?.takeIf { it > 0 }?.let { PageWords.moment(it) }))
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             GroupHead(PageWords.storageName(model.device.kind), Modifier.padding(start = 6.dp))
             Card {
                 roots.forEachIndexed { index, root ->
                     if (index > 0) Hairline(inset = 60.dp)
-                    val total = (files.listing(root.path).total ?: files.listing(root.path).items.size.takeIf { files.listing(root.path).state is Load.Ready })
+                    val total = if (root.asks) null else files.listing(root.path).let { listing -> listing.total ?: listing.items.size.takeIf { listing.state is Load.Ready } }
                     Pressable({ nav.folder = listOf(root) }, RoundedCornerShape(0.dp), look.colors.card, Modifier.fillMaxWidth().height(56.dp), gives = false, align = Alignment.CenterStart) {
                         Row(Modifier.padding(start = 16.dp, end = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             FileMark(FileEntry(root.path, root.name, folder = true), null)

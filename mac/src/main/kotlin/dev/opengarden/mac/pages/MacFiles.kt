@@ -81,7 +81,7 @@ class MacFiles(
     }
 
     // Desktop, Documents and Downloads are always there on a Mac, and aren't looked at to see.
-    override fun roots(): List<Root> = places.filter { (path, name) -> name in GUARDED || Files.isDirectory(path) }.map { (path, name) -> Root(path.toString(), name) }
+    override fun roots(): List<Root> = places.filter { (path, name) -> name in GUARDED || Files.isDirectory(path) }.map { (path, name) -> Root(path.toString(), name, asks = name in GUARDED) }
 
     override fun list(path: String, sort: Sort, cursor: String?, limit: Int): Page<FileEntry> {
         val folder = place(path)

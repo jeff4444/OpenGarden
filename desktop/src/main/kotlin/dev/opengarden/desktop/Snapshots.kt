@@ -571,6 +571,10 @@ object Samples {
         Sample("pc-page-phone-files", 1200, 780) {
             Page(pages(), PRO, Category.FILES) { DesktopGardenScreen(pcPagesGarden, Place.Device(PRO), {}, noAdd, {}) }
         },
+        // A Mac's files from the PC: its Desktop asks there first, so its places show, nothing opened.
+        Sample("pc-page-mac-files", 1200, 780) {
+            Page(pages(), MAC, Category.FILES) { DesktopGardenScreen(pcPagesGarden, Place.Device(MAC), {}, noAdd, {}) }
+        },
         Sample("pc-this-pc-page", 1200, 780) {
             Page(pages(), PC, Category.OVERVIEW) { DesktopGardenScreen(pcPagesGarden, Place.Device(PC), {}, noAdd, {}, atLogin = true) }
         },

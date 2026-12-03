@@ -175,7 +175,7 @@ class FakeDevicePages(
 
     override fun roots(device: String): CompletableFuture<List<Root>> = answer(device, Category.FILES, kept = true) {
         when (role(device)) {
-            Role.MACBOOK -> listOf(Root("~/Desktop", "Desktop"), Root("~/Documents", "Documents"), Root("~/Downloads", "Downloads"))
+            Role.MACBOOK -> listOf(Root("~/Desktop", "Desktop", asks = true), Root("~/Documents", "Documents", asks = true), Root("~/Downloads", "Downloads", asks = true))
             Role.ZEPHYRUS -> listOf(Root("C:/Users/jeff/Desktop", "Desktop"), Root("C:/Users/jeff/Documents", "Documents"), Root("C:/Users/jeff/Downloads", "Downloads"), Root("C:/Users/jeff/Pictures", "Pictures"))
             else -> listOf("Download", "DCIM", "Documents", "Pictures", "Music", "Movies", "Recordings").map { Root("/storage/emulated/0/$it", it) }
         }

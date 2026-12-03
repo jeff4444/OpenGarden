@@ -137,9 +137,13 @@ enum class MediaAction { @SerialName("play") PLAY, @SerialName("pause") PAUSE, @
 
 // ---- Files ---------------------------------------------------------------------------------------
 
-/** A place a device offers to browse: "Download", "Documents", "Desktop". */
+/**
+ * A place a device offers to browse: "Download", "Documents", "Desktop". [asks] when the device's
+ * system asks its person before an app may look there (a Mac's Desktop, Documents and Downloads),
+ * so nothing opens it until the person picks it.
+ */
 @Serializable
-data class Root(val path: String, val name: String)
+data class Root(val path: String, val name: String, val asks: Boolean = false)
 
 @Serializable
 enum class Sort { @SerialName("name") NAME, @SerialName("modified") MODIFIED, @SerialName("size") SIZE }
