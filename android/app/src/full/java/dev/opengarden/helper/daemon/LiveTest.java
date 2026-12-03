@@ -57,6 +57,8 @@ import dev.opengarden.core.SecureChannel;
  *
  * Actions, each at a second from the start: tap:X,Y  swipe:X1,Y1,X2,Y2  scroll:DY  nav:home|back|recents
  * key:CODE  type:WORD  switch:JSON  divert:on|off  pause:on|off  keyframe  bitrate:BPS
+ * msg:JSON (any live.* message, e.g. msg:{"t":"live.camera.photo","id":"p1","full":true}@4; a
+ * photo's pieces on channel 8 are counted, not kept)
  */
 final class LiveTest {
     private static final String DIR = "/data/local/tmp/opengarden";
@@ -444,6 +446,13 @@ final class LiveTest {
                         if (t.equals("live.audio")) openSound(m.optString("codec"));
                         if (t.equals("live.ended")) ended = true;
                         if (t.equals("live.started") && !m.optBoolean("ok")) ended = true;
+                    } else if (f.getChannel() == Main.CH_PHOTO) {
+                        // A photo's piece (live.camera.photo): its offset and size, never its bytes.
+                        ByteBuffer b = ByteBuffer.wrap(f.getBody());
+                        b.get();
+                        b.get();
+                        long offset = b.getLong();
+                        System.out.println(String.format(java.util.Locale.US, "%.2f s < photo piece at %d, %d bytes", (now - started) / 1e9, offset, b.remaining()));
                     } else if (f.getChannel() == Main.CH_VIDEO) {
                         ByteBuffer b = ByteBuffer.wrap(f.getBody());
                         b.get(); // slot

@@ -24,7 +24,6 @@ import android.hardware.camera2.CameraAccessException
 import android.hardware.camera2.CameraCaptureSession
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraDevice
-import android.hardware.camera2.CameraManager
 import android.hardware.camera2.CameraMetadata
 import android.hardware.camera2.CaptureRequest
 import android.hardware.camera2.CaptureResult
@@ -35,6 +34,8 @@ import android.media.ImageReader
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.SystemClock
+import dev.opengarden.helper.daemon.CameraCapture
+import dev.opengarden.helper.daemon.CameraInfo
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.TimeUnit
@@ -58,7 +59,13 @@ internal object CameraStill {
      * [zoom]), turned by [orientation] degrees to stand upright with the phone upright.
      */
     fun take(context: Context, device: String, zoom: Float, full: Boolean, flash: Boolean, orientation: Int, longSide: Int): ByteArray {
-        val manager = context.getSystemService(CameraManager::class.java)
+        // CameraInfo's manager: in the helper Android's own says "android", and the camera service
+        // takes the camera back from that the moment it starts streaming (uid 2000 isn't "android").
+        val manager = try {
+            CameraInfo.manager(context)
+        } catch (e: CameraCapture.Failure) {
+            throw Failed(e.message ?: "The camera isn’t available right now.", e)
+        }
         val cc = try {
             manager.getCameraCharacteristics(device)
         } catch (e: Exception) {
@@ -80,6 +87,7 @@ internal object CameraStill {
         val photo = ImageReader.newInstance(size.first, size.second, ImageFormat.JPEG, 1)
         val frames = ImageReader.newInstance(settle.first, settle.second, ImageFormat.YUV_420_888, 2)
         val shot = CompletableFuture<ByteArray>()
+        val settled = CompletableFuture<Unit>()
         frames.setOnImageAvailableListener({ it.acquireLatestImage()?.close() }, handler)
         photo.setOnImageAvailableListener({ reader ->
             reader.acquireNextImage()?.use { image ->
@@ -99,14 +107,19 @@ internal object CameraStill {
 
                         override fun onDisconnected(d: CameraDevice) {
                             d.close()
-                            opened.completeExceptionally(Failed("Another app on the phone took the camera."))
-                            shot.completeExceptionally(Failed("Another app on the phone took the camera."))
+                            broke(Failed("Another app on the phone took the camera."))
                         }
 
                         override fun onError(d: CameraDevice, error: Int) {
                             d.close()
-                            opened.completeExceptionally(Failed("The camera stopped working."))
-                            shot.completeExceptionally(Failed("The camera stopped working."))
+                            broke(Failed(if (error == CameraDevice.StateCallback.ERROR_CAMERA_DISABLED) "The phone doesn’t allow the camera right now." else "The camera stopped working."))
+                        }
+
+                        // Whatever is being waited for hears it, rather than running out of time.
+                        fun broke(why: Failed) {
+                            opened.completeExceptionally(why)
+                            settled.completeExceptionally(why)
+                            shot.completeExceptionally(why)
                         }
                     }, handler)
                 } catch (e: CameraAccessException) {
@@ -139,7 +152,6 @@ internal object CameraStill {
             }
 
             // Settling: frames until exposure has converged and focus has stopped hunting, at most 1.5 s.
-            val settled = CompletableFuture<Unit>()
             var seen = 0
             val started = SystemClock.elapsedRealtime()
             val watching = object : CameraCaptureSession.CaptureCallback() {

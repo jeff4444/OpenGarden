@@ -144,9 +144,11 @@ public final class CameraInfo {
      * (server/.../wrappers/ServiceManager.java, Apache-2.0). That one takes a hidden constructor,
      * which the app (and the Play build) never reaches for.
      *
+     * CameraStill (a photo) opens cameras through it too.
+     *
      * @param context the app's context, or in the helper {@link ShellContext#get()}
      */
-    static CameraManager manager(Context context) throws CameraCapture.Failure {
+    public static CameraManager manager(Context context) throws CameraCapture.Failure {
         synchronized (CameraInfo.class) {
             if (manager != null) return manager;
             if (android.os.Process.myUid() != SHELL_UID) {
