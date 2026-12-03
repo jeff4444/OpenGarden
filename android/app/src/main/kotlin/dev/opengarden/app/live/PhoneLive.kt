@@ -129,6 +129,12 @@ class PhoneLive(
     private val sounds = ConcurrentHashMap<String, SoundWatch>()
     private val webcams = ConcurrentHashMap<String, WebcamWatch>()
 
+    /**
+     * Where a photo the helper took goes (the Camera feature's: written and sent to [watcher] as a
+     * transfer into `to`, "gallery" or "downloads"); its transfer's id. Set by the Camera feature.
+     */
+    @Volatile var photoOut: ((watcher: String, jpeg: ByteArray, to: String?) -> String)? = null
+
     /** The Camera feature's camera window, while it is ready to take a camera ([setWebcam]). */
     @Volatile private var webcam: WebcamTarget? = null
 
@@ -317,6 +323,7 @@ class PhoneLive(
         }
         val relay = Relay(session, slot, request, watcher, deviceName(watcher), port) { done, why, here -> relayStopped(done, why, here) }
         relay.onDivert = { update() }
+        relay.onPhoto = { asked, jpeg -> (photoOut ?: error("no photo delivery")).invoke(watcher, jpeg, asked?.optString("to")) }
         bySlot[slot] = relay
         relays[session] = relay
 

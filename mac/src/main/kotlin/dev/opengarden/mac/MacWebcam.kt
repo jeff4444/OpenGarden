@@ -69,6 +69,9 @@ class MacWebcam(
     // macOS doesn't say which app reads a camera.
     override val user: String? = null
 
+    @Volatile override var problem: String? = null
+        private set
+
     private val listeners = CopyOnWriteArrayList<() -> Unit>()
 
     /** How many apps read OpenGarden Camera now, and at which size. */
@@ -91,7 +94,10 @@ class MacWebcam(
             override fun ended(session: String, why: String?) {
                 if (session == this@MacWebcam.session) {
                     this@MacWebcam.session = null
-                    if (why != null) note("webcam: ended: $why")
+                    if (why != null) {
+                        note("webcam: ended: $why")
+                        problem = why
+                    }
                     changed()
                 }
             }
@@ -103,6 +109,7 @@ class MacWebcam(
         val was = this.device to this.camera
         this.device = device
         this.camera = camera
+        problem = null
         runCatching { file.parentFile?.mkdirs(); file.writeText("${device.orEmpty()}\n${camera.orEmpty()}\n") }
         changed()
         thread(name = "webcam-use", isDaemon = true) {
@@ -152,12 +159,15 @@ class MacWebcam(
             synchronized(this) {
                 starting = false
                 if (error != null) {
-                    note("webcam: couldn't start: ${error.cause?.message ?: error.message}")
+                    val why = error.cause?.message ?: error.message
+                    note("webcam: couldn't start: $why")
+                    problem = why
                 } else if (readers == 0) {
                     // Every app closed the camera while it started.
                     live.stop(id)
                 } else {
                     session = id
+                    problem = null
                 }
             }
             changed()

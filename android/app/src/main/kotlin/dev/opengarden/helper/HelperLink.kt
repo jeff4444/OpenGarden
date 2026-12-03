@@ -345,7 +345,7 @@ class HelperLink(context: Context) {
     @Volatile var onLive: (JSONObject) -> Unit = {}
 
     /**
-     * A frame from the helper: [channel] 5 (video) or 6 (sound), its slot, flags and pts, and the
+     * A frame from the helper: [channel] 5 (video), 6 (sound) or 8 (a photo's bytes), its slot, flags and pts, and the
      * payload, which is [body] from [offset] on. Called on the reading thread, like [onLive].
      */
     @Volatile var onLiveFrame: (channel: Int, slot: Int, flags: Int, pts: Long, body: ByteArray, offset: Int) -> Unit = { _, _, _, _, _, _ -> }
@@ -673,7 +673,7 @@ class HelperLink(context: Context) {
         try {
             while (true) {
                 val frame = from.channel.receive()
-                if (frame.channel == CH_LIVE_VIDEO || frame.channel == CH_LIVE_SOUND) {
+                if (frame.channel == CH_LIVE_VIDEO || frame.channel == CH_LIVE_SOUND || frame.channel == CH_LIVE_PHOTO) {
                     // slot (1) | flags (1) | pts (8, big endian) | payload
                     val body = frame.body
                     if (body.size < 10) continue
@@ -779,6 +779,8 @@ class HelperLink(context: Context) {
         private const val CH_LIVE_VIDEO = 5
         private const val CH_LIVE_SOUND = 6
         private const val CH_LIVE_INPUT = 7
+        /** A photo's bytes, after the helper's `live.photo` (the same header as a picture's, the offset as pts). */
+        const val CH_LIVE_PHOTO = 8
         private const val CHUNK = 256 * 1024
         private const val CONNECT_MS = 500
         private const val HANDSHAKE_MS = 3000

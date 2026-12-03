@@ -133,6 +133,14 @@ class FakeCameraLive(
         }
     }
 
+    /** As if the other end had ended [session], saying [why]. */
+    fun endThere(session: String, why: String?) {
+        if (running.removeIf { it.id == session }) {
+            changed()
+            for (listener in listeners) listener.ended(session, why)
+        }
+    }
+
     override val sessions: List<Session> get() = inner.sessions + running
 
     override fun listen(listener: LiveListener): Closeable {

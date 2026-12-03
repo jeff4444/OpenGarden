@@ -46,6 +46,8 @@ import java.util.Collections
 import java.util.UUID
 import java.util.WeakHashMap
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -270,6 +272,9 @@ object CameraWords {
         else -> "For Meet, Zoom and other apps"
     }
 
+    /** The Camera tab's line while the device's camera feeds this computer's: "In use as this Mac’s camera". */
+    fun feeding(here: String): String = "In use as ${PageWords.whose(here)} camera"
+
     /** Above the menu bar card's state: "Pixel 10 Pro as this Mac’s camera". */
     fun asCamera(device: String, here: String): String = "$device as ${PageWords.whose(here)} camera"
 }
@@ -332,6 +337,9 @@ class CameraDesk private constructor(private val live: Live) {
     private val latest = ConcurrentHashMap<String, ByteArray>()
     private val ends = ConcurrentHashMap<String, String>()
 
+    /** The photos asked for and not yet answered: their session, by the photo's id. */
+    private val asked = ConcurrentHashMap<String, String>()
+
     init {
         // Never closed: the desk lives as long as its Live.
         live.listen(object : LiveListener {
@@ -341,8 +349,23 @@ class CameraDesk private constructor(private val live: Live) {
                 ends[session] = why ?: ""
                 views.remove(session)
                 latest.remove(session)
+                // Its photos still on their way can't be answered now.
+                asked.filterValues { it == session }.keys.forEach { failed(it) }
             }
         })
+    }
+
+    /** Marks a photo still being taken as failed: its session ended, or no answer came in time. */
+    internal fun failed(id: String) {
+        asked.remove(id) ?: return
+        Snapshot.withMutableSnapshot {
+            for ((device, list) in shots.toMap()) {
+                val shot = list.firstOrNull { it.id == id && it.state == Shot.State.TAKING } ?: continue
+                val done = shot.copy(Shot.State.FAILED, null, null)
+                shots[device] = list.map { if (it.id == id) done else it }
+                views.values.forEach { if (it.photo?.id == id) it.photo = done }
+            }
+        }
     }
 
     /** [session]'s state, made the first time a screen asks. */
@@ -397,6 +420,8 @@ class CameraDesk private constructor(private val live: Live) {
         val shot = Shot(UUID.randomUUID().toString(), view.device, System.currentTimeMillis(), latest[view.session], Shot.State.TAKING)
         view.photo = shot
         shots[view.device] = shots[view.device].orEmpty() + shot
+        asked[shot.id] = view.session
+        clock.schedule({ failed(shot.id) }, PHOTO_WAIT_S, TimeUnit.SECONDS)
         send(view, "camera.photo") {
             put("id", shot.id)
             put("full", true)
@@ -439,6 +464,7 @@ class CameraDesk private constructor(private val live: Live) {
                 }
                 "camera.taken" -> {
                     val id = string("id") ?: return@withMutableSnapshot
+                    asked.remove(id)
                     val error = string("error")
                     val state = if (error != null) Shot.State.FAILED else Shot.State.SAVED
                     val list = shots[view.device].orEmpty()
@@ -460,6 +486,12 @@ class CameraDesk private constructor(private val live: Live) {
 
     companion object {
         private val desks = Collections.synchronizedMap(WeakHashMap<Live, CameraDesk>())
+
+        /** How long a photo may take to be answered (taken, and its transfer started) before it counts as failed. */
+        internal const val PHOTO_WAIT_S = 30L
+
+        /** Times the photos out: one thread for every desk. */
+        private val clock = Executors.newSingleThreadScheduledExecutor { Thread(it, "camera-photos").apply { isDaemon = true } }
 
         /** [live]'s desk, made the first time a screen asks. */
         fun of(live: Live): CameraDesk = synchronized(desks) { desks.getOrPut(live) { CameraDesk(live) } }

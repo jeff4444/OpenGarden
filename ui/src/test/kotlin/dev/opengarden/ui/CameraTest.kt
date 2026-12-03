@@ -107,6 +107,36 @@ class CameraTest {
     }
 
     @Test
+    fun aPhotoNeverAnsweredFailsInTimeOrWhenItsSessionEnds() {
+        val live = live(Role.MACBOOK)
+        val id = live.start("pro", CameraAsk.preview("0"), CameraAsk.output).get()
+        val desk = CameraDesk.of(live)
+        val view = desk.view(live.sessions.first { it.id == id })
+        val first = desk.photo(view, phone = false)
+        desk.failed(first.id) // as the time-out does
+        assertEquals(Shot.State.FAILED, view.photo?.state)
+        assertNull(view.photo?.error, "the tab says it in its own words")
+        assertEquals("The photo didn’t come from Pixel 10 Pro. Try again.", CameraWords.photoFailed("Pixel 10 Pro"))
+        live.push(id, buildJsonObject { put("t", "camera.taken"); put("id", first.id); put("transfer", "t-late") })
+        assertEquals(Shot.State.SAVED, view.photo?.state, "a photo that comes after all is saved")
+
+        val second = desk.photo(view, phone = false)
+        live.stop(id)
+        assertEquals(Shot.State.FAILED, desk.shots("pro").first { it.id == second.id }.state, "its session gone, no answer can come")
+        desk.failed(second.id)
+        assertEquals(Shot.State.FAILED, desk.shots("pro").first { it.id == second.id }.state)
+    }
+
+    @Test
+    fun theTabSaysWhenTheCameraFeedsThisComputers() {
+        assertEquals("In use as this Mac’s camera", CameraWords.feeding("this Mac"))
+        val live = live(Role.MACBOOK)
+        val id = live.start("pro", CameraAsk.preview("0"), Output.WEBCAM).get()
+        assertEquals(id, live.cameraSessions("pro", Output.WEBCAM).single().id, "the tab finds the webcam's session to show")
+        assertTrue(live.cameraSessions("pro", Output.PREVIEW).isEmpty())
+    }
+
+    @Test
     fun theControlsSayWhatTheProtocolSays() {
         val live = live(Role.MACBOOK)
         val id = live.start("pro", CameraAsk.preview("0"), CameraAsk.output).get()

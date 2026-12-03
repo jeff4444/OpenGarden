@@ -246,7 +246,10 @@ final class StreamSource: NSObject, CMIOExtensionStreamSource {
         if let index = streamProperties.activeFormatIndex, index >= 0, index < formats.count { activeFormatIndex = index }
     }
 
-    func authorizedToStartStream(for client: CMIOExtensionClient) -> Bool { true }
+    func authorizedToStartStream(for client: CMIOExtensionClient) -> Bool {
+        log.notice("source: client pid \(client.pid, privacy: .public), identifier \(client.signingID ?? "none", privacy: .public)")
+        return true
+    }
 
     func startStream() throws { (device.source as? DeviceSource)?.startReading() }
 
@@ -287,32 +290,104 @@ final class SinkSource: NSObject, CMIOExtensionStreamSource {
 
     func authorizedToStartStream(for client: CMIOExtensionClient) -> Bool {
         // Only OpenGarden Media puts pictures here, never another program (security #24).
-        guard Self.isMedia(client) else {
-            log.info("sink: refused a client that isn't OpenGarden Media (\(client.signingID ?? "unsigned", privacy: .public))")
-            return false
-        }
+        let verdict = Self.check(client)
+        log.notice("sink: client pid \(client.pid, privacy: .public), identifier \(client.signingID ?? "none", privacy: .public): \(verdict.words, privacy: .public)")
+        guard verdict.allowed else { return false }
         self.client = client
         return true
+    }
+
+    /// What the sink made of a client, and how it could tell (for the log).
+    struct Verdict {
+        let allowed: Bool
+        let words: String
     }
 
     /// OpenGarden Media's signing identifier.
     private static let media = "dev.opengarden.mac.media"
 
-    /// Whether [client] is OpenGarden Media, signed by the same team as this camera. Where macOS
-    /// won't let the camera look at the client's signature, its signing identifier alone.
-    static func isMedia(_ client: CMIOExtensionClient) -> Bool {
-        guard client.signingID == media else { return false }
-        guard let team = ownTeam() else { return true }
-        var guest: SecCode?
-        let attributes = [kSecGuestAttributePid: NSNumber(value: client.pid)] as CFDictionary
-        guard SecCodeCopyGuestWithAttributes(nil, attributes, [], &guest) == errSecSuccess, let guest else {
-            log.info("sink: couldn't look at the client's signature; its identifier is OpenGarden Media's")
-            return true
+    /// Identifiers that say nothing about the client: macOS 27 says "unknown" of OpenGarden Media itself.
+    private static let unsaid: Set<String> = ["", "unknown"]
+
+    /**
+     * Whether [client] is OpenGarden Media, signed by the same team as this camera. The client's
+     * own code is looked at, the running process's, else its program's on disk, because macOS 27
+     * no longer says the client's identifier ("unknown"). Where the camera can see neither, an
+     * identifier of OpenGarden Media's is taken at its word, and one that says nothing is let in
+     * with a fault in the log, as before #24. An ad hoc build has no team: its identifier alone.
+     */
+    static func check(_ client: CMIOExtensionClient) -> Verdict {
+        let said = client.signingID ?? ""
+        if !unsaid.contains(said), said != media { return Verdict(allowed: false, words: "refused: another program's identifier") }
+        guard let team = ownTeam() else {
+            return Verdict(allowed: said == media, words: "no team to check (an ad hoc build): by its identifier")
         }
+        let requirement = "identifier \"\(media)\" and anchor apple generic and certificate leaf[subject.OU] = \"\(team)\""
+        switch running(client.pid, requirement) {
+        case true?: return Verdict(allowed: true, words: "its running code is OpenGarden Media's")
+        case false?: return Verdict(allowed: false, words: "refused: its running code isn't OpenGarden Media's")
+        case nil: break
+        }
+        switch onDisk(client.pid, requirement) {
+        case true?: return Verdict(allowed: true, words: "its program is OpenGarden Media")
+        case false?: return Verdict(allowed: false, words: "refused: its program isn't OpenGarden Media")
+        case nil: break
+        }
+        if said == media { return Verdict(allowed: true, words: "its code can't be seen: by its identifier") }
+        log.fault("sink: a client whose code can't be seen and that gives no identifier was let in, as before #24")
+        return Verdict(allowed: true, words: "its code can't be seen, nor its identifier: let in")
+    }
+
+    /// Whether the running process [pid] meets [requirement]; nil when the camera can't tell.
+    private static func running(_ pid: pid_t, _ requirement: String) -> Bool? {
+        guard pid > 0 else { return nil }
+        var guest: SecCode?
+        let attributes = [kSecGuestAttributePid: NSNumber(value: pid)] as CFDictionary
+        let found = SecCodeCopyGuestWithAttributes(nil, attributes, [], &guest)
+        guard found == errSecSuccess, let guest else {
+            log.notice("sink: the client's running code can't be seen (\(found, privacy: .public))")
+            return nil
+        }
+        guard let wanted = made(requirement) else { return false }
+        return meets(SecCodeCheckValidity(guest, [], wanted), "running code")
+    }
+
+    /// Whether the program [pid] was started from meets [requirement]; nil when the camera can't tell.
+    private static func onDisk(_ pid: pid_t, _ requirement: String) -> Bool? {
+        guard pid > 0 else { return nil }
+        var buffer = [CChar](repeating: 0, count: 4 * Int(MAXPATHLEN))
+        guard proc_pidpath(pid, &buffer, UInt32(buffer.count)) > 0 else {
+            log.notice("sink: the client's program can't be found (\(errno, privacy: .public))")
+            return nil
+        }
+        let path = URL(fileURLWithPath: String(cString: buffer))
+        var code: SecStaticCode?
+        let found = SecStaticCodeCreateWithPath(path as CFURL, [], &code)
+        guard found == errSecSuccess, let code else {
+            log.notice("sink: the client's program can't be read (\(found, privacy: .public))")
+            return nil
+        }
+        guard let wanted = made(requirement) else { return false }
+        return meets(SecStaticCodeCheckValidity(code, [], wanted), "program")
+    }
+
+    /// A check's answer: met, plainly not met (another signer, unsigned, broken), or nil, couldn't tell.
+    private static func meets(_ status: OSStatus, _ what: String) -> Bool? {
+        switch status {
+        case errSecSuccess: return true
+        case errSecCSReqFailed, errSecCSUnsigned, errSecCSSignatureFailed, errSecCSSignatureInvalid, errSecCSSignatureUnsupported:
+            log.notice("sink: the client's \(what, privacy: .public) fails the check (\(status, privacy: .public))")
+            return false
+        default:
+            log.notice("sink: the client's \(what, privacy: .public) couldn't be checked (\(status, privacy: .public))")
+            return nil
+        }
+    }
+
+    private static func made(_ text: String) -> SecRequirement? {
         var requirement: SecRequirement?
-        let text = "identifier \"\(media)\" and anchor apple generic and certificate leaf[subject.OU] = \"\(team)\"" as CFString
-        guard SecRequirementCreateWithString(text, [], &requirement) == errSecSuccess, let requirement else { return false }
-        return SecCodeCheckValidity(guest, [], requirement) == errSecSuccess
+        guard SecRequirementCreateWithString(text as CFString, [], &requirement) == errSecSuccess else { return nil }
+        return requirement
     }
 
     /// This camera's own team, from its signature; nil if it has none (an ad hoc build).

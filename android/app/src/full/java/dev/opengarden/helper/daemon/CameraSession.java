@@ -23,7 +23,12 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.nio.ByteBuffer;
+import java.util.Collections;
 import java.util.List;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+
+import dev.opengarden.app.camera.CameraStill;
 
 /**
  * A live session of kind `camera`: the Camera feature's CameraCapture drawing into the shared
@@ -34,6 +39,10 @@ import java.util.List;
  *   live.switch {slot, camera?, exact?, maxSide?, fps?}   the same Surface where the size allows
  *   live.camera.zoom {slot, ratio}, live.camera.torch {slot, on}, live.camera.focus {slot, x, y}
  *       each answered with live.camera.state {slot, zoom, torch}
+ *   live.camera.photo {slot, id, full?, flash?}   answered with live.photo {slot, id, size}, the
+ *       JPEG on channel 8, or live.photo {slot, id, error}. The live picture stands still for the
+ *       moment it takes (the capture has one output, the encoder's): it lets go of the camera,
+ *       CameraStill takes the photo, and the capture starts again into the same encoder.
  */
 final class CameraSession implements LiveHub.Source {
     /** Makes camera sessions for the hub, and lists the cameras for live.offer. */
@@ -60,9 +69,21 @@ final class CameraSession implements LiveHub.Source {
         }
     }
 
+    /** The camera sessions running in this helper: one started takes the camera from those before. */
+    private static final Set<CameraSession> running = Collections.newSetFromMap(new ConcurrentHashMap<>());
+    /** Why a session ends when one started after it takes the camera: not another app's doing. */
+    static final String OVERTAKEN = "Another OpenGarden session is using the camera now.";
+
     private final int slot;
     private final LiveHub.Sink sink;
-    private CameraCapture capture;
+    private volatile CameraCapture capture;
+    private CameraCapture.Listener heard;
+    /** The encoder's Surface the capture draws into, for starting it again after a photo. */
+    private volatile Surface input;
+    /** When a newer session started (elapsedRealtime), so this one's end is put in those words; 0 if none. */
+    private volatile long overtakenAt;
+    /** One photo at a time. */
+    private final Object photoLock = new Object();
     private CapturePlan current;
     private volatile VideoEncoder encoder;
     private String codec;
@@ -105,22 +126,29 @@ final class CameraSession implements LiveHub.Source {
         if (codec == null) throw new LiveHub.Refused("This phone can't make any of the video formats asked for.");
         String camera = m.isNull("camera") ? null : m.optString("camera", null);
         if (camera == null || camera.isEmpty()) camera = firstCamera();
-        capture = new CameraCapture(MainLooper.context(), new CameraCapture.Listener() {
+        heard = new CameraCapture.Listener() {
             @Override
             public void ended(String why) {
-                sink.ended(why);
+                boolean overtaken = android.os.SystemClock.elapsedRealtime() - overtakenAt < 10_000;
+                sink.ended(overtaken ? OVERTAKEN : why);
             }
 
             @Override
             public void turned(int held) {
                 followTurn();
             }
-        });
+        };
+        capture = new CameraCapture(MainLooper.context(), heard);
+        // Those already running lose the camera to this one, most likely: their end says so.
+        long now = android.os.SystemClock.elapsedRealtime();
+        for (CameraSession other : running) other.overtakenAt = now;
+        running.add(this);
         try {
             CapturePlan p = plan(camera, want.maxSide, want.fps, want.exactWidth, want.exactHeight);
             VideoEncoder e = newEncoder(p);
             encoder = e; // so stop() lets go of it whatever happens next
             Surface in = configure(e, p);
+            input = in;
             sendFormat(p);
             e.begin();
             capture.start(p.plan, in);
@@ -173,6 +201,15 @@ final class CameraSession implements LiveHub.Source {
                     capture.focus((float) m.optDouble("x", 0.5), (float) m.optDouble("y", 0.5));
                     state(capture.zoomRatio(), capture.torchOn());
                     break;
+                case "live.camera.photo": {
+                    Object id = m.opt("id");
+                    boolean full = m.optBoolean("full", false);
+                    boolean flash = m.optBoolean("flash", false);
+                    Thread t = new Thread(() -> photo(id, full, flash), "camera-photo-" + slot);
+                    t.setDaemon(true);
+                    t.start();
+                    break;
+                }
                 case "live.pause": {
                     // Not stopping the camera (it is slow to open again): its pictures aren't encoded.
                     VideoEncoder e = encoder;
@@ -180,7 +217,7 @@ final class CameraSession implements LiveHub.Source {
                     break;
                 }
                 default:
-                    break; // camera.photo is the Camera feature's own, later
+                    break;
             }
         } catch (Throwable t) {
             Log.i("slot " + slot + ": " + m.optString("t") + " failed: " + t.getClass().getSimpleName());
@@ -202,6 +239,7 @@ final class CameraSession implements LiveHub.Source {
     @Override
     public void stop() {
         stopped = true;
+        running.remove(this);
         CameraCapture c = capture;
         if (c != null) c.stop(); // before the encoder's Surface goes
         VideoEncoder e = encoder;
@@ -255,6 +293,7 @@ final class CameraSession implements LiveHub.Source {
             sendFormat(next);
             e.begin();
             encoder = e;
+            input = in;
             try {
                 capture.switchTo(next.plan, in);
             } finally {
@@ -263,6 +302,70 @@ final class CameraSession implements LiveHub.Source {
             current = next;
         }
         Log.i("slot " + slot + ": camera switched to " + next.plan);
+    }
+
+    /**
+     * live.camera.photo, on a thread of its own: lets go of the camera, takes the photo with
+     * CameraStill at the same zoom, starts the live picture again as it was, and sends the JPEG
+     * to the app (or why there is none). Always answered.
+     */
+    private void photo(Object id, boolean full, boolean flash) {
+        synchronized (photoLock) {
+            CapturePlan p = current;
+            CameraCapture c = capture;
+            if (stopped || p == null || c == null) {
+                sink.photo(id, null, "The camera isn't on.");
+                return;
+            }
+            float zoom = c.zoomRatio();
+            boolean torch = c.torchOn();
+            byte[] jpeg = null;
+            String error = null;
+            try {
+                c.stop();
+                try {
+                    jpeg = CameraStill.INSTANCE.take(MainLooper.context(), p.plan.device, zoom, full, flash,
+                            p.plan.info.orientation, Math.max(p.plan.width, p.plan.height));
+                } finally {
+                    restart(p, zoom, torch);
+                }
+                Log.i("slot " + slot + ": a photo, " + jpeg.length / 1024 + " KiB");
+            } catch (CameraStill.Failed f) {
+                error = f.getMessage();
+                Log.i("slot " + slot + ": no photo: " + error);
+            } catch (Throwable t) {
+                error = "The phone couldn't take the photo.";
+                Log.i("slot " + slot + ": no photo: " + t.getClass().getSimpleName() + ": " + t.getMessage());
+            }
+            sink.photo(id, jpeg, error);
+        }
+    }
+
+    /** The live picture again after a photo: the same plan into the same encoder, the same zoom and torch. */
+    private void restart(CapturePlan p, float zoom, boolean torch) {
+        if (stopped) return;
+        CameraCapture fresh;
+        try {
+            fresh = new CameraCapture(MainLooper.context(), heard);
+        } catch (Exception e) {
+            if (!stopped) sink.ended("The camera stopped working.");
+            return;
+        }
+        capture = fresh;
+        if (stopped) {
+            fresh.stop();
+            return;
+        }
+        try {
+            fresh.start(p.plan, input);
+        } catch (CameraCapture.Failure f) {
+            if (!stopped) sink.ended(f.getMessage());
+            return;
+        }
+        fresh.zoom(zoom);
+        if (torch) fresh.torch(true);
+        VideoEncoder e = encoder;
+        if (e != null) e.requestKeyFrame();
     }
 
     private CapturePlan plan(String camera, int maxSide, int fps, int exactWidth, int exactHeight) throws CameraCapture.Failure {

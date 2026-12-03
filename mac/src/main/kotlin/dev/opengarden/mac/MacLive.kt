@@ -224,6 +224,8 @@ class MacLive(
         when {
             answer == null -> ended(session, "OpenGarden Media didn't answer")
             answer.text("error") == "missing" -> ended(session, "The webcam isn't part of this copy of OpenGarden")
+            answer.text("error") == "off" -> ended(session, cameraOff(thisMac()))
+            answer.text("error") == "refused" -> ended(session, cameraRefused(thisMac()))
             answer.text("error") != null -> ended(session, "$name couldn't be shown here")
         }
     }
@@ -441,6 +443,14 @@ class MacLive(
         }
     }
 }
+
+/** The webcam's session couldn't start: macOS lists no OpenGarden Camera (Media's "off"). */
+internal fun cameraOff(mac: String) =
+    "OpenGarden Camera is off on $mac. Allow it in System Settings, General, Login Items & Extensions."
+
+/** OpenGarden Camera is there but wouldn't take Media's pictures (Media's "refused"). */
+internal fun cameraRefused(mac: String) =
+    "OpenGarden Camera on $mac wouldn't take the picture. Restarting $mac usually fixes it."
 
 private fun ByteArray.base64url(): String = Base64.getUrlEncoder().withoutPadding().encodeToString(this)
 

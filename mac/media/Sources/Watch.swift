@@ -92,7 +92,8 @@ final class WatchSession: MirrorDelegate {
                 let context = OutputContext(session: id, request: ask, kind: kind,
                                             control: { [weak self] name, fields in self?.control(name, fields) },
                                             end: { [weak self] why in DispatchQueue.main.async { self?.finish(why: why, tellApp: true, tellSource: true) } })
-                guard let plugged = Outputs.plugin(outputName, context) else { return "missing" }
+                // "missing" when this copy has no such output; else why it couldn't start ("off", "refused").
+                guard let plugged = Outputs.plugin(outputName, context) else { return Outputs.available(outputName) ? Outputs.failure ?? "failed" : "missing" }
                 output = plugged
             }
         }

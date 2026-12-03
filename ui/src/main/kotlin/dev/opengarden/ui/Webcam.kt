@@ -42,6 +42,12 @@ interface Webcam {
     /** The app using it now ("FaceTime"), where the system says; null when none is, or it can't tell. */
     val user: String?
 
+    /**
+     * Why the last try to feed it ended, in words, while it is on and nothing has fed it since
+     * ("OpenGarden Camera on this Mac wouldn't take the picture."); null when all is well.
+     */
+    val problem: String? get() = null
+
     /** Feeds it from [device]'s [camera], or switches it off with a null [device]. */
     fun use(device: String?, camera: String? = null)
 

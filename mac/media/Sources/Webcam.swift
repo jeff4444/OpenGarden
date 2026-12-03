@@ -35,8 +35,12 @@ import Foundation
 
     required init?(context: OutputContext) {
         self.context = context
-        guard let sink = CameraSink.open() else {
-            Bridge.note("webcam: OpenGarden Camera isn't on")
+        let sink: CameraSink
+        switch CameraSink.open() {
+        case .success(let opened): sink = opened
+        case .failure(let why):
+            Bridge.note("webcam: \(why)")
+            Outputs.failure = why.answer
             return nil
         }
         self.sink = sink
@@ -84,22 +88,31 @@ final class CameraSink {
     /// The camera's id, as the extension gives it.
     static let deviceUID = "6F70656E-4761-7264-656E-43616D657261"
 
-    /// Finds OpenGarden Camera and starts its sink. Nil if the extension isn't on (or macOS won't say).
-    static func open() -> CameraSink? {
-        guard let device = devices().first(where: { string($0, kCMIODevicePropertyDeviceUID) == deviceUID || string($0, kCMIOObjectPropertyName) == "OpenGarden Camera" }) else { return nil }
-        guard let stream = streams(device).first(where: { string($0, kCMIOObjectPropertyName) == "OpenGarden Camera Input" }) else { return nil }
+    /// Why the sink couldn't be opened: "off" (macOS lists no OpenGarden Camera) or "refused" (it
+    /// is there but won't take this process's pictures), as Media answers the app.
+    struct Failure: Error, CustomStringConvertible {
+        let answer: String
+        let description: String
+    }
+
+    /// Finds OpenGarden Camera and starts its sink.
+    static func open() -> Result<CameraSink, Failure> {
+        guard let device = devices().first(where: { string($0, kCMIODevicePropertyDeviceUID) == deviceUID || string($0, kCMIOObjectPropertyName) == "OpenGarden Camera" }) else {
+            return .failure(Failure(answer: "off", description: "OpenGarden Camera isn't on"))
+        }
+        guard let stream = streams(device).first(where: { string($0, kCMIOObjectPropertyName) == "OpenGarden Camera Input" }) else {
+            return .failure(Failure(answer: "refused", description: "OpenGarden Camera has no input"))
+        }
         var made: Unmanaged<CMSimpleQueue>?
         let status = CMIOStreamCopyBufferQueue(stream, { _, _, _ in }, nil, &made)
         guard status == noErr, let queue = made?.takeRetainedValue() else {
-            Bridge.note("webcam: no queue (\(status))")
-            return nil
+            return .failure(Failure(answer: "refused", description: "no queue (\(status))"))
         }
         let started = CMIODeviceStartStream(device, stream)
         guard started == noErr else {
-            Bridge.note("webcam: couldn't start the sink (\(started))")
-            return nil
+            return .failure(Failure(answer: "refused", description: "couldn't start the sink (\(started))"))
         }
-        return CameraSink(device: device, stream: stream, queue: queue)
+        return .success(CameraSink(device: device, stream: stream, queue: queue))
     }
 
     /// One picture to the camera; dropped if the camera hasn't taken the last yet (newest wins).

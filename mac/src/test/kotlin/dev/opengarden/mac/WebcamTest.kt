@@ -13,6 +13,7 @@ import kotlin.io.path.createTempDirectory
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /** OpenGarden Camera's phone runs only while an app reads the camera, at the size the app chose. */
@@ -64,6 +65,25 @@ class WebcamTest {
 
         webcam.heard(readers(0))
         eventually("the last app closing it stops the phone") { live.sessions.isEmpty() }
+    }
+
+    @Test
+    fun `when the phone's camera stops it says why under the switch, until it runs again`() {
+        val live = live()
+        val webcam = MacWebcam(live, null, File(folder, "webcam.txt"), null)
+        webcam.use("pro")
+        webcam.heard(readers(1, 1280, 720))
+        eventually("it runs") { live.sessions.size == 1 }
+        assertNull(webcam.problem)
+        live.endThere(live.sessions.single().id, cameraRefused("this Mac"))
+        eventually("the end is heard") { webcam.problem != null }
+        assertEquals("OpenGarden Camera on this Mac wouldn't take the picture. Restarting this Mac usually fixes it.", webcam.problem)
+        assertEquals("pro", webcam.device, "the choice stays: the next app to open the camera tries again")
+
+        webcam.heard(readers(1, 1920, 1080))
+        eventually("it runs again") { live.sessions.size == 1 && webcam.problem == null }
+        webcam.use(null)
+        assertNull(webcam.problem)
     }
 
     @Test

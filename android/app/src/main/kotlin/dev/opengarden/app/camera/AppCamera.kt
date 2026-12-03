@@ -61,7 +61,8 @@ import kotlin.concurrent.thread
  * person leaves the app. One camera session at a time.
  *
  * Photos (`camera.photo`) are written under the app's cache and sent to the watcher as an
- * ordinary device-pages transfer; each is deleted once its transfer is done or cancelled.
+ * ordinary device-pages transfer; each is deleted once its transfer is done or cancelled. Those
+ * the helper takes, for a session it sends, come here too ([PhoneLive.photoOut]).
  */
 class AppCamera(
     context: Context,
@@ -88,6 +89,8 @@ class AppCamera(
         pages.listen(object : PageListener {
             override fun transfersChanged(transfers: List<Transfer>) = settled(transfers)
         })
+        // The helper's photos go the same way as the app's own camera's.
+        host.photoOut = { watcher, jpeg, to -> deliver(watcher, jpeg, CameraChoices.destination(to)) }
         // Any left from before (the app closed while one was on its way): a week is long enough.
         thread(name = "camera-photos", isDaemon = true) {
             val old = System.currentTimeMillis() - WEEK_MS

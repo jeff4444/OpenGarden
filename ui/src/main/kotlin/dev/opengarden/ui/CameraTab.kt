@@ -24,6 +24,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
@@ -208,10 +209,14 @@ private fun LiveCamera(model: DevicePageModel, live: Live, cameras: List<Camera>
     var failed by remember(model.id) { mutableStateOf<String?>(null) }
     var stopped by remember(model.id) { mutableStateOf(false) }
     var tries by remember(model.id) { mutableIntStateOf(0) }
-    LaunchedEffect(model.id, tries) {
-        if (stopped) return@LaunchedEffect
+    // The device's camera already feeds this computer's camera (a call, say): the tab shows that
+    // session rather than start one of its own, which would take the camera from the call. When
+    // that session ends, the tab's own starts again.
+    val feeding = live.cameraSessions(model.id, Output.WEBCAM).firstOrNull()
+    LaunchedEffect(model.id, tries, feeding?.id) {
         failed = null
         id = null
+        if (stopped || feeding != null) return@LaunchedEffect
         val camera = CameraChoices.first(cameras, desk.last(model.id))
         val asking = live.start(model.id, CameraAsk.preview(camera?.id), CameraAsk.output)
         try {
@@ -231,9 +236,9 @@ private fun LiveCamera(model: DevicePageModel, live: Live, cameras: List<Camera>
     DisposableEffect(started) {
         onDispose { if (started != null) live.stop(started) }
     }
-    val session = id?.let { sid -> live.sessions.firstOrNull { it.id == sid } }
-    val ended = id?.let { desk.ended(it) }
-    val view = session?.takeIf { !stopped && ended == null }?.let { desk.view(it) }
+    val session = feeding ?: id?.let { sid -> live.sessions.firstOrNull { it.id == sid } }
+    val ended = if (feeding != null) null else id?.let { desk.ended(it) }
+    val view = session?.takeIf { (feeding != null || !stopped) && ended == null }?.let { desk.view(it) }
 
     // The small pictures, decoded off the screen's thread, the newest only.
     var picture by remember(model.id) { mutableStateOf<ImageBitmap?>(null) }
@@ -252,6 +257,7 @@ private fun LiveCamera(model: DevicePageModel, live: Live, cameras: List<Camera>
     val format = view?.let { CameraChoices.format(current, session?.request?.video, it.format) }
     val line = CameraWords.line(current, format, model.device.kind)
     val words = when {
+        feeding != null -> null
         stopped -> CameraWords.STOPPED
         failed != null -> failed
         ended != null -> ended.ifEmpty { CameraWords.ended(model.name) }
@@ -269,6 +275,9 @@ private fun LiveCamera(model: DevicePageModel, live: Live, cameras: List<Camera>
         picture = null
         tries++
     }
+    // "In use as this Mac's camera" while it feeds the webcam; stopping the call's camera from
+    // here would surprise, so there is no Stop then.
+    val feedingLine = feeding?.let { CameraWords.feeding(host?.here ?: "this computer") }
     val photo = view?.photo
     val photoLine = when (photo?.state) {
         null -> CameraWords.photoLead(compact)
@@ -284,11 +293,13 @@ private fun LiveCamera(model: DevicePageModel, live: Live, cameras: List<Camera>
     if (compact) {
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             finder()
-            if (line != null && view != null) Say(line, look.type.small, Modifier.padding(horizontal = 4.dp), color = look.colors.quiet)
+            (feedingLine ?: line?.takeIf { view != null })?.let { Say(it, look.type.small, Modifier.padding(horizontal = 4.dp), color = look.colors.quiet) }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 TakePhoto(take, Modifier.weight(1f), enabled = view != null, height = 48.dp)
-                if (again) SmallButton("Start again", restart, color = look.colors.card, height = 48.dp)
-                else SmallButton("Stop", stop, color = look.colors.card, height = 48.dp)
+                if (feeding == null) {
+                    if (again) SmallButton("Start again", restart, color = look.colors.card, height = 48.dp)
+                    else SmallButton("Stop", stop, color = look.colors.card, height = 48.dp)
+                }
             }
             Say(photoLine, look.type.small, Modifier.padding(horizontal = 4.dp), color = look.colors.quiet)
             Shots(model, desk)
@@ -296,15 +307,25 @@ private fun LiveCamera(model: DevicePageModel, live: Live, cameras: List<Camera>
         return
     }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        PaneHead("Camera", line.takeIf { view != null } ?: "On ${model.name}") {
-            if (again) SmallButton("Start again", restart, color = look.colors.card)
-            else SmallButton("Stop", stop, color = look.colors.card)
+        PaneHead("Camera", feedingLine ?: line.takeIf { view != null } ?: "On ${model.name}") {
+            if (feeding == null) {
+                if (again) SmallButton("Start again", restart, color = look.colors.card)
+                else SmallButton("Stop", stop, color = look.colors.card)
+            }
         }
         finder()
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            TakePhoto(take, enabled = view != null)
-            Say(photoLine, look.type.small, Modifier.weight(1f), color = look.colors.quiet, lines = 2)
-            WebcamSwitch(model, live, current?.id)
+        // The switch beside the photo's line where there is room for both, else under it, so the
+        // line is never cut short ("Full size, into Downloads").
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val roomy = maxWidth >= 660.dp
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                    TakePhoto(take, enabled = view != null)
+                    Say(photoLine, look.type.small, Modifier.weight(1f), color = look.colors.quiet, lines = 2)
+                    if (roomy) WebcamSwitch(model, live, current?.id)
+                }
+                if (!roomy) WebcamSwitch(model, live, current?.id)
+            }
         }
         Shots(model, desk)
     }
@@ -477,9 +498,11 @@ private fun WebcamSwitch(model: DevicePageModel, live: Live, camera: String?) {
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+        Column(Modifier.widthIn(max = 280.dp), verticalArrangement = Arrangement.spacedBy(1.dp)) {
             Say(title, look.type.itemStrong, lines = 1)
-            Say(CameraWords.webcamLine(on, inUse, webcam.user, webcam.name), look.type.tinyStrong, color = if (on) look.colors.accent else look.colors.quiet, lines = 1)
+            val problem = webcam.problem?.takeIf { on && !inUse }
+            if (problem != null) Say(problem, look.type.tinyStrong, color = look.colors.danger, lines = 2)
+            else Say(CameraWords.webcamLine(on, inUse, webcam.user, webcam.name), look.type.tinyStrong, color = if (on) look.colors.accent else look.colors.quiet, lines = 1)
         }
         Toggle(on, title, { want ->
             webcam.use(if (want) model.id else null, if (want) camera else null)

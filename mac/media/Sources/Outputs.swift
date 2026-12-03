@@ -53,8 +53,13 @@ enum Outputs {
     /// The outputs that come from elsewhere, by the name the app uses for them.
     static let plugins = ["webcam": "OGWebcamOutput"]
 
+    /// Why the last output plugged in couldn't start, in the app's words ("off", "refused"); set
+    /// by the output before its init gives nil. Read on the thread that asked, straight after.
+    static var failure: String?
+
     static func plugin(_ name: String, _ context: OutputContext) -> VideoOutput? {
         guard let className = plugins[name], let type = NSClassFromString(className) as? PluggableOutput.Type else { return nil }
+        failure = nil
         return type.init(context: context)
     }
 

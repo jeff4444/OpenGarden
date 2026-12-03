@@ -49,7 +49,9 @@ final class LiveOut {
         void keyFrame(int slot);
     }
 
-    private static final int JSON = 0, VIDEO = 1, SOUND = 2;
+    private static final int JSON = 0, VIDEO = 1, SOUND = 2, PHOTO = 3;
+    /** A photo's bytes go in pieces of at most this, each with the slot's 10-byte header. */
+    private static final int PHOTO_PIECE = 512 * 1024;
 
     private static final class Item {
         final int type;
@@ -158,6 +160,37 @@ final class LiveOut {
             if (flags == 0 && s.sound >= MAX_SOUND) dropOldestSound(slot, s);
             queue.add(new Item(SOUND, slot, Main.CH_SOUND, flags, body));
             if (flags == 0) s.sound++;
+            notifyAll();
+        }
+    }
+
+    /**
+     * A photo for [slot]'s live.camera.photo [id]: live.photo {slot, id, size} and then the JPEG
+     * on channel 8 in pieces (`slot | 0 | offset (int64) | bytes`), or live.photo {slot, id, error}.
+     * Never dropped, as messages aren't.
+     */
+    void photo(int slot, Object id, byte[] jpeg, String error) {
+        JSONObject head = new JSONObject();
+        try {
+            head.put("t", "live.photo").put("slot", slot).put("id", id == null ? JSONObject.NULL : id);
+            if (jpeg != null) head.put("size", jpeg.length);
+            else head.put("error", error == null ? "The phone couldn't take the photo." : error);
+        } catch (Exception e) {
+            return;
+        }
+        byte[] body = head.toString().getBytes(StandardCharsets.UTF_8);
+        synchronized (this) {
+            if (closed) return;
+            queue.add(new Item(JSON, -1, Main.CH_JSON, 0, body));
+            if (jpeg != null) {
+                for (int at = 0; at < jpeg.length; at += PHOTO_PIECE) {
+                    int n = Math.min(PHOTO_PIECE, jpeg.length - at);
+                    byte[] piece = new byte[10 + n];
+                    ByteBuffer.wrap(piece).put((byte) slot).put((byte) 0).putLong(at);
+                    System.arraycopy(jpeg, at, piece, 10, n);
+                    queue.add(new Item(PHOTO, slot, Main.CH_PHOTO, 0, piece));
+                }
+            }
             notifyAll();
         }
     }

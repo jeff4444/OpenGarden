@@ -895,15 +895,21 @@ PC). The app can stop any of them, and they all stop when its connection does.
 | 5 | Video out: `slot (uint8) | flags (uint8) | pts (int64, µs) | access unit (Annex-B)`, flags as on the session's video track |
 | 6 | Sound out: `slot | flags | pts | packet`, as on the session's audio track |
 | 7 | Input in: `slot (uint8) | one input JSON object`, as on the session's input track |
+| 8 | A photo's bytes out, after its `live.photo`: `slot (uint8) | 0 | offset (int64) | JPEG piece` |
 
 From the app: `live.start {slot, kind, display?, app?, camera?, video?, audio?, control}` with
 `video` and `audio` as in `Request` (`VideoWant`, `AudioWant`); `live.keyframe {slot}`;
 `live.bitrate {slot, bps}`; `live.switch {slot, display?, camera?, exact?, maxSide?, fps?}`;
-`live.divert {slot, on}`; `live.stop {slot}`; `live.offer` (asks for `live.offer` back).
+`live.divert {slot, on}`; `live.stop {slot}`; `live.offer` (asks for `live.offer` back); the
+watcher's `camera.*` as `live.camera.* {slot, ...}`, among them `live.camera.photo {slot, id, full,
+flash}`.
 From the helper: `live.started {slot, ok, error?, video?, audio?}` (`video`, `audio` the codecs
 chosen); `live.format {slot, width, height, rotation, mirrored, codec, fps}`; `live.audio {slot,
 codec, rate, channels}`; `live.ended {slot, why}`; `live.offer {displays, encodes, separate,
-control, cameras}`: what it can do, for the app's `Offer`. Kinds the helper serves: `screen`,
+control, cameras}`: what it can do, for the app's `Offer`; `live.camera.state {slot, zoom,
+torch}`; `live.photo {slot, id, size}` with the JPEG on channel 8 in pieces of up to 512 KiB, or
+`live.photo {slot, id, error}`. The app sends the photo on as a transfer to the watcher and answers
+it `camera.taken`. Kinds the helper serves: `screen`,
 `app`, and `camera` (the Camera feature's).
 
 ## Finding each other

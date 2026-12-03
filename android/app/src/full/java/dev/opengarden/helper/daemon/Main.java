@@ -138,6 +138,8 @@ public final class Main {
     static final int CH_VIDEO = 5;
     static final int CH_SOUND = 6;
     static final int CH_INPUT = 7;
+    /** A photo's bytes, for live.photo: `slot | 0 | offset (int64) | bytes`. */
+    static final int CH_PHOTO = 8;
     static final int CHUNK = 256 * 1024;
     static final String LABEL = "OpenGarden";
     static final String EXTRA_SUPPRESS_OVERLAY = "com.android.systemui.SUPPRESS_CLIPBOARD_OVERLAY";

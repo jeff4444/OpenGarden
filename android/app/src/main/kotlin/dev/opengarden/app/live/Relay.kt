@@ -72,6 +72,22 @@ class Relay(
     /** Called when [diverted] changes, for the notification's words. */
     @Volatile var onDivert: (Boolean) -> Unit = {}
 
+    /**
+     * Where a photo the helper took goes, for the watcher's `camera.photo` [asked]: sent to the
+     * watcher (the Camera feature's delivery); the transfer's id. Null where there is none.
+     */
+    @Volatile var onPhoto: ((asked: JSONObject?, jpeg: ByteArray) -> String)? = null
+
+    /** The watcher's `camera.photo` messages not yet answered, by their id as text. */
+    private val photosAsked = java.util.concurrent.ConcurrentHashMap<String, JSONObject>()
+
+    /** A photo coming from the helper, its bytes so far. Only the helper's reading thread touches it. */
+    private class Coming(val id: Any?, val bytes: ByteArray) {
+        var have = 0
+    }
+
+    private var coming: Coming? = null
+
     private class Out(val track: Int, val flags: Int, val pts: Long, val body: ByteArray, val offset: Int, val length: Int, val json: String? = null) {
         val video get() = track == Tracks.VIDEO
         val key get() = flags and Tracks.KEY != 0
@@ -104,6 +120,7 @@ class Relay(
 
     fun fromHelper(channel: Int, flags: Int, pts: Long, body: ByteArray, offset: Int) {
         if (over.get()) return
+        if (channel == PHOTO_CHANNEL) return photoPiece(body, offset)
         val out = Out(if (channel == 5) Tracks.VIDEO else Tracks.AUDIO, flags, pts, body, offset, body.size - offset)
         if (out.setup) {
             if (out.video) videoSetup = out else soundSetup = out
@@ -130,6 +147,7 @@ class Relay(
                 if (line != null) queue.offer(Out(Tracks.CONTROL, 0, 0, NOTHING, 0, 0, sound))
             }
             "live.ended" -> stop(message.optString("why").takeIf { it.isNotBlank() }, here = true, helperGone = true)
+            "live.photo" -> photoComing(message)
             else -> if (t.startsWith("live.camera.")) {
                 // The Camera feature's, both ways (requests.md, 5): handed on as they are.
                 val control = JSONObject(message.toString()).put("t", t.removePrefix("live."))
@@ -137,6 +155,56 @@ class Relay(
                 if (line != null) queue.offer(Out(Tracks.CONTROL, 0, 0, NOTHING, 0, 0, control.toString()))
             }
         }
+    }
+
+    // ---- Photos the helper takes (camera.photo): its JPEG comes in pieces, then goes as a transfer
+
+    /** `live.photo {slot, id, size}`, the bytes to follow on channel 8; or `{slot, id, error}`. */
+    private fun photoComing(message: JSONObject) {
+        val id = message.opt("id").takeIf { it != JSONObject.NULL }
+        val size = message.optInt("size", 0)
+        val error = message.optString("error").takeIf { it.isNotBlank() }
+        coming = null
+        if (error != null || size <= 0 || size > MAX_PHOTO) {
+            photosAsked.remove("$id")
+            return taken(id, null, error ?: "The phone couldn’t take the photo.")
+        }
+        coming = Coming(id, ByteArray(size))
+    }
+
+    private fun photoPiece(body: ByteArray, offset: Int) {
+        val photo = coming ?: return
+        val length = body.size - offset
+        if (photo.have + length > photo.bytes.size) {
+            coming = null
+            photosAsked.remove("${photo.id}")
+            return taken(photo.id, null, "The photo came from the phone broken. Try again.")
+        }
+        System.arraycopy(body, offset, photo.bytes, photo.have, length)
+        photo.have += length
+        if (photo.have < photo.bytes.size) return
+        coming = null
+        val asked = photosAsked.remove("${photo.id}")
+        val deliver = onPhoto
+        // Writing it and starting its transfer: off the helper's reading thread.
+        thread(name = "live-photo-$slot", isDaemon = true) {
+            val transfer = try {
+                deliver?.invoke(asked, photo.bytes)
+            } catch (t: Throwable) {
+                Log.i(TAG, "relay $slot: the photo couldn't be sent: ${t.javaClass.simpleName}")
+                null
+            }
+            Log.i(TAG, "relay $slot: a photo, ${photo.bytes.size / 1024} KiB" + if (transfer == null) ", not sent" else "")
+            taken(photo.id, transfer, if (transfer == null) "The photo couldn’t be sent from the phone." else null)
+        }
+    }
+
+    /** `camera.taken {id, transfer}` or `{id, error}` to the watcher, as the app's own camera says it. */
+    private fun taken(id: Any?, transfer: String?, error: String?) {
+        val message = JSONObject().put("t", "camera.taken").put("id", id ?: JSONObject.NULL)
+        if (transfer != null) message.put("transfer", transfer)
+        if (error != null) message.put("error", error)
+        toWatcher(message.toString())
     }
 
     /** A control message from this phone's own screens, to the watcher (Live.control). */
@@ -294,6 +362,8 @@ class Relay(
             }
             "stop" -> stop(null, here = true)
             else -> if (t.startsWith("camera.")) {
+                // A photo's answer comes back to this relay (photoComing): what it asked for is kept for it.
+                if (t == "camera.photo") photosAsked["${message.opt("id")}"] = message
                 val forward = JSONObject(message.toString()).put("t", "live.$t").put("slot", slot)
                 helper.send(forward)
             }
@@ -329,6 +399,12 @@ class Relay(
         private val FORMAT_KEYS = listOf("width", "height", "rotation", "mirrored", "codec", "fps")
         private val AUDIO_KEYS = listOf("codec", "rate", "channels")
         private val SWITCH_KEYS = listOf("display", "camera", "exact", "maxSide", "fps")
+
+        /** The helper's channel for a photo's bytes (HelperLink.CH_LIVE_PHOTO). */
+        private const val PHOTO_CHANNEL = 8
+
+        /** No photo is larger: a 200-megapixel JPEG is about 60 MB. */
+        private const val MAX_PHOTO = 96 * 1024 * 1024
 
         /** How much video may wait before pictures are skipped. */
         const val LATE_MS = 300L

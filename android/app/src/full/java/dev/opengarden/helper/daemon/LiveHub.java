@@ -106,6 +106,10 @@ final class LiveHub {
         void json(JSONObject message);
 
         void ended(String why);
+
+        /** A photo the source took for live.camera.photo [id]: the JPEG, or null and why not. */
+        default void photo(Object id, byte[] jpeg, String error) {
+        }
     }
 
     /** Other features' kinds, by name ("camera"). Set before the app connects. */
@@ -170,6 +174,11 @@ final class LiveHub {
         @Override
         public void ended(String why) {
             work.execute(() -> end(this, why));
+        }
+
+        @Override
+        public void photo(Object id, byte[] jpeg, String error) {
+            if (!ended) out.photo(this.id, id, jpeg, error);
         }
 
         JSONObject message(String t) {

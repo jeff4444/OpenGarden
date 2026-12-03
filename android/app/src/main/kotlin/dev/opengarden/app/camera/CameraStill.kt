@@ -42,11 +42,11 @@ import java.util.concurrent.TimeoutException
 
 /**
  * One photo, JPEG, from a camera nobody else has open: opened, let settle (focus and exposure,
- * the flash measured if asked), taken, closed. For `camera.photo` on a phone without its helper,
- * whose live camera ([CameraCast]) lets go of the camera for the moment it takes.
+ * the flash measured if asked), taken, closed. For `camera.photo`: the live camera, the app's own
+ * ([CameraCast]) or the helper's (CameraSession), lets go of the camera for the moment it takes.
  *
- * CameraCapture has one output, the encoder's; a second, for photos, is the helper's to add. Until
- * then the picture stands still for about two seconds while a photo is taken.
+ * CameraCapture has one output, the encoder's; so the picture stands still for about two seconds
+ * while a photo is taken.
  */
 internal object CameraStill {
 
