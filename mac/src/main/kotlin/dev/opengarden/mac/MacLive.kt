@@ -166,6 +166,10 @@ class MacLive(
 
     @Volatile private var mediaDisplays: List<Display> = emptyList()
 
+    /** A display asked for by name needs Screen Recording; what the person picks needs none. Said before anyone here is asked. */
+    override fun refuses(request: Request): LiveError? =
+        if (request.kind == Kind.COMPUTER && request.display != null && !AppKit.screenRecording()) LiveError(LiveError.Code.NEEDS_PERMISSION, screenWords()) else null
+
     override fun send(session: String, key: ByteArray, request: Request, watcher: String): Sending {
         if (!available) throw LiveError(LiveError.Code.NOT_OFFERED, "OpenGarden Media is missing from this copy of OpenGarden")
         if (request.kind != Kind.COMPUTER) throw LiveError(LiveError.Code.NOT_OFFERED, "${thisMac()} sends only its own screen")

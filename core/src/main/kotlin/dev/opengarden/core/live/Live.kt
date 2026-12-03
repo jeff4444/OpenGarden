@@ -418,6 +418,14 @@ interface LiveHost {
     fun offer(): Offer
 
     /**
+     * Why this device can't send [request] now though its [offer] lists the kind (a Mac without
+     * Screen Recording, asked for one of its displays rather than what the person picks), or
+     * null. Asked before the person here is, so a yes is never asked for that would lead
+     * nowhere. Quick.
+     */
+    fun refuses(request: Request): LiveError? = null
+
+    /**
      * Starts sending what [request] asks for to [watcher]: listens on a port of its own for one
      * [LiveChannel] connection under [key] and session [session], and sends once it is in.
      * Returns the port and the codecs chosen. Throws [LiveError] to refuse.

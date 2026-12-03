@@ -363,7 +363,7 @@ class LiveService(
         if (kind == Kind.SCREEN && request.display == Request.NEW_DISPLAY && !offer.separate) {
             return LiveError(LiveError.Code.NOT_OFFERED, if (separateAllowed) "$selfName can't make a separate screen." else "Separate screens are switched off on $selfName.")
         }
-        return null
+        return runCatching { host?.refuses(request) }.getOrNull()
     }
 
     /**

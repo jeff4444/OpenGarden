@@ -54,6 +54,11 @@ class FakeHost(@Volatile var now: Offer) : LiveHost {
     /** Thrown by [send] in place of sending. */
     @Volatile var refusal: Exception? = null
 
+    /** What [refuses] says, before anyone is asked. */
+    @Volatile var refusedFirst: LiveError? = null
+
+    override fun refuses(request: Request): LiveError? = refusedFirst
+
     /** How long it waits for its watcher. */
     @Volatile var acceptMs = LiveChannel.ACCEPT_MS
 

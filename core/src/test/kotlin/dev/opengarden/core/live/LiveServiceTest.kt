@@ -583,6 +583,26 @@ class LiveServiceTest {
     private fun person(device: LiveDevice) = Person(device).also { closing += device.live.listen(it) }
 
     @Test
+    fun `the person isn't asked for what the device couldn't send after a yes`() {
+        val mac = mac()
+        val phone = phone(yes = false)
+        join(phone, mac)
+        val person = person(phone)
+        phone.host!!.refusedFirst = LiveError(LiveError.Code.NEEDS_PERMISSION, "Screen Recording is off on Pixel 10 Pro.")
+        val refused = mac.live.start(phone.id, Request(Kind.SCREEN, display = Request.MAIN_DISPLAY)).refused()
+        assertEquals(LiveError.Code.NEEDS_PERMISSION, refused.code)
+        assertEquals("Screen Recording is off on Pixel 10 Pro.", refused.words)
+        assertTrue(person.asked.isEmpty())
+        assertTrue(phone.host.sending.isEmpty())
+
+        // Once it can, the person is asked as before.
+        phone.host.refusedFirst = null
+        val asking = mac.live.start(phone.id, Request(Kind.SCREEN, display = Request.MAIN_DISPLAY))
+        person.answer(true)
+        asking.await()
+    }
+
+    @Test
     fun `nobody sees a screen until the person at it says yes, and a no is said in words`() {
         val mac = mac()
         val phone = phone(yes = false)
