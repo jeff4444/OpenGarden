@@ -202,6 +202,9 @@ private fun CameraNote(title: String, lead: String, compact: Boolean) {
 /** The live view and what goes with it: started on opening, stopped on leaving. */
 @Composable
 private fun LiveCamera(model: DevicePageModel, live: Live, cameras: List<Camera>, compact: Boolean) {
+    // Read here, not only in CameraTab: with the same cameras this is skipped when the tab draws
+    // again, and the sessions below (the webcam's, and why the tab's own ended) are plain reads.
+    @Suppress("UNUSED_VARIABLE") val changes = liveChanges(live)
     val desk = remember(live) { CameraDesk.of(live) }
     val host = LocalPageHost.current
     val scope = rememberCoroutineScope()
@@ -490,6 +493,8 @@ private fun WebcamSwitch(model: DevicePageModel, live: Live, camera: String?) {
         onDispose { listening.close() }
     }
     @Suppress("UNUSED_EXPRESSION") changes
+    // And when the webcam's session starts or ends, which the webcam itself may not tell.
+    @Suppress("UNUSED_VARIABLE") val sessions = liveChanges(live)
     val on = webcam.device == model.id
     val inUse = on && live.cameraSessions(model.id, Output.WEBCAM).isNotEmpty()
     val title = CameraWords.webcamTitle(LocalPageHost.current?.here ?: "this computer")
