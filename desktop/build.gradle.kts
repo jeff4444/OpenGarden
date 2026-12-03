@@ -29,6 +29,16 @@ val gatherPictures = tasks.register<Sync>("gatherPictures") {
     }
 }
 
+// The app's version, for its own page: in a resource, as the Mac's launcher passes no version to Java.
+val appVersionName = rootProject.extra["appVersionName"] as String
+val writeVersion = tasks.register("writeVersion") {
+    val out = layout.buildDirectory.dir("generated/version")
+    val name = appVersionName
+    inputs.property("name", name)
+    outputs.dir(out)
+    doLast { out.get().file("opengarden-version.txt").asFile.apply { parentFile.mkdirs(); writeText(name) } }
+}
+
 kotlin {
     compilerOptions {
         jvmTarget = JvmTarget.JVM_17
@@ -36,6 +46,7 @@ kotlin {
     sourceSets.main {
         kotlin.srcDir("../ui/src/main/kotlin")
         resources.srcDir(gatherPictures)
+        resources.srcDir(writeVersion)
     }
 }
 

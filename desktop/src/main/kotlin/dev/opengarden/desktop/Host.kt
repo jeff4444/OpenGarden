@@ -55,6 +55,12 @@ class Desktop(
     }
 }
 
+/** This app's version ("1.0.0-beta.9"), written into the app when it is built; null where it wasn't. */
+val appVersion: String? by lazy {
+    Desktop::class.java.getResourceAsStream("/opengarden-version.txt")?.use { it.readBytes().toString(Charsets.UTF_8).trim() }?.takeIf { it.isNotEmpty() }
+        ?: System.getProperty("opengarden.version")?.takeIf { it.isNotBlank() }
+}
+
 /** Which computer the screens are on. */
 val LocalDesktop = staticCompositionLocalOf { Desktop.Mac }
 

@@ -492,7 +492,7 @@ private fun ColumnScope.DevicePane(
     if (view.remove != null) PlainButton(view.remove, { onRemove(id) }, Modifier.width(280.dp), color = look.colors.danger)
 }
 
-/** On this computer's own page: whether OpenGarden opens when the person logs in. */
+/** On this computer's own page: whether OpenGarden opens when the person logs in, and which OpenGarden this is. */
 @Composable
 private fun AtLoginCard(atLogin: Boolean, onAtLogin: (Boolean) -> Unit) {
     Section("This ${desktop.name}") {
@@ -502,6 +502,13 @@ private fun AtLoginCard(atLogin: Boolean, onAtLogin: (Boolean) -> Unit) {
                 Say("In the ${desktop.tray}, with no window, so your devices are always in reach", look.type.small, color = look.colors.quiet)
             }
             Toggle(atLogin, "Open at login", onAtLogin)
+        }
+        appVersion?.let { version ->
+            Box(Modifier.padding(start = 18.dp).fillMaxWidth().height(1.dp).background(look.colors.hairline))
+            Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Say("Version", look.type.bodyStrong, Modifier.weight(1f))
+                Say("OpenGarden $version", look.type.small, color = look.colors.quiet)
+            }
         }
     }
 }
