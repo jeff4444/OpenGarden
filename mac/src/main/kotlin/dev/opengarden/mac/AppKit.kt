@@ -34,7 +34,7 @@ import java.lang.invoke.MethodType
 /**
  * The few things the app asks of AppKit about itself, through Java's foreign-function API (the
  * app's own process, so not the native layer): a Dock icon only while the window is open, coming
- * to the front, whether a mouse button is held, letting OpenGarden Media come to the front, and
+ * to the front, bringing the window to the Space the person is on, whether a mouse button is held, letting OpenGarden Media come to the front, and
  * (from Core Graphics) the displays and whether Screen Recording and Accessibility are given. What
  * changes the app runs on AppKit's main thread. If any of it can't be reached, nothing happens and
  * the app works as before.
@@ -68,6 +68,9 @@ internal object AppKit {
     private val sendWithPid = function("objc_msgSend", FunctionDescriptor.of(ADDRESS, ADDRESS, ADDRESS, JAVA_INT))
     private val sendWithObject = function("objc_msgSend", FunctionDescriptor.ofVoid(ADDRESS, ADDRESS, ADDRESS))
     private val sendAsking = function("objc_msgSend", FunctionDescriptor.of(JAVA_BOOLEAN, ADDRESS, ADDRESS, ADDRESS))
+    private val sendForYesNo = function("objc_msgSend", FunctionDescriptor.of(JAVA_BOOLEAN, ADDRESS, ADDRESS))
+    private val sendForItem = function("objc_msgSend", FunctionDescriptor.of(ADDRESS, ADDRESS, ADDRESS, JAVA_LONG))
+    private val sendWithFlags = function("objc_msgSend", FunctionDescriptor.ofVoid(ADDRESS, ADDRESS, JAVA_LONG))
 
     // Core Graphics and Accessibility: plain C, safe on any thread.
     private val screenCaptureGiven = function("CGPreflightScreenCaptureAccess", FunctionDescriptor.of(JAVA_BOOLEAN))
@@ -94,6 +97,25 @@ internal object AppKit {
     private const val HIDE = 2L
     private const val FORWARD = 3L
     private const val YIELD = 4L
+    private const val HERE = 5L
+    private const val SETTLE = 6L
+
+    // NSWindow's style mask and collection behavior bits.
+    private const val TITLED = 1L
+    private const val FULL_SCREEN = 1L shl 14
+    private const val ALL_SPACES = 1L
+    private const val TO_ACTIVE_SPACE = 1L shl 1
+
+    /** The windows [HERE] moved, by address, with the collection behavior each had before. Touched on the main thread only. */
+    private val moved = HashMap<Long, Long>()
+
+    /** The app's windows, from AppKit: called on the main thread. */
+    private fun windows(app: MemorySegment): List<MemorySegment> {
+        val list = sendForObject?.invokeWithArguments(app, sel("windows")) as MemorySegment? ?: return emptyList()
+        if (list.address() == 0L) return emptyList()
+        val count = sendForNumber?.invokeWithArguments(list, sel("count")) as Long? ?: 0L
+        return (0 until count).mapNotNull { (sendForItem?.invokeWithArguments(list, sel("objectAtIndex:"), it) as MemorySegment?)?.takeIf { window -> window.address() != 0L } }
+    }
 
     /** The process [YIELD] lets come to the front. */
     @Volatile private var yieldTo = 0
@@ -123,6 +145,32 @@ internal object AppKit {
                     val can = sendAsking?.invokeWithArguments(app, sel("respondsToSelector:"), sel("yieldActivationToApplication:")) as Boolean? ?: false
                     if (other != null && other.address() != 0L && can) sendWithObject?.invokeWithArguments(app, sel("yieldActivationToApplication:"), other)
                 }
+                // A window left on another Space (another app's full-screen one, where it opened
+                // while the app was in the menu bar only) comes to the one the person is on:
+                // macOS moves a window that may go to the active Space when it is ordered front.
+                // Then the app comes forward, with its window already here.
+                HERE -> {
+                    for (window in windows(app)) {
+                        if (sendForYesNo?.invokeWithArguments(window, sel("isVisible")) != true) continue
+                        if (sendForYesNo?.invokeWithArguments(window, sel("isOnActiveSpace")) == true) continue
+                        val style = sendForNumber?.invokeWithArguments(window, sel("styleMask")) as Long? ?: continue
+                        if (style and TITLED == 0L || style and FULL_SCREEN != 0L) continue
+                        val behavior = sendForNumber?.invokeWithArguments(window, sel("collectionBehavior")) as Long? ?: continue
+                        if (behavior and (ALL_SPACES or TO_ACTIVE_SPACE) != 0L) continue
+                        moved[window.address()] = behavior
+                        sendWithFlags?.invokeWithArguments(window, sel("setCollectionBehavior:"), behavior or TO_ACTIVE_SPACE)
+                        sendWithObject?.invokeWithArguments(window, sel("orderFront:"), MemorySegment.NULL)
+                    }
+                    sendWithYesNo?.invokeWithArguments(app, sel("activateIgnoringOtherApps:"), true)
+                }
+                // Once moved, each goes back to how macOS had it (only windows still open are touched).
+                SETTLE -> {
+                    for (window in windows(app)) {
+                        val behavior = moved[window.address()] ?: continue
+                        sendWithFlags?.invokeWithArguments(window, sel("setCollectionBehavior:"), behavior)
+                    }
+                    moved.clear()
+                }
             }
         }
     }
@@ -138,6 +186,14 @@ internal object AppKit {
 
     /** Brings the app to the front, for a dialog it shows from the menu bar. */
     fun comeForward() = onMain(FORWARD)
+
+    /** Brings the app's window to the Space the person is on, and the app to the front. */
+    fun bringHere() {
+        onMain(HERE)
+        java.util.Timer("settle", true).schedule(object : java.util.TimerTask() {
+            override fun run() = onMain(SETTLE)
+        }, 1_500)
+    }
 
     /**
      * Lets the process [pid] (OpenGarden Media opening a window the person asked for here) come

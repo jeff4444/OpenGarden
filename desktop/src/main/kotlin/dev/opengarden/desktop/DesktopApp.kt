@@ -266,12 +266,12 @@ fun desktopApp(host: Host, args: Array<String>) {
         DisposableEffect(Unit) {
             // A click on the app in the Dock (or opening it again) brings the window back.
             runCatching {
-                java.awt.Desktop.getDesktop().addAppEventListener(java.awt.desktop.AppReopenedListener { shown = true })
+                java.awt.Desktop.getDesktop().addAppEventListener(java.awt.desktop.AppReopenedListener { shown = true; askedFor.value++ })
             }
             val icon = runCatching {
                 java.awt.TrayIcon(host.trayImage(), "OpenGarden").apply {
                     isImageAutoSize = true
-                    addActionListener { shown = true }
+                    addActionListener { shown = true; askedFor.value++ }
                     addMouseListener(object : java.awt.event.MouseAdapter() {
                         override fun mousePressed(event: java.awt.event.MouseEvent) {
                             val reopening = System.currentTimeMillis() - panelClosedAt < 300
@@ -350,6 +350,7 @@ fun desktopApp(host: Host, args: Array<String>) {
                     open = { id ->
                         place = Place.Device(id)
                         shown = true
+                        askedFor.value++
                         panelAt = null
                     },
                     dropped = {
@@ -373,6 +374,7 @@ fun desktopApp(host: Host, args: Array<String>) {
                         onClipboard = onClipboard,
                         onOpen = {
                             shown = true
+                            askedFor.value++
                             panelAt = null
                         },
                         onQuit = quit,
@@ -415,8 +417,15 @@ fun desktopApp(host: Host, args: Array<String>) {
                     host.decorate(window, dark)
                     onDispose {}
                 }
-                // Asked for again (by opening the app again), it comes to the front.
-                LaunchedEffect(askedFor.value) { window.toFront() }
+                // Asked for again (opening the app again, the Dock, the panel's "Open OpenGarden"), it
+                // comes to the Space the person is on and to the front, even if it was left elsewhere.
+                LaunchedEffect(askedFor.value) {
+                    if (askedFor.value > 0) {
+                        host.bringHere()
+                        delay(80)
+                    }
+                    window.toFront()
+                }
                 if (debug) {
                     // For tests: writes the window's own picture to window.png when a file named "snap" appears beside the garden.
                     LaunchedEffect(Unit) {

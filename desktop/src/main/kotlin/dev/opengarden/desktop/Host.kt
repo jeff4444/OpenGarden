@@ -202,6 +202,13 @@ interface Host {
     fun comeForward() {}
 
     /**
+     * The person asked for the garden window: it comes to where they are and to the front. On a
+     * Mac that is the Space they are on, even if the window was left on another (it opens on
+     * another app's full-screen Space when that is where the person was).
+     */
+    fun bringHere() {}
+
+    /**
      * Whether a mouse button is held down anywhere on screen: files may be being dragged to the
      * menu bar panel, which then stays open for them. False where the system won't say.
      */

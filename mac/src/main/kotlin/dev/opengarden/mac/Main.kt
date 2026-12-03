@@ -188,6 +188,8 @@ object MacHost : Host {
 
     override fun comeForward() = AppKit.comeForward()
 
+    override fun bringHere() = AppKit.bringHere()
+
     override fun pointerHeld(): Boolean = AppKit.pointerHeld()
 
     /** OpenGarden's mark for the menu bar: black on clear, which macOS turns white on a dark menu bar. */
