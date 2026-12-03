@@ -194,7 +194,8 @@ interface Host {
 
     /**
      * The garden window opened or closed. A Mac shows the app in the Dock only while it is open,
-     * and otherwise keeps it in the menu bar alone, the way a menu bar app is.
+     * and otherwise keeps it in the menu bar alone, the way a menu bar app is. Returns once that is
+     * done (the window appears after it); called off the UI thread.
      */
     fun windowShown(shown: Boolean) {}
 

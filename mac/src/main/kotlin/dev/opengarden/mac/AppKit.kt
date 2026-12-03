@@ -117,6 +117,9 @@ internal object AppKit {
         return (0 until count).mapNotNull { (sendForItem?.invokeWithArguments(list, sel("objectAtIndex:"), it) as MemorySegment?)?.takeIf { window -> window.address() != 0L } }
     }
 
+    /** Callers of [dockIcon] waiting for their change to be made, in the order they asked. */
+    private val applied = java.util.concurrent.ConcurrentLinkedQueue<java.util.concurrent.CountDownLatch>()
+
     /** The process [YIELD] lets come to the front. */
     @Volatile private var yieldTo = 0
 
@@ -128,6 +131,14 @@ internal object AppKit {
     /** Called by AppKit's main thread, through [onMainStub]. */
     @JvmStatic
     fun onMain(context: MemorySegment) {
+        try {
+            work(context)
+        } finally {
+            if (context.address() == SHOW || context.address() == HIDE) applied.poll()?.countDown()
+        }
+    }
+
+    private fun work(context: MemorySegment) {
         runCatching {
             val app = sendForObject?.invokeWithArguments(type("NSApplication"), sel("sharedApplication")) as MemorySegment? ?: return
             if (app.address() == 0L) return
@@ -175,23 +186,42 @@ internal object AppKit {
         }
     }
 
-    private fun onMain(what: Long) {
-        val queue = mainQueue ?: return
-        val stub = onMainStub ?: return
-        runCatching { dispatchAsync?.invokeWithArguments(queue, MemorySegment.ofAddress(what), stub) }
+    /** Has AppKit's main thread do [what]; false if it couldn't be asked. */
+    private fun onMain(what: Long): Boolean {
+        val queue = mainQueue ?: return false
+        val stub = onMainStub ?: return false
+        val send = dispatchAsync ?: return false
+        return runCatching { send.invokeWithArguments(queue, MemorySegment.ofAddress(what), stub) }.isSuccess
     }
 
-    /** The app in the Dock (and the app switcher) and in front, or only in the menu bar. */
-    fun dockIcon(shown: Boolean) = onMain(if (shown) SHOW else HIDE)
+    /**
+     * The app in the Dock (and the app switcher) and in front, or only in the menu bar. Returns
+     * once AppKit has made the change (or after a second): a window opened before it, while the
+     * app is in the menu bar only, goes on whatever Space is in front, another app's full-screen
+     * one too, and stays there.
+     */
+    fun dockIcon(shown: Boolean) {
+        val done = java.util.concurrent.CountDownLatch(1)
+        applied += done
+        if (!onMain(if (shown) SHOW else HIDE)) {
+            applied -= done
+            return
+        }
+        done.await(1, java.util.concurrent.TimeUnit.SECONDS)
+    }
 
     /** Brings the app to the front, for a dialog it shows from the menu bar. */
-    fun comeForward() = onMain(FORWARD)
+    fun comeForward() {
+        onMain(FORWARD)
+    }
 
     /** Brings the app's window to the Space the person is on, and the app to the front. */
     fun bringHere() {
         onMain(HERE)
         java.util.Timer("settle", true).schedule(object : java.util.TimerTask() {
-            override fun run() = onMain(SETTLE)
+            override fun run() {
+                onMain(SETTLE)
+            }
         }, 1_500)
     }
 

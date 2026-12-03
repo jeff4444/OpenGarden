@@ -185,7 +185,14 @@ fun desktopApp(host: Host, args: Array<String>) {
         var atLogin by remember { mutableStateOf(login?.on) }
         var place by remember { mutableStateOf<Place>(Place.Garden) }
         // A Mac shows the app in the Dock only while the window is open: closed, it lives in the menu bar.
-        LaunchedEffect(shown) { host.windowShown(shown) }
+        // The window appears once that is done: opened while the app was in the menu bar only, it
+        // could land on another app's full-screen Space and stay there, out of sight (finding 24).
+        var ready by remember { mutableStateOf(false) }
+        LaunchedEffect(shown) {
+            if (!shown) ready = false
+            withContext(Dispatchers.IO) { host.windowShown(shown) }
+            ready = shown
+        }
 
         // "2 minutes ago" has to keep up with the clock.
         val now by produceState(System.currentTimeMillis()) {
@@ -406,6 +413,7 @@ fun desktopApp(host: Host, args: Array<String>) {
                 onCloseRequest = { shown = false },
                 title = "OpenGarden",
                 icon = remember { host.windowIcon() },
+                visible = ready,
                 state = rememberWindowState(size = DpSize(1080.dp, 700.dp), position = WindowPosition.Aligned(Alignment.Center)),
             ) {
                 DisposableEffect(Unit) {
@@ -419,7 +427,8 @@ fun desktopApp(host: Host, args: Array<String>) {
                 }
                 // Asked for again (opening the app again, the Dock, the panel's "Open OpenGarden"), it
                 // comes to the Space the person is on and to the front, even if it was left elsewhere.
-                LaunchedEffect(askedFor.value) {
+                LaunchedEffect(askedFor.value, ready) {
+                    if (!ready) return@LaunchedEffect
                     if (askedFor.value > 0) {
                         host.bringHere()
                         delay(80)
