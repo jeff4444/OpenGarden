@@ -62,6 +62,9 @@ ClipBridge (`~/Documents/projects/clipbridge`) and the hand-off work in the Libr
   person started takes them from an idle device at once (0.15 s), other sound after 1.5 s; the
   newest play wins over a playing device only when started by the person, after 1.5 s, and
   not for five minutes after being overruled; with nothing playing, they follow the device in use.
+  On a Mac or PC, "started by the person" for that means a press (click, tap, key, media key)
+  at most 2.5 s before the sound began: moving the pointer isn't one, so a video preview that
+  plays where the pointer rests doesn't interrupt a playing phone.
 - Measured: Mac takes in about 1.3 s, phone in about 2.1 s, from a playing device about 5 s.
 
 **Found while mapping the old code, to fix as it moves**
