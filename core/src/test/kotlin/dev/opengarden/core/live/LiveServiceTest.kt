@@ -608,6 +608,25 @@ class LiveServiceTest {
     }
 
     @Test
+    fun `an ask nobody answers in time isn't taken for a no, and may be asked again at once`() {
+        val mac = mac()
+        val phone = phone(yes = false)
+        join(phone, mac)
+        val person = person(phone)
+        phone.live.askedMs = 400
+        mac.live.answerMs = 300
+        val asking = mac.live.start(phone.id, Request(Kind.SCREEN, display = Request.MAIN_DISPLAY))
+        eventually("Pixel 10 Pro is asked") { person.asked.isNotEmpty() }
+        assertEquals("Pixel 10 Pro didn't answer in time. Start again and allow it there.", asking.refused().words)
+        eventually("the ask is gone") { phone.live.questions.isEmpty() }
+        assertTrue(phone.host!!.sending.isEmpty())
+        // No quiet time after it, as after a no: asking again puts a new question.
+        val again = mac.live.start(phone.id, Request(Kind.SCREEN, display = Request.MAIN_DISPLAY))
+        eventually("asked again") { person.asked.size == 2 }
+        assertFalse(again.isDone)
+    }
+
+    @Test
     fun `a yes is remembered for that device, unless the person asks to be asked every time`() {
         val mac = mac()
         val phone = phone(yes = false)

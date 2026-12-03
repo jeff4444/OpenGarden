@@ -97,6 +97,9 @@ class LiveService(
     /** How long an asked device has to answer. For tests. */
     internal var answerMs = ANSWER_MS
 
+    /** How long the person here is given to answer an ask; [ASKED_MS] but under test. */
+    internal var askedMs = ASKED_MS
+
     /** How often a device may open a link here, or a window by inviting this one (security #23). For tests. */
     internal var openEveryMs = OPEN_EVERY_MS
     internal var inviteEveryMs = INVITE_EVERY_MS
@@ -246,8 +249,8 @@ class LiveService(
     /**
      * Asks the person here whether [from] may have [request], unless there is no need: the kind
      * shows nothing of this device, or the person allowed [from] before and asked to be asked only
-     * once. On a yes, [then]; on a no, or none in [ASKED_MS], [from] is refused. [from] is told to
-     * wait meanwhile.
+     * once. On a yes, [then]; on a no, or none in [askedMs], [from] is refused, in words that tell
+     * the two apart. [from] is told to wait meanwhile.
      */
     private fun consent(from: String, id: Long, request: Request, then: () -> Unit) {
         if (request.kind !in ASKED) return then()
@@ -260,16 +263,21 @@ class LiveService(
         val question = Question(Crypto.randomBytes(9).toBase64Url(), from, name(from), request.kind, request.control, remember = !switches.askEvery, since = now)
         val waiting = Pending(question, id, then)
         pending[question.id] = waiting
-        waiting.timeout = turn.schedule({ answered(question.id, false) }, ASKED_MS, TimeUnit.MILLISECONDS)
-        send(from, WAIT, Holding.serializer(), Holding(id, ASKED_MS))
+        waiting.timeout = turn.schedule({ answered(question.id, false, unanswered = true) }, askedMs, TimeUnit.MILLISECONDS)
+        send(from, WAIT, Holding.serializer(), Holding(id, askedMs))
         questionsPublished()
     }
 
-    private fun answered(question: String, allow: Boolean) {
+    /** [allow] is the person's answer to [question]; [unanswered] when nobody gave one in time. */
+    private fun answered(question: String, allow: Boolean, unanswered: Boolean = false) {
         val waiting = pending.remove(question) ?: return
         waiting.timeout?.cancel(false)
         questionsPublished()
         val asked = waiting.question
+        // Nobody there in time isn't a no: the ask has gone, so a new one may come at once.
+        if (unanswered) {
+            return refuse(asked.device, waiting.id, LiveError(LiveError.Code.NOT_OFFERED, "$selfName didn't answer in time. Start again and allow it there."))
+        }
         if (!allow) {
             saidNo[asked.device] = System.currentTimeMillis()
             return refuse(asked.device, waiting.id, LiveError(LiveError.Code.NOT_OFFERED, "$selfName didn't allow it."))

@@ -212,7 +212,7 @@ data class Question(
     val kind: Kind,
     val control: Boolean,
     val remember: Boolean,
-    /** When it was put, by this device's clock; it is taken as no after [LiveService.ASKED_MS]. */
+    /** When it was put, by this device's clock; it goes unanswered after [LiveService.ASKED_MS]. */
     val since: Long,
 )
 
