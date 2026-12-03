@@ -35,6 +35,8 @@ import java.util.concurrent.atomic.AtomicInteger
  * folder first (drag/, emptied as the app starts) and handed over from there.
  */
 internal object WindowsDragOut : DragOutPlatform {
+    /** Longer than anyone holds a drag: a drag not heard to end stops counting then. */
+    private const val DRAG_LONGEST_MS = 120_000L
 
     @Suppress("FunctionName")
     private interface Drag : Library {
@@ -65,6 +67,14 @@ internal object WindowsDragOut : DragOutPlatform {
     private val drags = ConcurrentHashMap<Int, (Int, File, (File?) -> Unit) -> Unit>()
     private val tokens = AtomicInteger(1)
 
+    /** Drags begun and not yet let go, with when each began. */
+    private val going = ConcurrentHashMap<Int, Long>()
+
+    // A drag let go tells the library's fetcher (index -1); one that somehow never does stops
+    // counting after a while, so the window doesn't refuse every drop from then on.
+    override val dragging: Boolean
+        get() = going.values.any { System.currentTimeMillis() - it < DRAG_LONGEST_MS }
+
     /** Kept, so the library's pointer to it stays good. */
     private val fetch = Fetch { token, index -> fetched(token, index) }
 
@@ -75,11 +85,21 @@ internal object WindowsDragOut : DragOutPlatform {
         if (!ready || names.isEmpty()) return false
         val token = tokens.getAndIncrement()
         drags[token] = fetch
-        return library.og_drag_begin(token, names.size, names.map(::WString).toTypedArray(), sizes.map { it.coerceAtLeast(0) }.toLongArray()) == 1
+        going[token] = System.currentTimeMillis()
+        val begun = library.og_drag_begin(token, names.size, names.map(::WString).toTypedArray(), sizes.map { it.coerceAtLeast(0) }.toLongArray()) == 1
+        if (!begun) going.remove(token)
+        return begun
     }
 
-    /** Called by the library, on one of COM's threads, when Explorer wants a dropped file's bytes. */
+    /**
+     * Called by the library, on one of COM's threads, when Explorer wants a dropped file's bytes;
+     * with index -1, on the window's thread, when the drag is let go.
+     */
     private fun fetched(token: Int, index: Int) {
+        if (index < 0) {
+            going.remove(token)
+            return
+        }
         val library = library ?: return
         val fetch = drags[token] ?: return library.og_drag_done(token, index, 0, null)
         val into = File(folder, "$token-$index").apply { mkdirs() }

@@ -678,7 +678,9 @@ class DesktopPageHost(
             }
         }
         return Modifier.dragAndDropTarget(
-            shouldStartDragAndDrop = { event -> runCatching { event.dragData() is DragData.FilesList }.getOrDefault(false) },
+            // Not the window's own drag coming back: what it drags isn't there yet (finding 18), and
+            // only asking what is dragged leaves an empty file behind on Windows.
+            shouldStartDragAndDrop = { event -> dragOut?.first?.dragging != true && runCatching { event.dragData() is DragData.FilesList }.getOrDefault(false) },
             target = target,
         )
     }

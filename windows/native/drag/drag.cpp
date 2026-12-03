@@ -24,7 +24,8 @@
  * into itself, since a drag must start on the thread that owns the window the pointer is in
  * (windows/src/.../WindowsDragOut.kt):
  *
- *   og_drag_set_fetcher(fn)                    who fetches: fn(token, index) once one is wanted
+ *   og_drag_set_fetcher(fn)                    who fetches: fn(token, index) once one is wanted,
+ *                                              and fn(token, -1) once the drag is over
  *   og_drag_begin(token, count, names, sizes)  starts dragging these from where the pointer is
  *   og_drag_done(token, index, ok, path)       that one is here now, at path (or couldn't be)
  *
@@ -435,6 +436,9 @@ LRESULT CALLBACK windowProcedure(HWND window, UINT message, WPARAM wParam, LPARA
             SHDoDragDrop(window, data, nullptr, DROPEFFECT_COPY, &done);
             data->Release();
         }
+        // Let go (or never begun): the app's window may take drops again. Explorer may still be
+        // asking for the files' bytes, which go on as before.
+        if (fetcher) fetcher(static_cast<int>(wParam), -1);
         return 0;
     }
     return CallWindowProcW(previous, window, message, wParam, lParam);

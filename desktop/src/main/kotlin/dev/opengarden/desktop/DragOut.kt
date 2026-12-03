@@ -38,6 +38,12 @@ interface DragOutPlatform {
      * it is there, or null when it couldn't be. False if no drag could start.
      */
     fun start(names: List<String>, sizes: List<Long>, fetch: (index: Int, folder: File, done: (File?) -> Unit) -> Unit): Boolean
+
+    /**
+     * A drag out of the window is under way: the window takes no drop then. On Windows, Java turns
+     * a dropped file that isn't there yet into an empty one in Temp just by looking at it.
+     */
+    val dragging: Boolean get() = false
 }
 
 /**
