@@ -135,6 +135,12 @@ interface PageHost {
      * its helper), and the row beside the Camera switch hides.
      */
     val cameraWindow: (() -> Unit)? get() = null
+
+    /**
+     * Which OpenGarden this app is ("1.0.0-beta.9"), listed with the facts on this device's own
+     * page. Null where the page doesn't say it (a phone, whose system lists its apps' versions).
+     */
+    val version: String? get() = null
 }
 
 /** Something on another device that can be dragged out of its page: where it is, what it is called and how big. */

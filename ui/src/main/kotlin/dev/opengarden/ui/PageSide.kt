@@ -57,14 +57,18 @@ internal fun tabIcon(category: Category): ImageVector = when (category) {
     Category.NOTIFICATIONS -> Icons.Bell
 }
 
-/** The device's facts, as label and value: what the side panel lists and a phone's chips say. */
-internal fun DevicePageModel.facts(): List<Pair<String, String>> {
+/**
+ * The device's facts, as label and value: what the side panel lists and a phone's chips say.
+ * [version] is this app's own, said on this device's own page only.
+ */
+internal fun DevicePageModel.facts(version: String? = null): List<Pair<String, String>> {
     val overview = overview
     val facts = mutableListOf<Pair<String, String>>()
     overview?.battery?.let { facts += "Battery" to PageWords.battery(it, overview.charging) }
     overview?.storageFree?.let { facts += "Storage" to PageWords.storage(it, overview.storageTotal) }
     (overview?.system ?: device.system.takeIf { it.isNotEmpty() })?.let { facts += "System" to it }
     overview?.ringer?.let { facts += "Ringer" to PageWords.ringer(it) }
+    if (device.own) version?.let { facts += "Version" to "OpenGarden $it" }
     return facts
 }
 
@@ -120,7 +124,7 @@ internal fun SidePanel(model: DevicePageModel, nav: PageNavigation, onSend: () -
 
 @Composable
 private fun Facts(model: DevicePageModel) {
-    val facts = model.facts()
+    val facts = model.facts(LocalPageHost.current?.version)
     if (facts.isEmpty()) return
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         val at = model.overview?.at
@@ -354,7 +358,7 @@ internal fun FoldedHead(model: DevicePageModel, nav: PageNavigation, onSend: () 
                     Say(model.name, look.type.cardTitle.copy(fontWeight = FontWeight.Bold), Modifier.semantics { heading() }, lines = 1)
                     val (where, live) = model.where()
                     Say(
-                        (listOf(where) + model.facts().filter { it.first != "System" }.map { it.second }).joinToString(" · "),
+                        (listOf(where) + model.facts(LocalPageHost.current?.version).filter { it.first != "System" }.map { it.second }).joinToString(" · "),
                         look.type.small,
                         color = if (live) look.colors.accent else look.colors.quiet,
                         lines = 1,
